@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const LIB = 'D:/Program Files (x86)/keepWork/scripts/lib.js';
+const LIB = path.resolve(__dirname, '..', 'scripts', 'lib.js');
 const lib = require(LIB);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-lineage-'));

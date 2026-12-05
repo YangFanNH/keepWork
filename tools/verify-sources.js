@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+/**
+ * keepWork 源码不变量校验
+ *
+ * 用途：keepWork 官方更新/重装会整包覆盖 scripts/，可能把本仓库的自有修复
+ *       静默冲掉。更新后跑一次本脚本，立刻知道哪几处修复丢了。
+ *
+ * 用法：
+ *   node tools/verify-sources.js            # 人类可读
+ *   node tools/verify-sources.js --json     # 机器可读（CI / 脚本调用）
+ *
+ * 退出码：全部通过 0；有缺失 1；文件不存在 2。
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const SCRIPTS = path.join(ROOT, 'scripts');
+
+/**
+ * 每条规则锁定一处「必须存在」的修复特征。
+ * id      —— 稳定标识，脚本与文档共用
+ * file    —— 相对 scripts/ 的路径
+ * needle  —— 必须出现的源码片段（区分大小写，容忍 CRLF）
+ * min     —— 最少出现次数，默认 1
+ * title   —— 人类可读标题
+ * why     —— 丢失后的后果
+ */
+const RULES = [
+  {
+    id: 'lib-versioned-layout',
+    file: 'lib.js',
+    needle: 'const versionsDir',
+    title: '版本化布局取钥（WorkBuddy 5.12+）',
+    why: '取钥失败，账号额度/会话同步全线不可用',
+  },
+  {
+    id: 'lib-credential-acl',
+    file: 'lib.js',
+    needle: 'icacls',
+    title: '凭据文件 ACL 收紧',
+    why: '凭据文件对同机其他用户可读',
+  },
+  {
+    id: 'lib-lineage-exclusive',
+    file: 'lib.js',
+    needle: 'function supersedeOtherMembers',
+    title: 'lineage 成员互斥',
+    why: '同一账号在一条 lineage 下重新分叉，重复会话复发',
+  },
+  {
+    id: 'daemon-log-redaction',
+    file: 'daemon.js',
+    needle: 'function redactDiagnosticText',
+    title: '诊断日志脱敏',
+    why: 'wbSeedToken / COS 签名明文落盘',
+  },
+  {
+    id: 'daemon-credit-force',
+    file: 'daemon.js',
+    needle: 'async function syncCurrentCreditUsage(uid, accessToken, options = {})',
+    title: '额度强制同步（后端）',
+    why: '面板打开时读数仍受 15s 节流，显示旧余额',
+  },
+  {
+    id: 'lib-lineage-superseded',
+    file: 'lib.js',
+    needle: 'member.superseded === true',
+    min: 2,
+    title: 'superseded 成员排除出同步候选',
+    why: '历史重复成员被当作同步候选，继续分支',
+  },
+  {
+    id: 'daemon-lineage-reuse',
+    file: 'daemon.js',
+    needle: 'const liveTargetMembers = getAutoCopySessionMembers',
+    title: '内容冲突时复用既有成员（不新建副本）',
+    why: '持久冲突的会话对每切换一次就多一个副本',
+  },
+  {
+    id: 'session-sync-rebind',
+    file: 'session-sync.js',
+    needle: 'stale expectation',
+    title: 'rebind 期 hash 期望修正',
+    why: '活跃会话同步时报「校验失败」并重试空转',
+  },
+  {
+    id: 'inject-credit-poll',
+    file: 'inject.js',
+    needle: '20s 轮询重新拉取',
+    title: '额度面板 20s 轮询（前端）',
+    why: '面板停留时不刷新，用量滞后',
+  },
+];
+
+function readSource(file) {
+  const abs = path.join(SCRIPTS, file);
+  if (!fs.existsSync(abs)) return null;
+  return fs.readFileSync(abs, 'utf8');
+}
+
+function countOccurrences(haystack, needle) {
+  let count = 0;
+  let from = 0;
+  for (;;) {
+    const at = haystack.indexOf(needle, from);
+    if (at === -1) break;
+    count += 1;
+    from = at + needle.length;
+  }
+  return count;
+}
+
+function main() {
+  const json = process.argv.includes('--json');
+  const results = [];
+  const cache = new Map();
+
+  for (const rule of RULES) {
+    if (!cache.has(rule.file)) cache.set(rule.file, readSource(rule.file));
+    const source = cache.get(rule.file);
+    const min = rule.min || 1;
+
+    if (source === null) {
+      results.push({ ...rule, ok: false, found: 0, min, reason: '文件不存在' });
+      continue;
+    }
+    const found = countOccurrences(source, rule.needle);
+    results.push({
+      ...rule,
+      ok: found >= min,
+      found,
+      min,
+      reason: found >= min ? '' : `期望 ≥${min} 处，实际 ${found} 处`,
+    });
+  }
+
+  const missingFiles = results.filter((r) => r.reason === '文件不存在');
+  const failed = results.filter((r) => !r.ok);
+  const exitCode = missingFiles.length ? 2 : failed.length ? 1 : 0;
+
+  if (json) {
+    console.log(JSON.stringify({ ok: exitCode === 0, exitCode, results }, null, 2));
+  } else {
+    console.log('keepWork 源码不变量校验');
+    console.log('源目录: ' + SCRIPTS);
+    console.log('');
+    for (const r of results) {
+      const mark = r.ok ? 'PASS' : 'FAIL';
+      const detail = r.ok ? `×${r.found}` : r.reason;
+      console.log(`  [${mark}] ${r.id.padEnd(24)} ${r.title}  ${detail}`);
+      if (!r.ok) console.log(`         └─ 影响：${r.why}`);
+    }
+    console.log('');
+    if (exitCode === 0) {
+      console.log(`全部 ${results.length} 项通过。`);
+    } else {
+      console.log(`缺失 ${failed.length} 项 —— 源码可能被官方更新覆盖，见 docs/源码维护与版本管理-20261205.md「更新后恢复」。`);
+    }
+  }
+
+  process.exit(exitCode);
+}
+
+main();
