@@ -1,0 +1,145 @@
+--- a/lib.js	2026-12-05 16:08:04.652710300 +0800
++++ b/lib.js	2026-12-05 16:07:39.196501200 +0800
+@@ -1055,6 +1055,9 @@
+ // Return all persisted session ids for one account in a lineage.  A lineage
+ // should have at most one live session per uid, but keeping the full list lets
+ // the copier repair stale mappings without creating another row.
++// Members marked `superseded` were replaced by a newer physical session for the
++// same account; they stay on record for rollback/audit but must never be picked
++// up as a sync candidate again, or the copier would branch once more.
+ function getAutoCopySessionMembers(dataDir, lineageId, uid) {
+   const config = readAutoCopyConfig(dataDir);
+   const lineage = config.sessions[String(lineageId || '')];
+@@ -1064,6 +1067,7 @@
+   const result = [];
+   for (const member of lineage.members) {
+     if (!member || (targetUid !== null && String(member.uid || '') !== targetUid)) continue;
++    if (member.superseded === true) continue;
+     const id = String(member.id || '').trim();
+     if (id && !seen.has(id)) {
+       seen.add(id);
+@@ -1083,6 +1087,7 @@
+   const seen = new Set();
+   const result = [];
+   for (const member of lineage.members) {
++    if (member && member.superseded === true) continue;
+     const uid = String(member && member.uid || '').trim();
+     const id = String(member && member.id || '').trim();
+     if (!uid || !id) continue;
+@@ -1155,6 +1160,8 @@
+ // Audit duplicate physical sessions without changing their lineage. Splitting
+ // them here makes the next copy treat the detached row as a new logical
+ // session, which can create another duplicate on every account switch.
++// Superseded members are intentional history, not duplicates: only live members
++// count towards the one-per-account rule.
+ function collectAutoCopyDuplicates(config) {
+   const duplicates = [];
+   for (const lineageId of Object.keys(config.sessions)) {
+@@ -1162,6 +1169,7 @@
+     if (!lineage || !Array.isArray(lineage.members)) continue;
+     const seenUids = new Set();
+     for (const member of lineage.members) {
++      if (member && member.superseded === true) continue;
+       const uid = String(member && member.uid || '').trim();
+       const id = String(member && member.id || '').trim();
+       if (!uid || !id) continue;
+@@ -1176,11 +1184,41 @@
+   const meta = readMeta(dataDir);
+   const config = ensureAutoCopyMeta(meta);
+   const duplicates = collectAutoCopyDuplicates(config);
++  // Self-heal: a lineage that somehow accumulated several live members for one
++  // account would keep branching forever. Keep the member the mapping points at
++  // (or the most recently added one) and mark the rest superseded, so the
++  // one-live-member invariant holds before any copy runs.
++  let healed = 0;
++  if (duplicates.length) {
++    const grouped = new Map();
++    for (const dup of duplicates) {
++      const key = dup.lineageId + '|' + dup.uid;
++      if (!grouped.has(key)) grouped.set(key, { lineageId: dup.lineageId, uid: dup.uid, ids: [] });
++      grouped.get(key).ids.push(dup.id);
++    }
++    for (const { lineageId, uid, ids } of grouped.values()) {
++      const lineage = config.sessions[lineageId];
++      if (!lineage || !Array.isArray(lineage.members)) continue;
++      const live = lineage.members.filter((m) => String(m && m.uid || '') === uid && m.superseded !== true);
++      if (live.length < 2) continue;
++      const mappingEntry = config.copies && config.copies[lineageId] && config.copies[lineageId][uid];
++      const preferred = mappingEntry && mappingEntry.targetId ? String(mappingEntry.targetId) : '';
++      const keep = live.find((m) => String(m.id) === preferred) || live[live.length - 1];
++      const keepId = String(keep.id);
++      for (const member of live) {
++        if (String(member.id) !== keepId) { member.superseded = true; healed++; }
++      }
++    }
++  }
++  const remaining = healed ? collectAutoCopyDuplicates(config) : duplicates;
+   const previous = Array.isArray(config.duplicates) ? config.duplicates : [];
+   const unchanged = previous.length === remaining.length && previous.every((item, index) => item
+     && String(item.lineageId) === remaining[index].lineageId
+     && String(item.uid) === remaining[index].uid
+     && String(item.id) === remaining[index].id);
++  // Always persist when members were superseded, even if the duplicate list
++  // happens to match the previous one — otherwise the healing is lost.
++  if (unchanged && !healed) return false;
+   config.duplicates = remaining;
+   writeMeta(dataDir, meta);
+   return true;
+@@ -1233,6 +1271,23 @@
+   return { ok: true, movedMembers };
+ }
+ 
++// A lineage must expose at most one live physical session per account. Branching
++// used to append a fresh UUID unconditionally, so a lineage that kept conflicting
++// grew one more member on every switch. New members now supersede the previous
++// ones for the same uid: the old ids stay on record (so rollback and audits
++// still see them) but are excluded from member lookups and duplicate checks.
++function supersedeOtherMembers(lineage, uid, keepId) {
++  if (!Array.isArray(lineage.members)) return;
++  for (const member of lineage.members) {
++    if (!member || String(member.uid || '') !== uid) continue;
++    if (String(member.id || '') === keepId) {
++      if (member.superseded) delete member.superseded;
++      continue;
++    }
++    member.superseded = true;
++  }
++}
++
+ function addAutoCopySessionMember(dataDir, lineageId, uid, sessionId, options = {}) {
+   const meta = readMeta(dataDir);
+   const config = ensureAutoCopyMeta(meta);
+@@ -1249,6 +1304,9 @@
+   }
+   config.sessionIndex[sourceUid][id] = String(lineageId);
+   addLineageMember(lineage, sourceUid, id);
++  // Keep exactly one live member per account: this id now represents the
++  // lineage for sourceUid, so any sibling id is retained but superseded.
++  supersedeOtherMembers(lineage, sourceUid, id);
+   if (options.branchCopy === true) lineage.members.find(member => member.uid === sourceUid && member.id === id).branchCopy = true;
+   writeMeta(dataDir, meta);
+   return true;
+--- a/daemon.js	2026-12-05 16:08:23.840374600 +0800
++++ b/daemon.js	2026-12-05 16:08:13.012084600 +0800
+@@ -6088,6 +6088,21 @@
+     // content and do not create another copy on every switch.
+     const branched = selection.comparison.kind === 'conflict';
+     if (branched && targetExcluded) return { status: 'skipped', sourceId: src.id, targetId: null };
++    // Branching allocates a brand new physical session. Only do that when this
++    // lineage has no live member on the destination account yet — otherwise a
++    // persistently conflicting pair grows one more duplicate on every switch.
++    // Reuse the existing member instead and let the conflict be reported.
++    const liveTargetMembers = getAutoCopySessionMembers(DATA_DIR, lineageId, targetUid);
++    if (branched && liveTargetMembers.length) {
++      const reuseId = (mapping && mapping.targetId && liveTargetMembers.includes(mapping.targetId))
++        ? mapping.targetId
++        : liveTargetMembers[0];
++      const row = await readRow(reuseId, targetUid);
++      if (row) {
++        log(`[sessions-auto-copy] ${sourceUid.slice(0, 8)} -> ${targetUid.slice(0, 8)} lineage ${String(lineageId).slice(0, 8)} 内容冲突，复用既有成员 ${String(reuseId).slice(0, 8)}，不再新建副本`);
++        return { status: 'skipped', sourceId: src.id, targetId: reuseId, branched: false, failedFiles: 0, warning: '内容冲突，已复用既有会话', sourceBytes: 0, totalBytes: 0, copiedBytes: 0 };
++      }
++    }
+     const targetId = branched ? crypto.randomUUID() : selection.targetId;
+     if (branched) {
+       aliases.push(targetId);
