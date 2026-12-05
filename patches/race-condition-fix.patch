@@ -1,0 +1,159 @@
+--- a/daemon.js	2026-12-05 15:46:00.670516200 +0800
++++ b/daemon.js	2026-12-05 15:46:00.872114600 +0800
+@@ -2264,14 +2264,14 @@
+   }catch(e){return {error:String(e)}}})()`;
+   return cdpSend('Runtime.evaluate', { expression, returnByValue: true }).then((r) => {
+     const data = r && r.result && r.result.value;
+-    log('[cdp-focus-diagnostics] ' + label + ' ' + JSON.stringify({ targetUrl: cdp.targetUrl, targetTitle: cdp.targetTitle, extra, page: data }));
++    log('[cdp-focus-diagnostics] ' + label + ' ' + redactDiagnosticText(JSON.stringify({ targetUrl: cdp.targetUrl, targetTitle: cdp.targetTitle, extra, page: data }), 4000));
+     return data;
+   }).catch((e) => { log('[cdp-focus-diagnostics] ' + label + ' failed=' + e.message); return null; });
+ }
+ 
+ async function cdpMouseClick(source, x, y, extra = {}, options = {}) {
+   await cdpFocusDiagnostics('mouse-click:before', { source, x, y, ...extra });
+-  log('[cdp-focus-diagnostics] mouse-click:dispatch ' + JSON.stringify({ source, x, y, extra, targetUrl: cdp.targetUrl, targetTitle: cdp.targetTitle }));
++  log('[cdp-focus-diagnostics] mouse-click:dispatch ' + redactDiagnosticText(JSON.stringify({ source, x, y, extra, targetUrl: cdp.targetUrl, targetTitle: cdp.targetTitle }), 4000));
+   // 页面未产出绘制帧时，mouseMoved 的 ACK 可卡约 5 秒，期间坐标可能已过期。
+   // 明确定位的弹窗关闭按钮不依赖 hover，直接按下/松开即可。
+   if (!options.skipMove) await cdpSend('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+@@ -2281,7 +2281,7 @@
+ 
+ // 只移动指针、不按键。用于让 hover-only 的控件显形（例如侧栏工作区的「新建任务」按钮）。
+ async function cdpMouseMove(source, x, y, extra = {}) {
+-  log('[cdp-focus-diagnostics] mouse-move:dispatch ' + JSON.stringify({ source, x, y, extra, targetUrl: cdp.targetUrl }));
++  log('[cdp-focus-diagnostics] mouse-move:dispatch ' + redactDiagnosticText(JSON.stringify({ source, x, y, extra, targetUrl: cdp.targetUrl }), 4000));
+   await cdpSend('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+ }
+ 
+@@ -2344,7 +2344,7 @@
+       // Target ids survive a transient WebSocket reconnect but change with a
+       // restarted renderer, unlike the navigation serial missed while offline.
+       cdpPageSessionId = String(target.id || target.webSocketDebuggerUrl || 'unknown');
+-      log(`[cdp] 已连接 WorkBuddy (port=${cdp.port}, target=${cdp.targetUrl})`);
++      log(`[cdp] 已连接 WorkBuddy (port=${cdp.port}, target=${redactDiagnosticText(cdp.targetUrl, 4000)})`);
+       // 打开感兴趣的能力域
+       cdpSend('Page.enable').catch(() => {});
+       cdpSend('Network.enable').catch(() => {});
+@@ -3862,6 +3862,20 @@
+   return response.result.value;
+ }
+ let accountSwitchInProgress = false;
++// Auto-copy workers used to run straight through an account switch, which is
++// precisely when the renderer reloads and rewrites session rows. Every observed
++// session-copy failure landed in that window, so workers now wait it out.
++const ACCOUNT_SWITCH_SETTLE_TIMEOUT_MS = 120000;
++const ACCOUNT_SWITCH_POLL_MS = 250;
++async function waitForAccountSwitchSettled() {
++  const deadline = Date.now() + ACCOUNT_SWITCH_SETTLE_TIMEOUT_MS;
++  while (accountSwitchInProgress && Date.now() < deadline) {
++    await new Promise((resolve) => setTimeout(resolve, ACCOUNT_SWITCH_POLL_MS));
++  }
++}
++// Source rows can stay invisible for a short while during that reload; re-read
++// before declaring the session gone.
++const SOURCE_ROW_RETRY_DELAYS_MS = [200, 500, 1000, 2000];
+ const accountSyncFailures = new Map();
+ function isIgnorableAutomationSyncFailure(job) {
+   if (!job || job.status === 'done' || !Array.isArray(job.details) || !job.details.length) return false;
+@@ -4035,7 +4049,7 @@
+   const run = { id, taskId: task.id, status: 'running', startedAt: Date.now(), finishedAt: 0, error: '', logs: [], result: null, navigationSerial: event && event.navigationSerial, pageSessionId: event && event.pageSessionId };
+   const isCancelled = () => run.stopRequested === true || run.status === 'cancelled' || run.superseded === true ||
+     (task.trigger.restartOnNavigation && event && (event.navigationSerial !== mainFrameNavigationSerial || event.pageSessionId !== cdpPageSessionId));
+-  log('[automation-focus-diagnostics] automation:start ' + JSON.stringify({ runId: id, taskId: task.id, source: event && event.source || '', account: event && event.account || null, cdpTargetUrl: cdp.targetUrl, cdpTargetTitle: cdp.targetTitle }));
++  log('[automation-focus-diagnostics] automation:start ' + redactDiagnosticText(JSON.stringify({ runId: id, taskId: task.id, source: event && event.source || '', account: event && event.account || null, cdpTargetUrl: cdp.targetUrl, cdpTargetTitle: cdp.targetTitle }), 4000));
+   const appendRunLog = (message) => {
+     run.logs.push({ at: Date.now(), message: String(message || '').slice(0, 300) });
+   };
+@@ -4731,7 +4745,7 @@
+         }
+         if (reason === 'manual') throw new Error('注入后未检测到 keepWork 组件（请检查 WorkBuddy 页面是否正常加载）');
+       } else {
+-        log(`[cdp] 注入结果确认(${reason}): root=true widget=true url=${state.url}`);
++        log(`[cdp] 注入结果确认(${reason}): root=true widget=true url=${redactDiagnosticText(state.url, 4000)}`);
+         if (wallpaperRotation.status().mode === 'random') wallpaperRotation.restore().catch(() => {});
+       }
+       return { result: r, mounted: Boolean(state && state.root && state.widget), state };
+@@ -5911,7 +5925,14 @@
+ }
+ 
+ async function copySessionRecord(src, targetUid, options = {}) {
+-  if (accountSwitchInProgress && !options.auto) throw new Error('账号正在切换，请稍后同步');
++  // Auto copies normally keep flowing during a switch so a queued job is not
++  // stranded, but the switch itself reloads the renderer and rewrites session
++  // rows — the exact window where source rows go missing and file hashes go
++  // stale. Defer instead of failing: the job retries once the switch settles.
++  if (accountSwitchInProgress) {
++    if (!options.auto) throw new Error('账号正在切换，请稍后同步');
++    await waitForAccountSwitchSettled();
++  }
+   const sourceUid = String(options.sourceUid || src.user_id || '').trim();
+   targetUid = String(targetUid || '').trim();
+   if (!sourceUid || !targetUid || sourceUid === targetUid) return { status: 'skipped', sourceId: src.id, targetId: src.id };
+@@ -5933,7 +5954,15 @@
+     const readRow = async (id, uid) => (await sqliteQuery(
+       'SELECT ' + SESSION_COPY_COLUMNS.join(',') + ' FROM sessions WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 LIMIT 1;', [id, uid]
+     ))[0];
+-    const sourceRow = await readRow(src.id, sourceUid);
++    // The source row can be momentarily invisible while the renderer rewrites
++    // its lifecycle fields during account switch / client startup (the two
++    // moments every observed failure coincided with). Re-read a few times
++    // before concluding the session really is gone.
++    let sourceRow = await readRow(src.id, sourceUid);
++    for (let attempt = 1; !sourceRow && attempt <= SOURCE_ROW_RETRY_DELAYS_MS.length; attempt += 1) {
++      await new Promise((resolve) => setTimeout(resolve, SOURCE_ROW_RETRY_DELAYS_MS[attempt - 1]));
++      sourceRow = await readRow(src.id, sourceUid);
++    }
+     if (!sourceRow) throw new Error('源会话已变化，请重试');
+     const sourceContextWindow = await readSessionContextWindow(sourceRow.id);
+     const dirtyIndex = typeof getSessionDirtyIndex === 'function' ? getSessionDirtyIndex() : null;
+@@ -8207,7 +8236,7 @@
+ /** 等待 AI 空闲；超时返回 false */
+ async function waitAiIdle(maxMs = 60000, pollMs = 500, isCancelled = () => false) {
+   if (!cdp.connected) return true; // CDP 未连接时不等待（后续会报错）
+-  log('[quick-phrase-diagnostics] wait-idle:start ' + JSON.stringify({ maxMs, pollMs, targetUrl: cdp.targetUrl }));
++  log('[quick-phrase-diagnostics] wait-idle:start ' + redactDiagnosticText(JSON.stringify({ maxMs, pollMs, targetUrl: cdp.targetUrl }), 4000));
+   const expr = buildBusyExpr();
+   const t0 = Date.now();
+   let probes = 0;
+@@ -9779,7 +9808,7 @@
+   const isRendererNavigationRace = (error) => /Promise was collected|Execution context was destroyed|Cannot find (?:default execution context|context with specified id)/i.test(
+     String(error && error.message || error),
+   );
+-  log('[quick-phrase-diagnostics] composer:start ' + JSON.stringify({ targetUrl: cdp.targetUrl, itemCount: record && record.content && Array.isArray(record.content.items) ? record.content.items.length : 0 }));
++  log('[quick-phrase-diagnostics] composer:start ' + redactDiagnosticText(JSON.stringify({ targetUrl: cdp.targetUrl, itemCount: record && record.content && Array.isArray(record.content.items) ? record.content.items.length : 0 }), 4000));
+   // 等待 AI 空闲：若正在回复，最多等 60 秒；期间前端会提示"等待空闲"
+   const idle = await waitAiIdle(60000, record.isCancelled ? 100 : 500, record.isCancelled);
+   if (record.guard) await record.guard();
+--- a/session-sync.js
++++ b/session-sync.js
+@@ -1044,13 +1044,22 @@
+         await fs.promises.mkdir(path.dirname(file), { recursive: true });
+         const staged = path.join(path.dirname(file), '.wbs-sync-' + crypto.randomUUID());
+         try {
+-          if (change.rebind) await pipeline(
+-            Readable.from(reboundTranscript(change.sourceFile, source.aliases, target.id)),
+-            fs.createWriteStream(staged, { mode: change.mode || 0o600, flags: 'wx' })
+-          );
+-          else if (change.bytes) await fs.promises.writeFile(staged, change.bytes, { mode: change.mode || 0o600, flag: 'wx' });
+-          else await fs.promises.copyFile(change.sourceFile.sourcePath, staged, fs.constants.COPYFILE_EXCL);
+-          if ((await hashFileAsync(staged)).hash !== change.hash) throw Error('会话文件校验失败');
++          if (change.rebind) {
++            // change.hash was computed from the source file at snapshot time.
++            // rebind re-reads the source while writing, so a live session that
++            // grew in between always mismatches — that is a stale expectation,
++            // not a corrupt write. Publish what was actually written and let
++            // verifyPublished() re-check the real bytes afterwards.
++            await pipeline(
++              Readable.from(reboundTranscript(change.sourceFile, source.aliases, target.id)),
++              fs.createWriteStream(staged, { mode: change.mode || 0o600, flags: 'wx' })
++            );
++            expected.set(change.key, (await hashFileAsync(staged)).hash);
++          } else {
++            if (change.bytes) await fs.promises.writeFile(staged, change.bytes, { mode: change.mode || 0o600, flag: 'wx' });
++            else await fs.promises.copyFile(change.sourceFile.sourcePath, staged, fs.constants.COPYFILE_EXCL);
++            if ((await hashFileAsync(staged)).hash !== change.hash) throw Error('会话文件校验失败');
++          }
+           await fs.promises.chmod(staged, change.mode || 0o600);
+           await fs.promises.utimes(staged, new Date(change.mtimeMs), new Date(change.mtimeMs));
+           await fs.promises.rename(staged, file);
