@@ -82,7 +82,7 @@ git add -A && git commit -m "fix(daemon): …"
 | `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
 | `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/test-credit-usage-reconcile.js` | 额度对账回归（11 项）：官方二次结算的 credit 必须覆盖旧值 |
-| `tools/test-credit-live-usage.js` | 运行中实时额度回归（23 项）：叠加、逐轮结算、TTL、抖动 |
+| `tools/test-credit-live-usage.js` | 运行中实时额度回归（25 项）：叠加、逐轮结算、phase/topic 过滤、TTL |
 | `tools/prune-session-sync-cache.js` | 手动压缩 `session-sync-cache.json`（默认 dry-run，`--apply` 写回） |
 | `tools/test-lineage-exclusivity.js` | lineage 互斥不变式回归测试（21 项） |
 | `tools/migrate-superseded-members.js` | 为历史数据补 superseded 标记 |

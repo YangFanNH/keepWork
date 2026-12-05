@@ -5,11 +5,15 @@
 // 同一套计费，足够用来把「今日已使用」提前显示出来。
 //
 // 这里维护每个账号「已经发生、但还没进官方账本」的临时额度：
-//   - running：运行中的估值，持续刷新
+//   - running：运行中的估值，持续刷新；**不参与结算**
 //   - done：本轮结束时的最终值，等官方账本出现对应记录后清除
-// 同一账号可能连续跑多轮，而每轮进账时间不同，所以按 startedAt 分开记录、分别结算，
-// 避免新一轮覆盖掉上一轮还没进账的额度（那会让「今日已使用」先降后升）。
-// merge() 把未结算的临时额度求和叠加到账本汇总；settle() 在账本出现对应记录后逐条清除。
+// 同一账号可能连续跑多轮，而每轮进账时间不同，所以按 startedAt 分开记录、分别结算。
+//
+// 两个必须守住的约束（2026-12-05 实测踩过）：
+//   1. 只有 done 才结算。运行中的轮次如果被同一分钟的其它记录（例如标题生成
+//      conversation_topic，credit=0）触发结算，数字会「涨上去又掉下来」。
+//   2. 结算过的轮次记住 startedAt，后续迟到/重试的 running 上报不得把它重新加回来，
+//      否则会出现「加回来 → 下次同步又清掉」的锯齿。
 
 const DEFAULT_TTL_MS = 20 * 60 * 1000;
 const MAX_CREDIT = 1e7;
@@ -28,11 +32,22 @@ function minuteBucket(timestamp) {
   return Number.isFinite(value) ? Math.floor(value / MINUTE_MS) * MINUTE_MS : NaN;
 }
 
+// 只认真正的对话请求。标题/摘要生成记为 conversation_topic、credit=0，它的 request_time
+// 与本轮相同，用它结算会让本轮临时额度提前消失。
+function isConversationRecord(record) {
+  const purpose = String(record && record.agentPurpose || '');
+  if (purpose === 'conversation') return true;
+  if (purpose) return false;
+  return Number(record && record.credit) > 0;
+}
+
 function createLiveCreditUsage(options = {}) {
   const ttlMs = Number.isFinite(options.ttlMs) && options.ttlMs > 0 ? options.ttlMs : DEFAULT_TTL_MS;
   const nowOf = typeof options.now === 'function' ? options.now : () => Date.now();
   // uid -> Map(startedAt -> entry)
   const accounts = new Map();
+  // `${uid}|${startedAt}` -> 结算时间，防止同一轮被重新加回
+  const settled = new Map();
 
   function prune(now = nowOf()) {
     for (const [uid, runs] of accounts) {
@@ -40,6 +55,9 @@ function createLiveCreditUsage(options = {}) {
         if (now - entry.updatedAt > ttlMs) runs.delete(startedAt);
       }
       if (!runs.size) accounts.delete(uid);
+    }
+    for (const [key, at] of settled) {
+      if (now - at > ttlMs) settled.delete(key);
     }
   }
 
@@ -53,6 +71,8 @@ function createLiveCreditUsage(options = {}) {
     const phase = input.phase === 'done' ? 'done' : 'running';
     const rawStartedAt = Number(input.startedAt);
     const startedAt = Number.isFinite(rawStartedAt) && rawStartedAt > 0 ? rawStartedAt : now;
+    // 已结算的轮次不再接受任何上报（迟到的 running / 重试的 done）。
+    if (settled.has(key + '|' + startedAt)) return null;
     const runs = accounts.get(key) || new Map();
     const previous = runs.get(startedAt);
     // 运行中的估值按块刷新，偶尔会小幅回退；同一轮取最大值避免数字抖动。
@@ -70,7 +90,8 @@ function createLiveCreditUsage(options = {}) {
   }
 
   function pendingEntries(uid, now = nowOf()) {
-    const runs = accounts.get(String(uid || '').trim());
+    const key = String(uid || '').trim();
+    const runs = accounts.get(key);
     if (!runs || !runs.size) return [];
     const result = [];
     for (const [startedAt, entry] of runs) {
@@ -80,30 +101,36 @@ function createLiveCreditUsage(options = {}) {
       }
       result.push(entry);
     }
-    if (!runs.size) accounts.delete(String(uid || '').trim());
+    if (!runs.size) accounts.delete(key);
     return result.sort((a, b) => a.startedAt - b.startedAt);
   }
 
-  // 官方账本出现「本轮所在分钟之后」的记录，说明这一轮已经进账，临时额度必须撤掉。
+  // 官方账本出现「本轮所在分钟及之后」的对话记录，说明这一轮已经进账，临时额度必须撤掉。
   function settle(uid, records) {
-    const runs = accounts.get(String(uid || '').trim());
+    const key = String(uid || '').trim();
+    const runs = accounts.get(key);
     if (!runs || !runs.size) return 0;
     const list = Array.isArray(records) ? records : [];
     if (!list.length) return 0;
     const buckets = list
+      .filter(isConversationRecord)
       .map((record) => minuteBucket(record && record.requestTime))
       .filter((value) => Number.isFinite(value));
     if (!buckets.length) return 0;
+    const now = nowOf();
     let removed = 0;
     for (const [startedAt, entry] of runs) {
+      // 运行中的轮次绝不结算：此时账本里不可能已经有它，同分钟的其它记录会误伤。
+      if (entry.phase !== 'done') continue;
       const runBucket = minuteBucket(entry.startedAt);
       if (!Number.isFinite(runBucket)) continue;
       if (buckets.some((bucket) => bucket >= runBucket)) {
         runs.delete(startedAt);
+        settled.set(key + '|' + startedAt, now);
         removed += 1;
       }
     }
-    if (!runs.size) accounts.delete(String(uid || '').trim());
+    if (!runs.size) accounts.delete(key);
     return removed;
   }
 

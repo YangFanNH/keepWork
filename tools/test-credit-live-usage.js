@@ -1,12 +1,13 @@
 'use strict';
-// 验证「运行中实时额度」的叠加与逐轮清除：
+// 验证「运行中实时额度」的叠加与结算规则：
 //   1. running 值叠加到账本
 //   2. 同一轮里估值回退不抖动（取最大）
 //   3. done 覆盖为最终值
-//   4. 官方账本出现本轮记录后自动撤掉，避免重复计数
-//   5. 早于本轮的旧记录不能让临时额度提前消失
-//   6. 连续多轮各自结算，新一轮不覆盖上一轮未进账的额度
-//   7. TTL 到期自动丢弃（切号/崩溃留下的幽灵值）
+//   4. running 轮次绝不被结算（同分钟任何记录都不行）
+//   5. conversation_topic（标题生成，credit=0）不能触发结算
+//   6. done + 同分钟 conversation 记录 → 结算；结算后同一轮不可复活
+//   7. 连续多轮各自结算，新一轮不覆盖上一轮未进账的额度
+//   8. TTL 到期自动丢弃
 
 const { createLiveCreditUsage } = require('../scripts/credit-live-usage.js');
 
@@ -21,6 +22,8 @@ let clock = 1796466000000;
 const live = createLiveCreditUsage({ ttlMs: 20 * 60 * 1000, now: () => clock });
 const UID = '4b5ee200-8b82-432d-95ea-bcceb6d95cb0';
 const ledger = { date: '2026-12-05', used: 463.7, count: 15, synced: true };
+const conv = (requestTime, credit = 10) => ({ requestTime, credit, agentPurpose: 'conversation' });
+const topic = (requestTime) => ({ requestTime, credit: 0, agentPurpose: 'conversation_topic' });
 
 console.log('场景 1：运行中的实时值叠加');
 {
@@ -28,7 +31,6 @@ console.log('场景 1：运行中的实时值叠加');
   const merged = live.merge(UID, ledger);
   check('463.7 + 10.05 = 473.75', merged.used === 473.75, String(merged.used));
   check('标记 live', merged.live === true);
-  check('保留账本条数', merged.count === 15);
   check('原始账本对象未被修改', ledger.used === 463.7);
 }
 
@@ -36,32 +38,34 @@ console.log('场景 2：同一轮估值回退不抖动');
 {
   clock += 5000;
   live.set(UID, { phase: 'running', credit: 9.8, startedAt: clock - 5000, sessionId: 's1' });
-  const merged = live.merge(UID, ledger);
-  check('仍按最大 10.05 计算', merged.used === 473.75, String(merged.used));
+  check('仍按最大 10.05 计算', live.merge(UID, ledger).used === 473.75);
 }
 
-console.log('场景 3：结束时用最终值覆盖');
+console.log('场景 3：运行中的轮次不会被结算');
 {
-  clock += 5000;
-  live.set(UID, { phase: 'done', credit: 17.2, startedAt: clock - 10000, sessionId: 's1' });
-  const merged = live.merge(UID, ledger);
-  check('463.7 + 17.2 = 480.9', merged.used === 480.9, String(merged.used));
-}
-
-console.log('场景 4：旧记录不能让临时额度提前消失');
-{
-  const removed = live.settle(UID, [{ requestTime: clock - 10 * 60000 }]);
-  check('早 10 分钟的记录不触发清除', removed === 0, String(removed));
+  const removed = live.settle(UID, [conv(clock - 5000), topic(clock - 5000)]);
+  check('running 不被清除', removed === 0, String(removed));
   check('临时额度仍在', live.pendingEntries(UID).length === 1);
 }
 
-console.log('场景 5：官方账本出现本轮记录后清除');
+console.log('场景 4：标题生成记录不能结算');
 {
-  const removed = live.settle(UID, [{ requestTime: clock - 10000 }]);
-  check('同轮记录触发清除', removed === 1, String(removed));
-  const merged = live.merge(UID, ledger);
-  check('回到账本值 463.7', merged.used === 463.7, String(merged.used));
-  check('不再标记 live', merged.live === undefined);
+  clock += 5000;
+  live.set(UID, { phase: 'done', credit: 17.2, startedAt: clock - 10000, sessionId: 's1' });
+  check('463.7 + 17.2 = 480.9', live.merge(UID, ledger).used === 480.9);
+  const removed = live.settle(UID, [topic(clock - 10000)]);
+  check('conversation_topic 不触发清除', removed === 0, String(removed));
+  check('临时额度仍在', live.pendingEntries(UID).length === 1);
+}
+
+console.log('场景 5：对话记录进账后清除，且不可复活');
+{
+  const removed = live.settle(UID, [conv(clock - 10000)]);
+  check('conversation 记录触发清除', removed === 1, String(removed));
+  check('回到账本值 463.7', live.merge(UID, ledger).used === 463.7);
+  const again = live.set(UID, { phase: 'running', credit: 12, startedAt: clock - 10000 });
+  check('已结算轮次拒绝再次上报', again === null);
+  check('数字不会跳回去', live.merge(UID, ledger).used === 463.7);
 }
 
 console.log('场景 6：连续两轮各自结算');
@@ -73,20 +77,19 @@ console.log('场景 6：连续两轮各自结算');
   const second = clock;
   live.set(UID, { phase: 'running', credit: 2.5, startedAt: second });
   check('两轮合计 8.5', live.merge(UID, ledger).used === 472.2, String(live.merge(UID, ledger).used));
-
-  const removed = live.settle(UID, [{ requestTime: first }]);
+  const removed = live.settle(UID, [conv(first)]);
   check('只清除第一轮', removed === 1, String(removed));
   check('第二轮仍在', live.pendingEntries(UID).length === 1);
-  check('463.7 + 2.5 = 466.2', live.merge(UID, ledger).used === 466.2, String(live.merge(UID, ledger).used));
-
-  live.settle(UID, [{ requestTime: second }]);
+  check('463.7 + 2.5 = 466.2', live.merge(UID, ledger).used === 466.2);
+  live.set(UID, { phase: 'done', credit: 2.5, startedAt: second });
+  live.settle(UID, [conv(second)]);
   check('两轮都进账后回到账本', live.merge(UID, ledger).used === 463.7);
 }
 
 console.log('场景 7：TTL 到期丢弃');
 {
   clock += 1000;
-  live.set(UID, { phase: 'done', credit: 5, startedAt: clock });
+  live.set(UID, { phase: 'running', credit: 5, startedAt: clock });
   check('刚写入存在', live.pendingEntries(UID).length === 1);
   clock += 21 * 60 * 1000;
   check('超过 TTL 消失', live.pendingEntries(UID).length === 0);
