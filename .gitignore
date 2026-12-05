@@ -1,5 +1,18 @@
-# keepWork 本体：安装目录内容，不入版本库
-/scripts/
+# ============================================================
+# keepWork 源码纳管规则
+#
+# 本仓库现在同时是安装目录与源码仓库：
+#   scripts/ 下的 .js / .ps1 / .sh / Go 源码  —— 入库，直接修改
+#   内置运行时与第三方依赖                    —— 不入库（二进制/可重建）
+# ============================================================
+
+# 内置 Node 运行时（约 84 MB 二进制，由官方发行包提供）
+/scripts/runtime/
+
+# 第三方依赖（可从发行包复制或 npm i 重建）
+/scripts/node_modules/
+
+# 原生启动器 / 原生 helper（二进制）
 /keepWorkLauncher.exe
 
 # Inno Setup 卸载产物（含固化的绝对安装路径，迁移后已废弃）
@@ -8,13 +21,25 @@
 /卸载 keepWork.exe
 /卸载 keepWork.dat
 
-# 图标资源
+# 图标二进制（构建产物，源 svg 已在 scripts/assets 入库）
 /*.ico
+/scripts/*.ico
 
-# 本地临时/备份文件
+# macOS 垃圾文件（发行包里的 dmg 布局目录带入）
+.DS_Store
+
+# 本地临时/备份文件（补丁时代遗留，勿入库）
 *.bak-*
+*.bak2-*
 *.orig
 *.rej
+*.tmp
+*.log
+*.pid
+
+# 数据库副作用文件（SQLite 运行期生成）
+*.db-shm
+*.db-wal
 
 # 工作区记忆与工具数据
 /.workbuddy/

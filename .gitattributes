@@ -1,0 +1,32 @@
+# ============================================================
+# 行尾与二进制策略
+#
+# keepWork 的部分发行文件是 CRLF（典型：scripts/inject.js，1.4 MB 单行压缩代码），
+# 而绝大多数 .js 是 LF。Git 若按 autocrlf 规范化行尾，会改写工作区文件、
+# 破坏运行期按字节校验的注入逻辑。
+#
+# 因此默认对所有文件关闭行尾转换（-text），原样存取；
+# 文本文件仍可正常 diff / blame（-text 只禁用 EOL 规范化，不是 binary）。
+# ============================================================
+
+* -text
+
+# 明确按二进制处理，避免无意义的 diff 与合并冲突
+*.webp binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.ico  binary
+*.icns binary
+*.exe  binary
+*.dat  binary
+*.zip  binary
+*.node binary
+
+# CRLF 源文件：显式标注，禁止任何转换
+scripts/inject.js -text
+
+# 文档与配置使用 LF，便于跨工具查看
+*.md  text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
