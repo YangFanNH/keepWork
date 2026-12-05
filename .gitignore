@@ -15,3 +15,6 @@
 *.bak-*
 *.orig
 *.rej
+
+# 工作区记忆与工具数据
+/.workbuddy/
