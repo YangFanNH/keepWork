@@ -1,0 +1,50 @@
+--- "D:/Program Files (x86)/keepWork/scripts/lib.js.bak-20261205"	2026-12-05 15:02:07.369247800 +0800
++++ "D:/Program Files (x86)/keepWork/scripts/lib.js"	2026-12-05 15:02:25.564646300 +0800
+@@ -130,6 +130,32 @@
+   }
+ }
+ 
++// [wd-compat] WorkBuddy 5.12+ 采用版本化目录布局：安装根目录的 WorkBuddy.exe 只是启动器
++// （stub），真正的 Electron 主程序位于 versions/<版本号>/WorkBuddy-app.exe。stub 不支持
++// ELECTRON_RUN_AS_NODE（会直接拉起 GUI 子进程并以 exit=0 退出），因此取钥必须直接调用
++// 版本化主程序；根目录 stub 仅作为旧版布局的兜底。
++function wdCompatWindowsVersionedExes(exe) {
++  try {
++    const versionsDir = path.win32.join(path.win32.dirname(exe), 'versions');
++    if (!fs.existsSync(versionsDir)) return [];
++    const base = path.win32.basename(exe).replace(/\.exe$/i, '');
++    const names = [`${base}-app.exe`, 'WorkBuddy-app.exe', 'WorkBuddyAI-app.exe'];
++    const found = [];
++    for (const entry of fs.readdirSync(versionsDir, { withFileTypes: true })) {
++      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
++      for (const name of names) {
++        const candidate = path.win32.join(versionsDir, entry.name, name);
++        if (fs.existsSync(candidate)) { found.push(candidate); break; }
++      }
++    }
++    // 版本号降序，优先使用最新版本的主程序
++    const verOf = (p) => path.win32.basename(path.win32.dirname(p));
++    return found.sort((a, b) => verOf(b).localeCompare(verOf(a), undefined, { numeric: true }));
++  } catch (_) {
++    return [];
++  }
++}
++
+ function wdCompatWindowsExeCandidates(options = {}) {
+   const pathApi = path.win32;
+   const localAppData = String(options.localAppData || process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'));
+@@ -146,7 +172,13 @@
+     pathApi.join(localAppData, 'Programs', 'WorkBuddy', 'WorkBuddy.exe'),
+     pathApi.join(localAppData, 'Programs', 'WorkBuddyAI', 'WorkBuddyAI.exe'),
+   );
+-  return [...new Set(candidates.filter(Boolean))];
++  const bases = [...new Set(candidates.filter(Boolean))];
++  const expanded = [];
++  for (const exe of bases) {
++    for (const versioned of wdCompatWindowsVersionedExes(exe)) expanded.push(versioned);
++    expanded.push(exe);
++  }
++  return [...new Set(expanded)];
+ }
+ 
+ function wdCompatExeCandidates() {
