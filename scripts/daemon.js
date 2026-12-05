@@ -155,6 +155,7 @@ const { buildCreditResourceBody } = require('./credit-resource-queries.js');
 const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usage.js');
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
 const { createCreditUsageStore } = require('./credit-usage-store.js');
+const { createLiveCreditUsage } = require('./credit-live-usage.js');
 const { scanTokenStatsCached, tokenStatsCacheReady } = require('./token-stats.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
@@ -592,6 +593,9 @@ const themeTextShadow = require('./theme-text-shadow.js').createThemeTextShadow(
 const MAX_BACKGROUND_BLUR_PX = 32;
 const CREDIT_USAGE_DB_FILE = path.join(DATA_DIR, 'credit-usage.db');
 const CREDIT_USAGE_STORE = createCreditUsageStore({ dbPath: CREDIT_USAGE_DB_FILE, profileId: PROFILE.id });
+// 客户端运行中会实时显示本轮「已消耗」，结束后报「共消耗」。官方账本要几分钟后才
+// 结算，这里先把它作为临时额度叠加展示，账本出现本轮记录后自动撤掉。
+const LIVE_CREDIT_USAGE = createLiveCreditUsage();
 const creditHistorySync = createCreditHistorySync({
   cacheFile: path.join(DATA_DIR, 'credit-stats-cache.json'),
   apiHost: PROFILE.apiHost,
@@ -10617,7 +10621,12 @@ async function refreshCreditRotationAccounts(currentUid, currentResult) {
 async function listDailyUsage(accounts, date = todayStr()) {
   const list = Array.isArray(accounts) ? accounts : [];
   if (!list.length) return {};
-  return CREDIT_USAGE_STORE.listDailyUsage(list.map((account) => account.uid), date);
+  const summaries = await CREDIT_USAGE_STORE.listDailyUsage(list.map((account) => account.uid), date);
+  for (const account of list) {
+    if (!summaries[account.uid]) continue;
+    summaries[account.uid] = LIVE_CREDIT_USAGE.merge(account.uid, summaries[account.uid]);
+  }
+  return summaries;
 }
 
 async function syncCurrentCreditUsage(uid, accessToken, options = {}) {
@@ -10653,6 +10662,10 @@ async function syncCurrentCreditUsage(uid, accessToken, options = {}) {
       anchorRequestId: result.newestRequestId || (state && state.anchorRequestId) || '',
       syncedAt: nowMs,
     });
+    // 账本里已经出现本轮记录，临时额度必须撤掉，否则会重复计数。
+    if (LIVE_CREDIT_USAGE.settle(uid, result.records)) {
+      log(`[credits-usage] 本轮已进账，撤掉实时额度 ${uid.slice(0, 8)}`);
+    }
     if (reconcile) {
       creditUsageReconcileAt.set(uid, nowMs);
       log(`[credits-usage] 对账刷新 ${uid.slice(0, 8)}: ${result.records.length} 条`);
@@ -11663,6 +11676,23 @@ function handleApi(req, res) {
       });
   }
 
+  // 客户端运行中的实时额度上报：官方账本结算前的临时叠加值。
+  if (req.method === 'POST' && p === '/api/credits/live') {
+    return readBody(req).then(async (body) => {
+      const uid = String(body.uid || '').trim();
+      if (!uid || !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
+      const entry = LIVE_CREDIT_USAGE.set(uid, {
+        credit: body.credit,
+        phase: body.phase,
+        startedAt: body.startedAt,
+        sessionId: body.sessionId,
+      });
+      if (!entry) return json(res, 400, { ok: false, error: '额度值无效' });
+      const summary = await CREDIT_USAGE_STORE.dailyUsageForUid(uid, todayStr(new Date()));
+      return json(res, 200, { ok: true, entry, todayUsage: LIVE_CREDIT_USAGE.merge(uid, summary) });
+    }).catch((error) => json(res, 400, { ok: false, error: error.message }));
+  }
+
   // 查询指定账号的剩余积分（v2 全量资源 Account 汇总）
   if (req.method === 'POST' && p === '/api/credits') {
     return readBody(req).then(async (body) => {
@@ -11703,7 +11733,7 @@ function handleApi(req, res) {
         };
         // Cache failures must not turn a successful credit query into an error.
         try { accountCreditCache.set(uid, r); } catch (_) { log('[credits] 本地积分缓存写入失败'); }
-        if (usage.synced) payload.todayUsage = usage.value;
+        if (usage.synced) payload.todayUsage = LIVE_CREDIT_USAGE.merge(uid, usage.value);
         return json(res, 200, payload);
       } catch (e) {
         log(`[credits] 查询 ${uid} 积分失败: ${e.message}`);

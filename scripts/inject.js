@@ -2933,6 +2933,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '正在发起授权…': 'Starting authorization…', '再想想': 'Not now',
     '如果未完成，继续执行；已完成则回复"已完成"': 'If unfinished, continue; if finished, reply “Finished”.',
     '暂无可用积分': 'No credits available', '今日已使用': 'Used today', '不限量': 'Unlimited',
+    '含运行中的实时消耗': 'Includes live spend from the running turn',
     '正在': '', '安装包': 'installer package', '归档': 'archive', '重复': 'duplicate', '选择': 'selection', '读取': 'read', '尚未': 'not yet',
     '已就绪': 'ready', '完整性': 'integrity', '落盘': 'write to disk', '校验安装包…': 'Verifying installer package…', '正在下载安装包…': 'Downloading installer package…',
     '下载安装包失败': 'Downloading the installer package failed', '安装包校验失败，已删除损坏包': 'Installer package verification failed; the damaged package was deleted',
@@ -17178,7 +17179,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!usage || usage.synced !== true) return '';
       var used = Number(usage.used);
       if (!isFinite(used) || used <= 0) return '';
-      return '<span class="wbs-usage-tag"><span>今日已使用</span>' + CREDIT_ICON + '<b>' + fmtCredits(used) + '</b></span>';
+      var liveTip = usage.live
+        ? ' title="' + escAttr(wbsTranslateString('含运行中的实时消耗', WBS_LANGUAGE)) + '"'
+        : '';
+      return '<span class="wbs-usage-tag"' + liveTip + '><span>今日已使用</span>' + CREDIT_ICON + '<b>' + fmtCredits(used) + '</b></span>';
     }
 
     function accountStatusTagsHtml(a) {
@@ -19032,6 +19036,115 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var cellSwitch = card.querySelector('.wbs-acc-switch');
       if (cellSwitch) cellSwitch.style.display = account && account.authValid === false ? 'none' : '';
     }
+
+    // ===== 运行中的实时额度 =====
+    // 官方用量接口是「先跑后结算」，要几分钟才出现记录、数值还可能上调；但当前对话的
+    // streaming footer 会实时显示本轮「已消耗」，结束后显示「共消耗」。把这两个值上报给
+    // daemon 作为临时额度叠加，账本进账后由后端自动撤销，避免重复计数。
+    var creditLiveState = { running: false, value: null, startedAt: 0, lastFinishedText: '', settleUntil: 0 };
+    var creditLiveUid = '';
+    var creditLiveUidPending = null;
+
+    function creditLiveCurrentUid() {
+      if (state.current && state.current.uid) return Promise.resolve(String(state.current.uid));
+      if (creditLiveUid) return Promise.resolve(creditLiveUid);
+      if (!creditLiveUidPending) {
+        creditLiveUidPending = api('/api/current').then(function (current) {
+          creditLiveUid = String(current && current.uid || '').trim();
+          creditLiveUidPending = null;
+          return creditLiveUid;
+        }).catch(function () { creditLiveUidPending = null; return ''; });
+      }
+      return creditLiveUidPending;
+    }
+
+    function parseCreditText(text) {
+      var match = /([0-9][0-9,]*(?:\.[0-9]+)?)/.exec(String(text || ''));
+      if (!match) return null;
+      var value = Number(match[1].replace(/,/g, ''));
+      return isFinite(value) ? value : null;
+    }
+
+    function applyLiveTodayUsage(uid, todayUsage) {
+      for (var i = 0; i < state.accounts.length; i++) {
+        if (state.accounts[i].uid !== uid) continue;
+        state.accounts[i].todayUsage = todayUsage;
+        if (state.open && state.accounts[i].credits !== undefined) {
+          updateCreditCell(uid, state.accounts[i].credits, state.accounts[i].creditSegments || []);
+        }
+        return;
+      }
+    }
+
+    function sendLiveCredit(phase, credit) {
+      if (credit == null || !isFinite(Number(credit))) return;
+      var startedAt = creditLiveState.startedAt || Date.now();
+      creditLiveCurrentUid().then(function (uid) {
+        if (!uid) return null;
+        var conversations = window.wb && window.wb.conversations;
+        return api('/api/credits/live', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            uid: uid,
+            phase: phase,
+            credit: Number(credit),
+            startedAt: startedAt,
+            sessionId: String(conversations && conversations.currentId || ''),
+          }),
+        }).then(function (result) {
+          if (result && result.todayUsage) applyLiveTodayUsage(uid, result.todayUsage);
+        });
+      }).catch(function () {});
+    }
+
+    function pollLiveCredit() {
+      if (!alive || WBS_PROFILE_IS_AI || !CAPS.accounts) return;
+      var streaming = document.querySelector('.conversation-streaming-footer .cb-credit-usage-text');
+      if (streaming) {
+        if (!creditLiveState.running) {
+          creditLiveState.running = true;
+          creditLiveState.startedAt = Date.now();
+          creditLiveState.value = null;
+          creditLiveState.settleUntil = 0;
+          // 记录本轮开始前最后一条已完成 footer 的文案，结束后只有文案变化才认定
+          // 是新一轮的「共消耗」，避免把上一条消息的旧值当成这一轮的最终值。
+          var finished = document.querySelectorAll('.conversation-finished-footer .cb-credit-usage-text');
+          creditLiveState.lastFinishedText = finished.length
+            ? String(finished[finished.length - 1].textContent || '')
+            : '';
+        }
+        var running = parseCreditText(streaming.textContent);
+        if (running != null && (creditLiveState.value == null || Math.abs(running - creditLiveState.value) >= 0.01)) {
+          creditLiveState.value = running;
+          sendLiveCredit('running', running);
+        }
+        return;
+      }
+      if (creditLiveState.running) {
+        creditLiveState.running = false;
+        // 结束后 React 需要一帧才把 streaming footer 换成 finished footer，留 8s 窗口。
+        creditLiveState.settleUntil = Date.now() + 8000;
+      }
+      if (!creditLiveState.settleUntil) return;
+      if (Date.now() > creditLiveState.settleUntil) {
+        creditLiveState.settleUntil = 0;
+        sendLiveCredit('done', creditLiveState.value);
+        return;
+      }
+      var nodes = document.querySelectorAll('.conversation-finished-footer .cb-credit-usage-text');
+      var last = nodes.length ? String(nodes[nodes.length - 1].textContent || '') : '';
+      if (last && last !== creditLiveState.lastFinishedText) {
+        creditLiveState.lastFinishedText = last;
+        creditLiveState.settleUntil = 0;
+        var finalValue = parseCreditText(last);
+        if (finalValue != null) {
+          creditLiveState.value = finalValue;
+          sendLiveCredit('done', finalValue);
+        }
+      }
+    }
+    setBuildInterval(pollLiveCredit, 2000);
 
     // ===== 调试：暴露内部状态到 window.__wbsDiag（控制台可调） =====
     // Alt+D 切换调试面板可见。诊断期临时功能，确认修复后可移除。
