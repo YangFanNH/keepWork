@@ -42,6 +42,52 @@ function canonical(value, aliases) {
   return result;
 }
 
+// artifact-index 是两个账号各自维护的产物索引：lastUpdated 以及每条产物的
+// createdAt/updatedAt 都是本地写入时间，副本落盘后必然与源不同。若把它们
+// 计入语义指纹，消息逐条一致的同一会话也会被判成「内容冲突」，表现为每次
+// 切换账号都跳过该会话、副本停在首次复制时的状态。
+// 只忽略这三个时间戳；产物名、URI、大小、变更类型、增删行数仍参与比较。
+// 版本号用于让旧缓存指纹（含时间戳的 v1）失效。
+const ARTIFACT_INDEX_SEMANTIC_VERSION = 2;
+const ARTIFACT_ITEM_VOLATILE_KEYS = new Set(['createdAt', 'updatedAt']);
+// agent:///<sessionId>/tasks/<sessionId> 这类 URI 把会话 id 嵌在字符串里，
+// canonical() 只认独立的身份字段，识别不到。副本的 URI 指向自身 id 才是对的，
+// 所以比较前把别名统一替换成占位符。
+const ARTIFACT_IDENTITY_TEXT_KEYS = new Set(['uri', 'id']);
+function normalizeAliasText(text, aliases) {
+  let result = text;
+  for (const id of aliases) {
+    if (!id || !result.includes(id)) continue;
+    result = result.split(id).join('__session__');
+  }
+  return result;
+}
+function canonicalArtifactIndex(value, aliases) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return canonical(value, aliases);
+  const stable = {};
+  for (const key of Object.keys(value)) {
+    if (key === 'lastUpdated') continue;
+    if (key === 'artifacts' && Array.isArray(value[key])) {
+      stable[key] = value[key].map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        const copy = {};
+        for (const itemKey of Object.keys(item)) {
+          if (ARTIFACT_ITEM_VOLATILE_KEYS.has(itemKey)) continue;
+          if (ARTIFACT_IDENTITY_TEXT_KEYS.has(itemKey) && typeof item[itemKey] === 'string') {
+            copy[itemKey] = normalizeAliasText(item[itemKey], aliases);
+            continue;
+          }
+          copy[itemKey] = item[itemKey];
+        }
+        return copy;
+      });
+      continue;
+    }
+    stable[key] = value[key];
+  }
+  return canonical(stable, aliases);
+}
+
 function safePath(root, relative) {
   const parts = relative.split('/');
   if (parts.some(part => !part || part === '.' || part === '..' || /[\\\x00]/.test(part))) throw Error('无效的会话文件路径');
@@ -210,10 +256,16 @@ function readSnapshot(root, id, aliases = [], cache = null) {
     total += stat.size;
     const hit = cached(relative, stat);
     if (hit) {
+      // A cached artifact-index fingerprint written before the semantic version
+      // bump still contains the per-account timestamps. Force one recompute so
+      // the upgrade does not keep reporting a false conflict until the file
+      // happens to change.
+      const staleArtifactSemantic = logical === 'artifact-index/__session__.json' &&
+        hit.artifactSemanticVersion !== ARTIFACT_INDEX_SEMANTIC_VERSION;
       const entry = {
         relative, hash: hit.hash, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs,
         size: stat.size, ctimeMs: stat.ctimeMs,
-        semantic: typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
+        semantic: !staleArtifactSemantic && typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
         semanticAliases: Array.isArray(hit.aliases) ? hit.aliases : null,
         records: Array.isArray(hit.records) ? hit.records : null,
       };
@@ -280,18 +332,20 @@ function readSnapshot(root, id, aliases = [], cache = null) {
   if (indexEntry && !(indexEntry.semantic && aliasesEqual(indexEntry.semanticAliases, knownIds))) {
     let value;
     try { value = JSON.parse(indexEntry.bytes.toString('utf8')); } catch (_) { throw Error('会话产物索引损坏，未同步'); }
-    indexEntry.semantic = digest(JSON.stringify(canonical(value, knownIds)));
+    indexEntry.semantic = digest(JSON.stringify(canonicalArtifactIndex(value, knownIds)));
     indexEntry.semanticAliases = [...knownIds];
   }
   for (const [key, entry] of files) {
     if (!entry.semantic) entry.semantic = entry.hash;
     if (cache) {
-      cache.set(entry.relative, {
+      const cachedEntry = {
         size: entry.size, mtimeMs: entry.mtimeMs, ctimeMs: entry.ctimeMs,
         hash: entry.hash, mode: entry.mode, semantic: entry.semantic,
         aliases: entry.semanticAliases ? [...entry.semanticAliases] : null,
         records: entry.records ? [...entry.records] : null,
-      });
+      };
+      if (entry.relative === 'artifact-index/__session__.json') cachedEntry.artifactSemanticVersion = ARTIFACT_INDEX_SEMANTIC_VERSION;
+      cache.set(entry.relative, cachedEntry);
     }
   }
   return { root, id, aliases: knownIds, files, records, transcriptKey, totalBytes: total, cache };
@@ -425,10 +479,12 @@ async function readSnapshotAsync(root, id, aliases = [], cache = null) {
     const hit = cached(relative, stat);
     let entry;
     if (hit) {
+      const staleArtifactSemantic = logical === 'artifact-index/__session__.json' &&
+        hit.artifactSemanticVersion !== ARTIFACT_INDEX_SEMANTIC_VERSION;
       entry = {
         relative, sourcePath: file, hash: hit.hash, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs,
         size: stat.size, ctimeMs: stat.ctimeMs,
-        semantic: typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
+        semantic: !staleArtifactSemantic && typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
         semanticAliases: Array.isArray(hit.aliases) ? hit.aliases : null,
         records: Array.isArray(hit.records) ? hit.records : null,
       };
@@ -447,10 +503,14 @@ async function readSnapshotAsync(root, id, aliases = [], cache = null) {
       };
     }
     files.set(logical, entry);
-    if (cache) cache.set(relative, {
-      size: entry.size, mtimeMs: entry.mtimeMs, ctimeMs: entry.ctimeMs, hash: entry.hash,
-      mode: entry.mode, semantic: entry.semantic, aliases: entry.semanticAliases, records: entry.records,
-    });
+    if (cache) {
+      const cachedEntry = {
+        size: entry.size, mtimeMs: entry.mtimeMs, ctimeMs: entry.ctimeMs, hash: entry.hash,
+        mode: entry.mode, semantic: entry.semantic, aliases: entry.semanticAliases, records: entry.records,
+      };
+      if (logical === 'artifact-index/__session__.json') cachedEntry.artifactSemanticVersion = ARTIFACT_INDEX_SEMANTIC_VERSION;
+      cache.set(relative, cachedEntry);
+    }
   }
 
   const projects = path.join(root, 'projects');
@@ -490,17 +550,21 @@ async function readSnapshotAsync(root, id, aliases = [], cache = null) {
       if (/变化/.test(String(error && error.message))) throw error;
       throw Error('会话产物索引损坏，未同步');
     }
-    indexEntry.semantic = digest(JSON.stringify(canonical(value, knownIds)));
+    indexEntry.semantic = digest(JSON.stringify(canonicalArtifactIndex(value, knownIds)));
     indexEntry.semanticAliases = [...knownIds];
   }
   for (const entry of files.values()) {
     if (!entry.semantic) entry.semantic = entry.hash;
-    if (cache) cache.set(entry.relative, {
-      size: entry.size, mtimeMs: entry.mtimeMs, ctimeMs: entry.ctimeMs,
-      hash: entry.hash, mode: entry.mode, semantic: entry.semantic,
-      aliases: entry.semanticAliases ? [...entry.semanticAliases] : null,
-      records: entry.records ? [...entry.records] : null,
-    });
+    if (cache) {
+      const cachedEntry = {
+        size: entry.size, mtimeMs: entry.mtimeMs, ctimeMs: entry.ctimeMs,
+        hash: entry.hash, mode: entry.mode, semantic: entry.semantic,
+        aliases: entry.semanticAliases ? [...entry.semanticAliases] : null,
+        records: entry.records ? [...entry.records] : null,
+      };
+      if (entry.relative === 'artifact-index/__session__.json') cachedEntry.artifactSemanticVersion = ARTIFACT_INDEX_SEMANTIC_VERSION;
+      cache.set(entry.relative, cachedEntry);
+    }
   }
   return { root, id, aliases: knownIds, files, records, transcriptKey, totalBytes: total, cache };
 }
@@ -1111,4 +1175,6 @@ async function repairRuntimeIdentity(snapshot, options) {
 module.exports = {
   readSessionSizes, readSnapshot, readSnapshotAsync, readSessionFingerprintAsync, readSessionQuickFingerprintAsync, compareSnapshots, selectTargetSnapshot,
   applySnapshot, applySnapshotAsync, repairRuntimeIdentity, pruneSyncBackups, inspectSyncBackups,
+  // Exposed for the artifact-index semantic regression test.
+  canonicalArtifactIndex, ARTIFACT_INDEX_SEMANTIC_VERSION,
 };

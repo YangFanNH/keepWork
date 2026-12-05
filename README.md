@@ -42,6 +42,8 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 会话同步竞态（rebind hash / 目录竞态） | `daemon.js`、`session-sync.js` | 已内联 |
 | 额度实时计费（后端 force + 前端 20s） | `daemon.js`、`inject.js` | 已内联 |
 | 重复会话根因（lineage 成员互斥三层防护） | `lib.js`、`daemon.js` | 已内联 |
+| 产物索引误判内容冲突（时间戳 / 内嵌会话 id 未归一化） | `session-sync.js` `canonicalArtifactIndex` | 已内联 |
+| 列表刷新「假确认」（ensureList 恒返回 undefined） | `daemon.js` `refreshWorkBuddySessionList` | 已内联 |
 
 ## 修改与提交
 
@@ -75,6 +77,7 @@ git add -A && git commit -m "fix(daemon): …"
 |------|------|
 | `tools/verify-sources.js` | **源码不变量校验**（9 项）——官方更新后第一时间跑，看丢了哪些修复 |
 | `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
+| `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/prune-session-sync-cache.js` | 手动压缩 `session-sync-cache.json`（默认 dry-run，`--apply` 写回） |
 | `tools/test-lineage-exclusivity.js` | lineage 互斥不变式回归测试（21 项） |
 | `tools/migrate-superseded-members.js` | 为历史数据补 superseded 标记 |

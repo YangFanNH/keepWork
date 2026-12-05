@@ -6141,7 +6141,10 @@ async function copySessionRecord(src, targetUid, options = {}) {
       const row = await readRow(reuseId, targetUid);
       if (row) {
         log(`[sessions-auto-copy] ${sourceUid.slice(0, 8)} -> ${targetUid.slice(0, 8)} lineage ${String(lineageId).slice(0, 8)} 内容冲突，复用既有成员 ${String(reuseId).slice(0, 8)}，不再新建副本`);
-        return { status: 'skipped', sourceId: src.id, targetId: reuseId, branched: false, failedFiles: 0, warning: '内容冲突，已复用既有会话', sourceBytes: 0, totalBytes: 0, copiedBytes: 0 };
+        // Report this as a real conflict instead of a silent skip: the pair
+        // diverged and the destination was intentionally left untouched. The
+        // panel otherwise shows “跳过”, which reads like “already synced”.
+        return { status: 'conflict', conflicts: 1, sourceId: src.id, targetId: reuseId, branched: false, failedFiles: 0, warning: '内容冲突，已复用既有会话', sourceBytes: 0, totalBytes: 0, copiedBytes: 0 };
       }
     }
     const targetId = branched ? crypto.randomUUID() : selection.targetId;
@@ -6898,9 +6901,24 @@ async function refreshWorkBuddySessionList(targetUid, reason = 'sessions') {
       cdpSend('Runtime.evaluate', {
         expression: `(async function () {
           var conversations = window.wb && window.wb.conversations;
-          if (!conversations || typeof conversations.ensureList !== 'function') return false;
+          if (!conversations || typeof conversations.ensureList !== 'function') {
+            return { ok: false, error: 'conversations.ensureList 不可用' };
+          }
+          var readTotal = async function () {
+            try {
+              if (!conversations.local || typeof conversations.local.list !== 'function') return null;
+              var list = await conversations.local.list({ page: 1, size: 50 });
+              var total = list && Number(list.total);
+              return Number.isFinite(total) ? total : null;
+            } catch (_) { return null; }
+          };
+          // ensureList resolves to undefined even when it is a no-op, so the
+          // old “resolved means refreshed” check could never fail. Read the
+          // collection size around the call to prove the store was re-read.
+          var before = await readTotal();
           await conversations.ensureList('local', { view: 'active', page: 1, size: 100000 });
-          return true;
+          var after = await readTotal();
+          return { ok: true, before: before, after: after };
         })()`,
         awaitPromise: true,
         returnByValue: true,
@@ -6908,10 +6926,14 @@ async function refreshWorkBuddySessionList(targetUid, reason = 'sessions') {
       // The official SDK publishes local rows first, then optionally waits for
       // cloud folders. A slow cloud response must not hold the copy queue or
       // delay restoring the selected conversation indefinitely.
-      new Promise(resolve => { timer = setTimeout(() => resolve(null), 2000); }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), 2500); }),
     ]);
-    const confirmed = response && response.result && response.result.value === true;
-    log('[' + reason + '] 列表刷新' + (confirmed ? '已完成' : '未确认；已保留本地会话数据'));
+    const value = response && response.result ? response.result.value : null;
+    const confirmed = value === true || !!(value && value.ok);
+    const counts = value && value.ok && (value.before != null || value.after != null)
+      ? `（会话数 ${value.before == null ? '?' : value.before} → ${value.after == null ? '?' : value.after}）`
+      : '';
+    log('[' + reason + '] 列表刷新' + (confirmed ? '已完成' + counts : '未确认；已保留本地会话数据'));
     return confirmed;
   } catch (_) {
     // A disconnected renderer cannot invalidate already committed files/rows.
