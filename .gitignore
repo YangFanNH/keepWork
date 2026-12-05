@@ -1,0 +1,17 @@
+# keepWork 本体：安装目录内容，不入版本库
+/scripts/
+/keepWorkLauncher.exe
+
+# Inno Setup 卸载产物（含固化的绝对安装路径，迁移后已废弃）
+/*.dat
+/unins000.dat
+/卸载 keepWork.exe
+/卸载 keepWork.dat
+
+# 图标资源
+/*.ico
+
+# 本地临时/备份文件
+*.bak-*
+*.orig
+*.rej
