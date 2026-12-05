@@ -1,0 +1,50 @@
+#!/bin/sh
+# keepWork pre-commit 钩子
+#
+# 提交前自动做两件事：
+#   1. node --check 所有本次暂存的 scripts/*.js（语法）
+#   2. node tools/verify-sources.js（9 条源码不变量）
+#
+# 由 `git config core.hooksPath tools/hooks` 启用，钩子随仓库分发。
+# 临时跳过：git commit --no-verify
+
+set -u
+
+ROOT=$(git rev-parse --show-toplevel) || exit 1
+cd "$ROOT" || exit 1
+
+fail=0
+
+# ---------- 1. 语法检查 ----------
+staged_js=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^scripts/.*\.js$')
+
+if [ -n "$staged_js" ]; then
+  echo "[pre-commit] node --check"
+  for f in $staged_js; do
+    [ -f "$f" ] || continue
+    if node --check "$f" 2>/tmp/wd-precommit-$$.err; then
+      echo "  ok    $f"
+    else
+      echo "  FAIL  $f"
+      sed 's/^/        /' /tmp/wd-precommit-$$.err
+      fail=1
+    fi
+  done
+  rm -f /tmp/wd-precommit-$$.err
+fi
+
+# ---------- 2. 源码不变量 ----------
+if [ "$fail" -eq 0 ]; then
+  echo "[pre-commit] verify-sources"
+  if ! node tools/verify-sources.js; then
+    echo "[pre-commit] 源码不变量缺失 —— 若刚被官方更新覆盖，见 docs/源码维护与版本管理-20261205.md"
+    fail=1
+  fi
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo "[pre-commit] 提交已阻止"
+  exit 1
+fi
+
+exit 0

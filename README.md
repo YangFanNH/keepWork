@@ -65,6 +65,10 @@ git add -A && git commit -m "fix(daemon): …"
 工作流细节、官方更新覆盖后的恢复策略、提交规范见
 **`docs/源码维护与版本管理-20261205.md`**。
 
+`pre-commit` 钩子已启用（`git config core.hooksPath tools/hooks`）：
+提交时自动跑 `node --check` + `verify-sources`，失败即阻止提交；
+临时跳过用 `git commit --no-verify`。克隆后需重新设置该配置。
+
 ## 工具
 
 | 工具 | 用途 |
