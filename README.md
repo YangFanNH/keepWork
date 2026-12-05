@@ -74,6 +74,8 @@ git add -A && git commit -m "fix(daemon): …"
 | 工具 | 用途 |
 |------|------|
 | `tools/verify-sources.js` | **源码不变量校验**（9 项）——官方更新后第一时间跑，看丢了哪些修复 |
+| `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
+| `tools/prune-session-sync-cache.js` | 手动压缩 `session-sync-cache.json`（默认 dry-run，`--apply` 写回） |
 | `tools/test-lineage-exclusivity.js` | lineage 互斥不变式回归测试（21 项） |
 | `tools/migrate-superseded-members.js` | 为历史数据补 superseded 标记 |
 | `tools/analyze-duplicates.js` | 扫描同一 lineage+uid 下的重复物理会话 |
@@ -81,6 +83,9 @@ git add -A && git commit -m "fix(daemon): …"
 
 ```bash
 node tools/verify-sources.js
+node tools/test-session-sync-cache.js
+node tools/prune-session-sync-cache.js            # 预览缓存可回收量
+node tools/prune-session-sync-cache.js --apply    # 写回
 node tools/test-lineage-exclusivity.js
 node --experimental-sqlite tools/analyze-duplicates.js
 node --experimental-sqlite tools/dedupe-sessions.js            # 预览
@@ -128,18 +133,19 @@ E:\work\keepWork\uninstall-keepwork.cmd -RemoveData  # 连 %APPDATA%\keepWork �
 **已修复**：取钥失败（P0）、日志 token 泄漏（P0）、凭据文件权限（P1）、
 会话同步竞态（3 处）、重复会话（根因 + 清理）、额度实时计费。
 
-**待修复**（2026-12-05 复查结果，详见 `docs/缺陷复查与优化建议-20261205.md`）：
+**待修复**（2026-12-05 复查结果 → 当日已修，详见 `docs/缺陷复查与优化建议-20261205.md`）：
 
-| 优先级 | 项 | 证据 |
-|--------|-----|------|
-| P1 | 客户端临时目录从不清理 | `client-tmp` 已 8.5 GB / 57,680 个文件，清理器存在但从未被触发 |
-| P1 | 同步指纹缓存 91% 是死数据 | 35 MB / 66,366 条 vs 约 199 个活跃会话；无 TTL；淘汰是 FIFO 而非 LRU |
-| P2 | `wdCompatLog` 绕过统一日志管线 | 无时间戳、无限流、不轮转，占 daemon.log 45.7% |
-| P2 | daemon.log 混入宿主 renderer 日志 | 18% 噪声，183 行 GBK 乱码 |
-| P3 | `update/` 保留 4 个版本安装包 | 112 MB 无清理 |
-| P2 | `launcher.log` / `native-launcher.log` / `watchdog.log` 无轮转 | 仍存在 |
+| 优先级 | 项 | 证据 | 状态 |
+|--------|-----|------|------|
+| P1 | 客户端临时目录从不清理 | 曾 8.5 GB / 57,680 文件 | 已修：自动清理 + 缓存目录 30 天保留 |
+| P1 | 同步指纹缓存 91% 是死数据 | 曾 35 MB / 66,366 条 vs 约 199 活跃会话 | 已修：7 天 TTL + mtime 淘汰，实测 → 2.4 MB |
+| P2 | `wdCompatLog` 绕过统一日志管线 | 曾占 daemon.log 45.7% | 已修：注入 `log()` + 60s 去重 |
+| P2 | daemon.log 混入宿主 renderer 日志 | 曾 18% 噪声、183 行乱码 | 已修：分流到 `renderer.log` |
+| P3 | `update/` 保留 4 个版本安装包 | 曾 112 MB | 已修：保留当前 + 上一版 → 56 MB |
+| P2 | `launcher.log` / `watchdog.log` 无轮转 | — | 已修：`scripts/log-rotate.js` |
 
 原报告「日志轮转循环上界与注释不一致」经复核为**误判**（实际保留 3 份历史，与注释一致），已撤销。
+`native-launcher.log` 由原生启动器二进制写入，无 JS 侧入口，暂缓。
 
 **会话同步健康度**：修复后 daemon 重启至今新增失败 **0 条**，
 `conflicts=0`、`partial=0`；lineage 活跃重复组 **0**（199 个活跃成员）。

@@ -42,6 +42,22 @@ if [ "$fail" -eq 0 ]; then
   fi
 fi
 
+# ---------- 3. 回归测试 ----------
+if [ "$fail" -eq 0 ]; then
+  echo "[pre-commit] 回归测试"
+  for t in tools/test-session-sync-cache.js tools/test-lineage-exclusivity.js; do
+    [ -f "$t" ] || continue
+    if node "$t" > /tmp/wd-precommit-$$.test 2>&1; then
+      tail -1 /tmp/wd-precommit-$$.test | sed 's/^/  /'
+    else
+      sed 's/^/  /' /tmp/wd-precommit-$$.test
+      echo "  FAIL  $t"
+      fail=1
+    fi
+  done
+  rm -f /tmp/wd-precommit-$$.test
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "[pre-commit] 提交已阻止"
   exit 1
