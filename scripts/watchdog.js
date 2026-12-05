@@ -13,6 +13,7 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const { getProfile, profileDataDir } = require('./profiles.js');
+const { checkLogRotation } = require('./log-rotate.js');
 
 const PROFILE_ID = process.env.WBSWITCH_PROFILE || 'workbuddy-cn';
 const PROFILE = getProfile(PROFILE_ID);
@@ -28,6 +29,7 @@ let restartDelay = 3000;
 
 function log(...args) {
   const line = `[${new Date().toISOString()}] ${args.join(' ')}\n`;
+  try { checkLogRotation(LOG_FILE, { every: 100 }); } catch (_) {}
   try { fs.appendFileSync(LOG_FILE, line); } catch (_) {}
   try { process.stdout.write(line); } catch (_) {}
 }

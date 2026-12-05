@@ -5,8 +5,22 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { replaceFileWithRetry } = require('./atomic-file-write');
 const RETENTION_DAYS = 7;
-const MAX_ENTRIES = 30000;
+// Directories that are caches rather than scratch space: the client rebuilds
+// them only by re-downloading (hf_*cache held 1.8 GB of model files), so a 7-day
+// mtime rule would make the next launch pay for a cold start.
+const CACHE_RETENTION_DAYS = 30;
+const CACHE_DIR_PATTERNS = [/^hf_.*cache$/i, /^scoped_dir\d+_/i, /^pytest-of-/i];
+const MAX_ENTRIES = 150000;
 const SCAN_TIMEOUT_MS = 10000;
+// Startup runs this before launching the client, so it must stay short: one
+// launch clears what it can and the next one continues. Large backlogs are
+// drained over a few launches instead of blocking a single slow boot.
+const CLEANUP_BUDGET_MS = 20000;
+const AUTO_MIN_INTERVAL_MS = 12 * 3600 * 1000;
+
+function isCacheDir(name) {
+  return CACHE_DIR_PATTERNS.some((re) => re.test(name));
+}
 
 function supported(profile, platform) {
   return platform === 'win32' && !profile.customTarget && ['workbuddy-cn', 'workbuddy-ai'].includes(profile.id);
@@ -91,17 +105,18 @@ async function scanEntry(file, cutoff, budget, depth = 0) {
   return { bytes, old, safe, signature: digest.digest('hex') };
 }
 
-async function scan(locations, cutoff) {
+async function scan(locations, cutoff, cacheCutoff = cutoff) {
   const result = { bytes: 0, cleanableBytes: 0, incomplete: false, entries: [] };
   if (!await assertRoot(locations)) return result;
   const budget = { count: 0, deadline: Date.now() + SCAN_TIMEOUT_MS };
   for (const name of await fs.promises.readdir(locations.root)) {
     try {
-      const entry = await scanEntry(path.join(locations.root, name), cutoff, budget);
+      const entryCutoff = isCacheDir(name) ? cacheCutoff : cutoff;
+      const entry = await scanEntry(path.join(locations.root, name), entryCutoff, budget);
       result.bytes += entry.bytes;
       if (entry.safe && entry.old) {
         result.cleanableBytes += entry.bytes;
-        result.entries.push({ name, ...entry });
+        result.entries.push({ name, cutoff: entryCutoff, ...entry });
       }
     } catch (_) { result.incomplete = true; }
     if (budget.count > MAX_ENTRIES || Date.now() > budget.deadline) break;
@@ -109,12 +124,20 @@ async function scan(locations, cutoff) {
   return result;
 }
 
+function retentionCutoffs(base) {
+  return {
+    cutoff: base - RETENTION_DAYS * 86400000,
+    cacheCutoff: base - CACHE_RETENTION_DAYS * 86400000,
+  };
+}
+
 async function inspectClientTemp(dataDir, profile, platform = process.platform) {
   if (!supported(profile, platform)) return { supported: false };
   const locations = paths(dataDir, profile);
   const state = readState(locations.state);
-  const { entries, ...sizes } = await scan(locations, (state.pending ? state.requestedAt : Date.now()) - RETENTION_DAYS * 86400000);
-  return { supported: true, retentionDays: RETENTION_DAYS, pending: state.pending, lastResult: state.lastResult || null, ...sizes };
+  const { cutoff, cacheCutoff } = retentionCutoffs(state.pending ? state.requestedAt : Date.now());
+  const { entries, ...sizes } = await scan(locations, cutoff, cacheCutoff);
+  return { supported: true, retentionDays: RETENTION_DAYS, cacheRetentionDays: CACHE_RETENTION_DAYS, pending: state.pending, lastResult: state.lastResult || null, ...sizes };
 }
 
 function requestClientTempCleanup(dataDir, profile, pending, platform = process.platform) {
@@ -126,14 +149,22 @@ function requestClientTempCleanup(dataDir, profile, pending, platform = process.
   return { supported: true, pending };
 }
 
-async function runPendingClientTempCleanup(dataDir, profile, { platform = process.platform, isStopped } = {}) {
+async function runPendingClientTempCleanup(dataDir, profile, { platform = process.platform, isStopped, auto = false } = {}) {
   if (!supported(profile, platform)) return { skipped: 'unsupported' };
   const locations = paths(dataDir, profile);
   // Even a cancelled request must not allow another launcher past an active cleanup.
   checkCleanupLock(locations.lock);
   let state;
   try { state = readState(locations.state); } catch (_) { return { skipped: 'invalid-settings' }; }
-  if (!state.pending) return { skipped: 'not-requested' };
+  if (!state.pending) {
+    if (!auto) return { skipped: 'not-requested' };
+    // Automatic runs are rate-limited: startup must not re-walk 50k+ entries on
+    // every launch. The first run after an upgrade has no lastResult and cleans
+    // immediately; afterwards one run per half day is enough.
+    const lastRun = Number(state.lastResult && state.lastResult.finishedAt || 0);
+    if (lastRun && Date.now() - lastRun < AUTO_MIN_INTERVAL_MS) return { skipped: 'recent' };
+    state = { pending: true, id: `auto-${Date.now()}`, requestedAt: Date.now(), auto: true };
+  }
   const stopped = async () => { try { return typeof isStopped === 'function' && await isStopped() === true; } catch (_) { return false; } };
   if (!await stopped()) return { skipped: 'client-running-or-unknown' };
   // Another launcher must not start the client while this cleanup owns the lock.
@@ -144,15 +175,19 @@ async function runPendingClientTempCleanup(dataDir, profile, { platform = proces
   }
   const result = { removedBytes: 0, removedEntries: 0, skippedEntries: 0, incomplete: false };
   try {
-    const cutoff = state.requestedAt - RETENTION_DAYS * 86400000;
-    const planned = await scan(locations, cutoff);
+    const { cutoff, cacheCutoff } = retentionCutoffs(state.requestedAt);
+    const planned = await scan(locations, cutoff, cacheCutoff);
     result.incomplete = planned.incomplete;
     let lastProcessCheck = 0;
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + CLEANUP_BUDGET_MS;
     for (const entry of planned.entries) {
       if (Date.now() > deadline) { result.incomplete = true; break; }
-      const current = readState(locations.state);
-      if (!current.pending || current.id !== state.id) return { ...result, skipped: 'cancelled' };
+      // A manual request can be cancelled from the UI; an automatic run has no
+      // request file to compare against, so it only watches the client process.
+      if (!state.auto) {
+        const current = readState(locations.state);
+        if (!current.pending || current.id !== state.id) return { ...result, skipped: 'cancelled' };
+      }
       if (Date.now() - lastProcessCheck > 2000) {
         if (!await stopped()) return { ...result, skipped: 'client-running' };
         lastProcessCheck = Date.now();
@@ -160,7 +195,7 @@ async function runPendingClientTempCleanup(dataDir, profile, { platform = proces
       try {
         if (!await assertRoot(locations)) break;
         const target = path.join(locations.root, entry.name);
-        const fresh = await scanEntry(target, cutoff, { count: 0, deadline: Date.now() + SCAN_TIMEOUT_MS });
+        const fresh = await scanEntry(target, entry.cutoff || cutoff, { count: 0, deadline: Date.now() + SCAN_TIMEOUT_MS });
         if (!fresh.safe || !fresh.old || fresh.signature !== entry.signature) { result.skippedEntries++; continue; }
         if (!await assertRoot(locations)) break;
         await fs.promises.rm(target, { recursive: true, force: false, maxRetries: 0 });
@@ -168,12 +203,16 @@ async function runPendingClientTempCleanup(dataDir, profile, { platform = proces
         result.removedEntries++;
       } catch (_) { result.skippedEntries++; }
     }
-    const current = readState(locations.state);
-    if (current.id === state.id) saveState(locations.state, { pending: false, lastResult: { ...result, finishedAt: Date.now() } });
+    if (!state.auto) {
+      const current = readState(locations.state);
+      if (current.id === state.id) saveState(locations.state, { pending: false, lastResult: { ...result, finishedAt: Date.now() } });
+    } else {
+      saveState(locations.state, { pending: false, lastResult: { ...result, auto: true, finishedAt: Date.now() } });
+    }
     return result;
   } catch (_) {
     return { ...result, skipped: 'scan-failed' };
-  } finally { fs.unlinkSync(locations.lock); }
+  } finally { try { fs.unlinkSync(locations.lock); } catch (_) {} }
 }
 
 module.exports = { inspectClientTemp, requestClientTempCleanup, runPendingClientTempCleanup };

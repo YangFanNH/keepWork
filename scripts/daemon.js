@@ -45,6 +45,7 @@ const {
 const { readClientLaunchSettings, setClientLaunchSettings, getClientLaunchArgs } = require('./client-launch-settings.js');
 const { getWorkBuddyLaunchEnv } = require('./workbuddy-launch-env.js');
 const { inspectClientTemp, requestClientTempCleanup, runPendingClientTempCleanup } = require('./client-temp.js');
+const { sessionSyncCacheExpired, pruneSessionSyncCache } = require('./session-sync-cache.js');
 const PROBE_CLIENT_RUNNING = process.argv.includes('--probe-client-running');
 const {
   assertSameProcessIdentity,
@@ -146,6 +147,7 @@ const {
   getAccountOrder,
   setAccountOrder,
   setAccountNote,
+  setWdCompatLogSink,
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
 const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
@@ -1752,6 +1754,28 @@ function log(...args) {
   }
 }
 
+// Route lib.js 的 wd-compat 诊断走同一条管线：统一时间戳、脱敏与轮转。
+setWdCompatLogSink(log);
+
+// 渲染进程 console 是宿主噪声（实测 4,574 行 / 18%，其中 183 行 GBK 乱码），
+// 混在 daemon.log 里会把业务日志稀释掉。分流到独立文件，自带 5 MB 滚动。
+const RENDERER_LOG_MAX_BYTES = 5 * 1024 * 1024;
+let rendererLogWrites = 0;
+function rendererLog(line) {
+  try {
+    const file = path.join(DATA_DIR, 'renderer.log');
+    if (++rendererLogWrites % 200 === 1) {
+      try {
+        if (fs.statSync(file).size > RENDERER_LOG_MAX_BYTES) {
+          try { fs.unlinkSync(file + '.1'); } catch (_) {}
+          fs.renameSync(file, file + '.1');
+        }
+      } catch (_) {}
+    }
+    fs.appendFileSync(file, `[${new Date().toISOString()}] [client=${PROFILE.name}] [profile=${PROFILE.id}] ${line}\n`);
+  } catch (_) {}
+}
+
 function isLockPermissionError(error) {
   return !!error && ['EACCES', 'EPERM', 'EROFS'].includes(error.code);
 }
@@ -2465,7 +2489,7 @@ function onCdpEvent(method, params) {
       } catch (_) {
         args = [];
       }
-      log(`[renderer:${type}] ${redactDiagnosticText(args.join(' '))}`);
+      rendererLog(`[renderer:${type}] ${redactDiagnosticText(args.join(' '))}`);
       break;
     }
     case 'Runtime.exceptionThrown': {
@@ -3420,9 +3444,15 @@ function relaunchWorkBuddy() {
       }
       // 日志用 ASCII 标记（非用户可见文案，无需进 i18n 词典）
       log(`[logout] 以 ${environmentMode ? '环境变量' : '命令行参数'} CDP=${port} 重启 WorkBuddy: ${command}${viaLauncher ? ' [via launcher]' : ''}`);
-      if (IS_WIN) await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
-        isStopped: () => verifiedWindowsWorkBuddyProcesses(command).length === 0,
-      });
+      // 重启客户端前的自动清理：失败不阻断重启
+      if (IS_WIN) {
+        try {
+          await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
+            isStopped: () => verifiedWindowsWorkBuddyProcesses(command).length === 0,
+            auto: true,
+          });
+        } catch (_) {}
+      }
       const childEnv = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env);
       if (environmentMode) childEnv.WORKBUDDY_REMOTE_DEBUGGING_PORT = String(port);
       if (viaLauncher) {
@@ -5521,31 +5551,43 @@ async function importSessionArchives(payload, targetUid, staged = false) {
 
 // Session-copy fingerprint cache: files whose size/mtime/ctime are unchanged
 // reuse their stored SHA-256 instead of being re-read on every sync. Best
-// effort only — a lost or stale entry just costs one re-read. The cap must
-// cover every session file on disk (tens of thousands), or active sessions
-// evict each other and the cache never warms up.
-const SESSION_SYNC_CACHE_LIMIT = 100000;
+// effort only — a lost or stale entry just costs one re-read.
+//
+// 淘汰策略见 session-sync-cache.js：TTL 优先，其次按 mtime 最旧淘汰（不是插入顺序）。
 const SESSION_SYNC_CACHE_VERSION = 2;
 let sessionSyncCacheState = null;
+
 function getSessionSyncCache() {
   if (sessionSyncCacheState) return sessionSyncCacheState.map;
   const file = path.join(DATA_DIR, 'session-sync-cache.json');
   const map = new Map();
+  let loaded = 0;
+  let pruned = 0;
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (raw && raw.version === SESSION_SYNC_CACHE_VERSION && raw.entries && typeof raw.entries === 'object') {
+      const now = Date.now();
       for (const [key, entry] of Object.entries(raw.entries)) {
         if (!entry || typeof entry !== 'object') continue;
         if (typeof entry.hash !== 'string' || !entry.hash) continue;
         if (![entry.size, entry.mtimeMs, entry.ctimeMs].every(Number.isFinite)) continue;
+        if (sessionSyncCacheExpired(entry, now)) { pruned += 1; continue; }
         map.set(key, entry);
+        loaded += 1;
       }
     }
   } catch (_) {}
-  while (map.size > SESSION_SYNC_CACHE_LIMIT) map.delete(map.keys().next().value);
+  pruned += pruneSessionSyncCache(map);
   sessionSyncCacheState = { file, map, timer: null, dirty: false };
   const set = map.set.bind(map);
   map.set = (key, value) => { sessionSyncCacheState.dirty = true; return set(key, value); };
+  // Shrink the file once on startup instead of waiting for the next sync write:
+  // the saved copy is what the next boot has to JSON.parse synchronously.
+  if (pruned > 0) {
+    sessionSyncCacheState.dirty = true;
+    try { log(`[session-sync-cache] 淘汰 ${pruned} 条过期指纹（保留 ${loaded} 条活跃）`); } catch (_) {}
+    scheduleSessionSyncCacheSave();
+  }
   return map;
 }
 function scheduleSessionSyncCacheSave() {
@@ -5556,7 +5598,7 @@ function scheduleSessionSyncCacheSave() {
     if (!state.dirty) return;
     state.dirty = false;
     try {
-      while (state.map.size > SESSION_SYNC_CACHE_LIMIT) state.map.delete(state.map.keys().next().value);
+      pruneSessionSyncCache(state.map);
       fs.mkdirSync(path.dirname(state.file), { recursive: true });
       replaceFileWithRetry(state.file, JSON.stringify({ version: SESSION_SYNC_CACHE_VERSION, entries: Object.fromEntries(state.map) }), 0o600);
     } catch (_) { state.dirty = true; }
@@ -13945,6 +13987,47 @@ if (PROBE_CLIENT_RUNNING) {
 ensureDirs(DATA_DIR, log);
 if (!acquireDaemonLock()) process.exit(0);
 startClientRunningMonitor();
+// update/ 里每个安装包 28 MB，历史版本从不清理（实测 4 份共 112 MB）。
+// 回滚只需要当前 + 上一版，其余删除；update-debug.log 超过 5 MB 时滚动一次。
+const UPDATE_CACHE_KEEP = 2;
+const UPDATE_DEBUG_LOG_MAX_BYTES = 5 * 1024 * 1024;
+function pruneUpdateCache() {
+  const dir = path.join(DATA_DIR, 'update');
+  let removed = 0;
+  let kept = 0;
+  try {
+    const entries = fs.readdirSync(dir)
+      .map((name) => {
+        const m = /^keepWork-(\d+(?:\.\d+)+)\.exe$/i.exec(name);
+        return m ? { name, version: m[1].split('.').map(Number) } : null;
+      })
+      .filter(Boolean);
+    entries.sort((a, b) => {
+      const len = Math.max(a.version.length, b.version.length);
+      for (let i = 0; i < len; i += 1) {
+        const diff = (b.version[i] || 0) - (a.version[i] || 0);
+        if (diff) return diff;
+      }
+      return 0;
+    });
+    kept = Math.min(entries.length, UPDATE_CACHE_KEEP);
+    for (const entry of entries.slice(UPDATE_CACHE_KEEP)) {
+      try { fs.unlinkSync(path.join(dir, entry.name)); removed += 1; } catch (_) {}
+    }
+  } catch (_) {}
+  try {
+    const debugLog = path.join(dir, 'update-debug.log');
+    if (fs.statSync(debugLog).size > UPDATE_DEBUG_LOG_MAX_BYTES) {
+      try { fs.unlinkSync(debugLog + '.1'); } catch (_) {}
+      fs.renameSync(debugLog, debugLog + '.1');
+    }
+  } catch (_) {}
+  return { removed, kept };
+}
+const updateCacheCleanup = pruneUpdateCache();
+if (updateCacheCleanup.removed) {
+  log(`[update-cache] 清理 ${updateCacheCleanup.removed} 个历史安装包，保留 ${updateCacheCleanup.kept} 个`);
+}
 const sessionBackupCleanup = sessionSync.pruneSyncBackups(path.join(DATA_DIR, 'session-sync-backups'));
 if (sessionBackupCleanup.removed || sessionBackupCleanup.retainedRecovery) {
   log(`[session-sync-backups] 启动清理 ${sessionBackupCleanup.removed} 个无用备份，保留 ${sessionBackupCleanup.retainedRecovery} 个 recovery-needed 备份`);

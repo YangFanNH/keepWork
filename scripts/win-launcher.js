@@ -56,6 +56,7 @@ const { parseUiPortState, profileUiPortCandidates } = require('./ui-port.js');
 const { getClientLaunchArgs } = require('./client-launch-settings.js');
 const { getWorkBuddyLaunchEnv } = require('./workbuddy-launch-env.js');
 const { runPendingClientTempCleanup } = require('./client-temp.js');
+const { checkLogRotation } = require('./log-rotate.js');
 
 const SCRIPTS_DIR = __dirname;
 const KEEPWORK_APP_DIR = path.resolve(SCRIPTS_DIR, '..');
@@ -111,6 +112,7 @@ const PROFILE_BINARY_NAMES = new Set(PROFILE_BINARY_NAME_LIST.map((name) => Stri
 function log(...args) {
   const line = `[launcher] ${new Date().toISOString()} [client=${PROFILE.name}] [profile=${PROFILE.id}] ${args.join(' ')}\n`;
   try { process.stdout.write(line); } catch (_) {}
+  try { checkLogRotation(path.join(DATA_DIR, 'launcher.log'), { every: 200 }); } catch (_) {}
   try { fs.appendFileSync(path.join(DATA_DIR, 'launcher.log'), line); } catch (_) {}
 }
 
@@ -1189,9 +1191,14 @@ function launchWorkBuddy(wb) {
 }
 
 async function waitForWorkBuddyCdp(binary) {
-  await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
-    isStopped: () => getWorkBuddyProcesses().length === 0,
-  });
+  // Automatic cleanup must never block a launch: a lock conflict or a scan
+  // failure just means the backlog waits for the next run.
+  try {
+    await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
+      isStopped: () => getWorkBuddyProcesses().length === 0,
+      auto: true,
+    });
+  } catch (_) {}
   const deadline = Date.now() + CDP_STARTUP_TIMEOUT_MS;
   let retryWithoutCdpArg = false;
   let retryOnNextPort = false;
@@ -1655,11 +1662,14 @@ async function ensureDaemonNative(nodeBin) {
 }
 
 async function waitForWorkBuddyCdpNative(binary) {
-  await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
-    // Cleanup is optional: if CIM cannot verify even a headless/prewarm process,
-    // defer it rather than relying only on the native installation-path filter.
-    isStopped: () => !nativeWorkBuddyRunning() && getWorkBuddyProcesses().length === 0,
-  });
+  // Cleanup is optional: if CIM cannot verify even a headless/prewarm process,
+  // defer it rather than relying only on the native installation-path filter.
+  try {
+    await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
+      isStopped: () => !nativeWorkBuddyRunning() && getWorkBuddyProcesses().length === 0,
+      auto: true,
+    });
+  } catch (_) {}
   let restartedAfterHandoff = false;
   let retriedAfterUpdate = false;
   let installationChanged = false;

@@ -108,8 +108,48 @@ function wdCompatHasAuthCredential(auth) {
   return typeof value === 'string' ? value.trim().length > 0 : isWbEncryptedEnvelope(value);
 }
 
+// wd-compat diagnostics sit in lib.js, which is also required directly by tools
+// and by the injected compat script. They must go through the same pipeline as
+// the rest of daemon.log (timestamp + redaction + rotation) instead of appending
+// raw lines: an untimestamped, unlimited stream made one broken key-fetch write
+// 11.5k lines and 46% of the log, with no way to tell fresh failures from old.
+let wdCompatLogSink = null;
+const wdCompatLogSeen = new Map();
+const WD_COMPAT_LOG_REPEAT_MS = 60000;
+const WD_COMPAT_LOG_MAX_TRACKED = 200;
+
+function setWdCompatLogSink(fn) {
+  wdCompatLogSink = typeof fn === 'function' ? fn : null;
+}
+
+function emitWdCompatLine(line) {
+  if (wdCompatLogSink) {
+    try { wdCompatLogSink(line); return; } catch (_) {}
+  }
+  try {
+    fs.appendFileSync(path.join(PLATFORM_DATA_DIR, 'daemon.log'), `[${new Date().toISOString()}] ${line}\n`);
+  } catch (_) {}
+}
+
 function wdCompatLog(msg) {
-  try { fs.appendFileSync(path.join(PLATFORM_DATA_DIR, 'daemon.log'), `[wd-compat] ${msg}\n`); } catch (_) {}
+  const text = String(msg == null ? '' : msg);
+  try {
+    const now = Date.now();
+    const seen = wdCompatLogSeen.get(text);
+    // Same message within a minute is counted, not written. The counter is
+    // reported on the next line so a burst stays visible without flooding.
+    if (seen && now - seen.lastAt < WD_COMPAT_LOG_REPEAT_MS) {
+      seen.count += 1;
+      return;
+    }
+    const suffix = seen && seen.count > 1 ? `（此前重复 ${seen.count} 次，已省略）` : '';
+    if (seen) wdCompatLogSeen.delete(text);
+    if (wdCompatLogSeen.size >= WD_COMPAT_LOG_MAX_TRACKED) {
+      wdCompatLogSeen.delete(wdCompatLogSeen.keys().next().value);
+    }
+    wdCompatLogSeen.set(text, { count: 1, lastAt: now });
+    emitWdCompatLine(`[wd-compat] ${text}${suffix}`);
+  } catch (_) {}
 }
 
 // Windows 安装目录可以由用户选择，不能只依赖默认的 %LOCALAPPDATA% 路径。
@@ -2170,6 +2210,7 @@ function switchTo(dataDir, uid, log = () => {}) {
 module.exports = {
   isWbEncryptedEnvelope, // [wd-compat]
   wdCompatExeCandidates, // [wd-compat]
+  setWdCompatLogSink, // [wd-compat]
   wdCompatWindowsExeCandidates, // [wd-compat]
   wdCompatContainsEncryptedFields, // [wd-compat]
   wdCompatText, // [wd-compat]
