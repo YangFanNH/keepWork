@@ -603,7 +603,11 @@ const creditHistorySync = createCreditHistorySync({
   },
 });
 const CREDIT_USAGE_REFRESH_MS = 15000;
+// 官方对同一条 request 的 credit 会延后结算（实测 106.65 → 174.37）。锚点增量
+// 永远看不到这种修正，所以面板打开期间每分钟做一次全量对账。
+const CREDIT_USAGE_RECONCILE_MS = 60000;
 const creditUsageSyncInFlight = new Map();
+const creditUsageReconcileAt = new Map();
 const { selectRotationCandidate } = require('./credit-rotation.js');
 const WATCH_INTERVAL = 3000; // 文件监听兜底
 const BACKUP_DEBOUNCE = 1500; // CDP 事件触发的备份防抖
@@ -10633,12 +10637,15 @@ async function syncCurrentCreditUsage(uid, accessToken, options = {}) {
       ? new Date(state.lastSuccessAt)
       : now;
     const startTime = startOfLocalDay(lastSuccessAt);
+    const reconcile = options.force === true &&
+      nowMs - (creditUsageReconcileAt.get(uid) || 0) >= CREDIT_USAGE_RECONCILE_MS;
     const result = await fetchUsageSinceAnchor({
       accessToken,
       apiHost: PROFILE.apiHost || 'https://www.workbuddy.cn',
       startTime,
       endTime: now,
       anchorRequestId: state && state.anchorRequestId,
+      reconcile,
     });
     await CREDIT_USAGE_STORE.saveSuccessfulSync({
       uid,
@@ -10646,6 +10653,10 @@ async function syncCurrentCreditUsage(uid, accessToken, options = {}) {
       anchorRequestId: result.newestRequestId || (state && state.anchorRequestId) || '',
       syncedAt: nowMs,
     });
+    if (reconcile) {
+      creditUsageReconcileAt.set(uid, nowMs);
+      log(`[credits-usage] 对账刷新 ${uid.slice(0, 8)}: ${result.records.length} 条`);
+    }
     return CREDIT_USAGE_STORE.dailyUsageForUid(uid, todayStr(now));
   })();
   creditUsageSyncInFlight.set(uid, task);
@@ -11666,16 +11677,15 @@ function handleApi(req, res) {
         if (isAccountIdentityExpired(accountMeta)) return json(res, 401, { ok: false, expired: true, error: '登录身份过期' });
         const tk = wdCompatAuthToken(j.auth);
         if (!tk) return json(res, 400, { ok: false, error: '备份中无 accessToken' });
-        const current = currentAccount();
-        const shouldSyncUsage = !!(current && current.uid === uid);
-        const usagePromise = shouldSyncUsage
-          ? syncCurrentCreditUsage(uid, tk, { force: true })
-            .then((value) => ({ synced: true, value }))
-            .catch((error) => {
-              log('[credits-usage] 当前账号增量同步失败: ' + error.message);
-              return { synced: false };
-            })
-          : Promise.resolve({ synced: false });
+        // 每个账号都能用自己的 accessToken 读自己的用量（实测非当前账号同样可查）。
+        // 以前只同步当前账号，其它账号卡片会一直停在切走时的旧值：
+        // 2026-12-05 实测 a3ced5a1 卡片 83.35，官方实际 197.46。
+        const usagePromise = syncCurrentCreditUsage(uid, tk, { force: true })
+          .then((value) => ({ synced: true, value }))
+          .catch((error) => {
+            log(`[credits-usage] ${uid.slice(0, 8)} 增量同步失败: ` + error.message);
+            return { synced: false };
+          });
         const [r, usage] = await Promise.all([fetchCredits(tk, j.account), usagePromise]);
         const payload = {
           ok: true,

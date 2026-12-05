@@ -143,6 +143,11 @@ async function fetchUsageSinceAnchor(options = {}) {
   const startTime = options.startTime instanceof Date ? options.startTime : null;
   const endTime = options.endTime instanceof Date ? options.endTime : null;
   const anchorRequestId = safeText(options.anchorRequestId, 512).trim();
+  // 官方计费是「先记后结算」：同一条 request 的 credit 会在一段时间后被上调。
+  // 锚点模式只追加锚点之后的新记录，永远看不到这些修正，于是「今日已使用」会
+  // 长期停在首次出现的预估值。reconcile 模式跳过锚点，把当天全部记录读回来，
+  // 交给上层 UPSERT 覆盖旧值。20s 轮询只在打开面板时使用，量级可接受。
+  const reconcile = options.reconcile === true;
   const pageSize = Number.isSafeInteger(options.pageSize) && options.pageSize > 0
     ? options.pageSize
     : DEFAULT_PAGE_SIZE;
@@ -196,7 +201,7 @@ async function fetchUsageSinceAnchor(options = {}) {
       }
       previousRequestTime = record.requestTime;
       if (!newestRequestId) newestRequestId = record.requestId;
-      if (anchorRequestId && record.requestId === anchorRequestId) {
+      if (!reconcile && anchorRequestId && record.requestId === anchorRequestId) {
         reachedAnchor = true;
         break;
       }
