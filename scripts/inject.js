@@ -10551,6 +10551,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-batch">批量操作</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-import" title="从加密文件导入会话">' + IMPORT_ICON + '<span>导入</span></button>' +
+        '<button class="wbs-sess-bbtn wbs-sess-diverged" type="button" id="wbs-sess-diverged" style="display:none" title="两个账号对同一会话各自继续过，需要选择保留方式">' + '<span>分叉待处理</span><b id="wbs-sess-diverged-count">0</b></button>' +
         '<span class="wbs-sess-count" id="wbs-sess-count"></span>' +
         '<div class="wbs-sess-batchbar" id="wbs-sess-batchbar" style="display:none">' +
         '<button class="wbs-sess-bbtn wbs-sess-check-all" type="button" id="wbs-sess-check-all">全选</button>' +
@@ -10572,6 +10573,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-sess-copy-detail"></div><div class="wbs-sess-copy-track" role="progressbar" aria-label="会话同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="wbs-sess-copy-fill"></span></div>' +
         '</div>' +
         '<input type="file" id="wbs-sess-import-file" accept=".wds,.json,application/json,application/octet-stream" style="display:none">' +
+        '<div class="wbs-modal-mask" id="wbs-div-modal" style="display:none">' +
+        '<div class="wbs-modal wbs-div-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-div-title">' +
+        '<div class="wbs-modal-title" id="wbs-div-title">会话分叉处理</div>' +
+        '<div class="wbs-modal-body" id="wbs-div-body"></div>' +
+        '<div class="wbs-modal-actions"><button type="button" class="wbs-modal-btn" id="wbs-div-close">关闭</button></div>' +
+        '</div></div>' +
         '<div class="wbs-sess-list" id="wbs-sess-list"></div>' +
         '</div>' +
         '<div class="wbs-modal-mask" id="wbs-sess-modal" style="display:none">' +
@@ -10715,6 +10722,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!sessionsPane) return;
       var listEl = sessionsPane.querySelector('#wbs-sess-list');
       if (!listEl) return;
+      if (typeof refreshDivergedBadge === 'function') refreshDivergedBadge();
       var silent = !!(options && options.silent);
       if (silent && (!canRefreshSessions() || sessionsState.loading)) return;
       var snapshot = silent ? JSON.stringify([sessionsState.list, sessionsState.totalBytes, sessionsState.autoCopy, sessionsState.autoCopyAll]) : null;
@@ -11138,6 +11146,89 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (bar) bar.style.display = on ? 'flex' : 'none';
     }
 
+    // ===== 真分叉：对比与处理 =====
+    function divergedBadgeUpdate(list) {
+      var button = sessionsPane && sessionsPane.querySelector('#wbs-sess-diverged');
+      var count = sessionsPane && sessionsPane.querySelector('#wbs-sess-diverged-count');
+      if (!button) return;
+      var total = Array.isArray(list) ? list.length : 0;
+      if (count) count.textContent = String(total);
+      button.style.display = total > 0 ? '' : 'none';
+    }
+
+    function refreshDivergedBadge() {
+      if (!sessionsPane || !sessionsPane.dataset.built) return Promise.resolve([]);
+      return api('/api/sessions/diverged').then(function (result) {
+        var list = (result && result.diverged) || [];
+        divergedBadgeUpdate(list);
+        return list;
+      }).catch(function () { return []; });
+    }
+
+    function renderDivergenceItem(item) {
+      var time = function (value) {
+        try { return typeof fmtDateTime === 'function' ? fmtDateTime(value) : new Date(value).toLocaleString(); }
+        catch (_) { return ''; }
+      };
+      var column = function (side) {
+        var tail = (side.tail || []).map(function (msg) {
+          return '<div class="wbs-div-tail"><span class="wbs-div-tail-role">' + esc(msg.role === 'user' ? '我' : 'AI') + '</span>' + esc(String(msg.text || '')) + '</div>';
+        }).join('') || '<div class="wbs-div-tail">（没有可展示的消息）</div>';
+        return '<div class="wbs-div-col">' +
+          '<div class="wbs-div-col-title">' + esc(String(side.title || '')) + '</div>' +
+          '<div class="wbs-div-meta">' + esc(String(side.nickname || '')) + ' · ' + Number(side.messages || 0) + ' 条消息 · ' + esc(time(side.updatedAt)) + '</div>' +
+          tail + '</div>';
+      };
+      return '<div class="wbs-div-item" data-lineage="' + escAttr(String(item.lineageId || '')) + '">' +
+        '<div class="wbs-div-head">同一会话在两个账号各自继续过，内容已分叉。处理后两边会重新完全一致。</div>' +
+        '<div class="wbs-div-cols">' + column(item.source || {}) + column(item.target || {}) + '</div>' +
+        '<div class="wbs-div-actions">' +
+        '<button class="wbs-sess-bbtn" type="button" data-div-act="keep" data-uid="' + escAttr(String((item.source || {}).uid || '')) + '">保留「' + esc(String((item.source || {}).nickname || '')) + '」</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-div-act="keep" data-uid="' + escAttr(String((item.target || {}).uid || '')) + '">保留「' + esc(String((item.target || {}).nickname || '')) + '」</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-div-act="merge">融合成一条</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-div-act="both">都保留并改名</button>' +
+        '</div></div>';
+    }
+
+    function openDivergedModal() {
+      var mask = sessionsPane && sessionsPane.querySelector('#wbs-div-modal');
+      var body = sessionsPane && sessionsPane.querySelector('#wbs-div-body');
+      if (!mask || !body) return;
+      mask.style.display = '';
+      body.innerHTML = '<div class="wbs-div-empty">读取中…</div>';
+      refreshDivergedBadge().then(function (list) {
+        if (!list.length) {
+          body.innerHTML = '<div class="wbs-div-empty">当前没有待处理的分叉会话</div>';
+          return;
+        }
+        body.innerHTML = list.map(renderDivergenceItem).join('');
+      });
+    }
+
+    function closeDivergedModal() {
+      var mask = sessionsPane && sessionsPane.querySelector('#wbs-div-modal');
+      if (mask) mask.style.display = 'none';
+    }
+
+    function resolveDivergence(lineageId, strategy, keepUid, button) {
+      if (!lineageId || !strategy) return;
+      if (button) button.disabled = true;
+      var payload = { lineageId: lineageId, strategy: strategy };
+      if (keepUid) payload.keepUid = keepUid;
+      api('/api/sessions/resolve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).then(function () {
+        toast('分叉已处理，两边已重新同步一致', false, root);
+        openDivergedModal();
+        if (typeof loadSessions === 'function') loadSessions();
+      }).catch(function (error) {
+        toast('处理失败: ' + ((error && error.message) || '未知错误'), true, root);
+        if (button) button.disabled = false;
+      });
+    }
+
     function wireSessionsPane() {
       var exportCard = sessionsPane.querySelector('#wbs-sess-export-progress');
       if (exportCard) {
@@ -11280,6 +11371,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
       var importBtn = sessionsPane.querySelector('#wbs-sess-import');
       var importFile = sessionsPane.querySelector('#wbs-sess-import-file');
+      var divergedBtn = sessionsPane.querySelector('#wbs-sess-diverged');
+      if (divergedBtn) divergedBtn.addEventListener('click', openDivergedModal);
+      var divergedClose = sessionsPane.querySelector('#wbs-div-close');
+      if (divergedClose) divergedClose.addEventListener('click', closeDivergedModal);
+      var divergedBody = sessionsPane.querySelector('#wbs-div-body');
+      if (divergedBody) {
+        divergedBody.addEventListener('click', function (event) {
+          var target = event.target && event.target.closest ? event.target.closest('[data-div-act]') : null;
+          if (!target) return;
+          var item = target.closest('.wbs-div-item');
+          if (!item) return;
+          resolveDivergence(item.getAttribute('data-lineage'), target.getAttribute('data-div-act'), target.getAttribute('data-uid'), target);
+        });
+      }
+      refreshDivergedBadge();
       if (importBtn && importFile) {
         importBtn.addEventListener('click', function () { importFile.click(); });
         importFile.addEventListener('change', function (event) {
@@ -20142,6 +20248,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-model-eye:hover{background:var(--wb-bg-hover,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-model-edit-field small{font-size:10px;color:var(--wb-icon-tertiary,#999)}',
     '.wbs-sess-list{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;scrollbar-width:thin;scrollbar-color:transparent transparent}',
+    '.wbs-sess-diverged b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:var(--wb-color-danger,rgba(220,38,38,.14));color:var(--wb-color-danger-text,#b91c1c);font-size:11px;line-height:16px;text-align:center}',
+    '.wbs-div-dialog{width:min(760px,92vw);max-height:82vh;display:flex;flex-direction:column}',
+    '.wbs-div-dialog .wbs-modal-body{overflow-y:auto;max-height:62vh}',
+    '.wbs-div-item{border:1px solid var(--wb-border-subtle,rgba(127,127,127,.28));border-radius:10px;padding:10px;margin-bottom:10px}',
+    '.wbs-div-head{font-size:12px;color:var(--wb-color-text-secondary,inherit);margin-bottom:6px}',
+    '.wbs-div-cols{display:flex;gap:10px;align-items:stretch}',
+    '.wbs-div-col{flex:1 1 0;min-width:0;border:1px solid var(--wb-border-subtle,rgba(127,127,127,.2));border-radius:8px;padding:8px}',
+    '.wbs-div-col-title{font-size:13px;font-weight:600;margin-bottom:4px;word-break:break-word}',
+    '.wbs-div-meta{font-size:11px;color:var(--wb-color-text-secondary,inherit);margin-bottom:6px}',
+    '.wbs-div-tail{font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;opacity:.88}',
+    '.wbs-div-tail-role{opacity:.65;margin-right:4px}',
+    '.wbs-div-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}',
+    '.wbs-div-empty{font-size:12px;color:var(--wb-color-text-secondary,inherit);padding:12px 0;text-align:center}',
     '.wbs-sess-list:hover{scrollbar-color:rgba(128,128,128,.45) transparent}',
     '.wbs-sess-list::-webkit-scrollbar{width:6px}',
     '.wbs-sess-list::-webkit-scrollbar-thumb{background:transparent;border-radius:3px}',

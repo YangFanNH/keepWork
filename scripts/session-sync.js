@@ -934,6 +934,48 @@ function rebindTranscriptLine(line, aliases, id) {
   return JSON.stringify(record) + (line.endsWith('\r') ? '\r' : '');
 }
 
+function transcriptLines(entry) {
+  const text = entry.bytes ? entry.bytes.toString('utf8') : fs.readFileSync(entry.sourcePath, 'utf8');
+  return text.split(/\r?\n/).filter((line) => line.trim());
+}
+
+function transcriptLineDigest(line, aliases) {
+  const record = JSON.parse(line);
+  return digest(JSON.stringify(canonicalTranscriptRecord(record, aliases)));
+}
+
+// 真分叉的「融合」：保留共同前缀，把目标分支独有的后续记录追加到源分支。
+// 追加时把会话 id 重绑定到源 id，并跳过源里已经出现过的同一条记录，避免重复。
+function mergeTranscriptBytes(source, target) {
+  const key = source.transcriptKey;
+  if (!key || target.transcriptKey !== key) throw Error('双方会话消息文件位置不一致，无法融合');
+  const sourceEntry = source.files.get(key);
+  const targetEntry = target.files.get(key);
+  if (!sourceEntry || !targetEntry) throw Error('会话消息文件缺失，无法融合');
+  const aliases = Array.from(new Set([...(source.aliases || []), ...(target.aliases || []), source.id, target.id]));
+  const sourceLines = transcriptLines(sourceEntry);
+  const targetLines = transcriptLines(targetEntry);
+  const sourceDigests = sourceLines.map((line) => transcriptLineDigest(line, aliases));
+  const targetDigests = targetLines.map((line) => transcriptLineDigest(line, aliases));
+  let prefix = 0;
+  while (prefix < sourceDigests.length && prefix < targetDigests.length && sourceDigests[prefix] === targetDigests[prefix]) {
+    prefix += 1;
+  }
+  const seen = new Set(sourceDigests);
+  const appended = [];
+  let skipped = 0;
+  for (let i = prefix; i < targetLines.length; i += 1) {
+    if (seen.has(targetDigests[i])) { skipped += 1; continue; }
+    seen.add(targetDigests[i]);
+    appended.push(rebindTranscriptLine(targetLines[i], aliases, source.id));
+  }
+  const lines = sourceLines.concat(appended);
+  return {
+    bytes: Buffer.from(lines.join('\n') + '\n', 'utf8'),
+    stats: { prefix, sourceLines: sourceLines.length, targetLines: targetLines.length, appended: appended.length, skipped },
+  };
+}
+
 async function* reboundTranscript(file, aliases, id) {
   let pending = '';
   // Keep the async copy path streaming even for very large conversations.
@@ -1248,4 +1290,6 @@ module.exports = {
   applySnapshot, applySnapshotAsync, repairRuntimeIdentity, pruneSyncBackups, inspectSyncBackups,
   // Exposed for the artifact-index semantic regression test.
   canonicalArtifactIndex, artifactIndexIdentities, artifactIndexRelation, ARTIFACT_INDEX_SEMANTIC_VERSION,
+  // Exposed for the divergence resolution path (融合) and its regression test.
+  mergeTranscriptBytes,
 };

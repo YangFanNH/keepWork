@@ -44,6 +44,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 重复会话根因（lineage 成员互斥三层防护） | `lib.js`、`daemon.js` | 已内联 |
 | 产物索引误判内容冲突（时间戳 / 内嵌会话 id 未归一化） | `session-sync.js` `canonicalArtifactIndex` | 已内联 |
 | 会话同步卡在假冲突（锁文件 / 产物索引落后） | `session-sync.js`、`daemon.js` | 已内联 |
+| 真分叉登记与处理（保留其一 / 融合 / 都保留并改名） | `session-divergence.js`、`session-sync.js`、`daemon.js`、`inject.js` | 已内联 |
 | 列表刷新「假确认」（ensureList 恒返回 undefined） | `daemon.js` `refreshWorkBuddySessionList` | 已内联 |
 | 今日已使用偏低（官方二次结算后 credit 不回写） | `credit-request-usage.js`、`daemon.js` | 已内联 |
 | 非当前账号的今日用量永不同步 | `daemon.js` `/api/credits` | 已内联 |
@@ -86,6 +87,7 @@ git add -A && git commit -m "fix(daemon): …"
 | `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
 | `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/test-session-sync-compare.js` | 快照比较回归（15 项）：锁文件排除、产物索引落后/领先/分叉、size 差异 |
+| `tools/test-session-divergence.js` | 真分叉登记与融合回归（17 项）：登记簿增删、超期、融合前缀与重绑定 |
 | `tools/test-credit-usage-reconcile.js` | 额度对账回归（11 项）：官方二次结算的 credit 必须覆盖旧值 |
 | `tools/test-credit-live-usage.js` | 运行中实时额度回归（25 项）：叠加、逐轮结算、phase/topic 过滤、TTL |
 | `tools/test-credit-grants.js` | 积分领取时刻与获取曲线回归（18 项）：CreateTime、用光/过期仍计入、月度周期、日期汇总、去重、请求体 |

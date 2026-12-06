@@ -157,6 +157,7 @@ const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usa
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
 const { createCreditUsageStore } = require('./credit-usage-store.js');
 const { createLiveCreditUsage } = require('./credit-live-usage.js');
+const { createDivergenceStore } = require('./session-divergence.js');
 const { scanTokenStatsCached, tokenStatsCacheReady } = require('./token-stats.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
@@ -598,6 +599,8 @@ const CREDIT_USAGE_STORE = createCreditUsageStore({ dbPath: CREDIT_USAGE_DB_FILE
 // 客户端运行中会实时显示本轮「已消耗」，结束后报「共消耗」。官方账本要几分钟后才
 // 结算，这里先把它作为临时额度叠加展示，账本出现本轮记录后自动撤掉。
 const LIVE_CREDIT_USAGE = createLiveCreditUsage();
+// 真分叉登记簿：冲突只在复制时发现，任务 30 分钟后就被清理，必须落盘才能事后处理。
+const SESSION_DIVERGENCE = createDivergenceStore({ file: path.join(DATA_DIR, 'session-diverged.json') });
 const creditHistorySync = createCreditHistorySync({
   cacheFile: path.join(DATA_DIR, 'credit-stats-cache.json'),
   apiHost: PROFILE.apiHost,
@@ -6086,7 +6089,7 @@ async function copySessionRecord(src, targetUid, options = {}) {
     // Fast path is opt-in by fingerprintVersion so mappings written before
     // revision persistence are revalidated once through the normal snapshot
     // comparison path.
-    if (options.auto && existingMappingTarget && mapping.fingerprintVersion === 3 &&
+    if (options.auto && !options.forceOverwrite && existingMappingTarget && mapping.fingerprintVersion === 3 &&
         sessionTitlePair(sourceRow) === sessionTitlePair(existingMappingTarget) &&
         mappingSourceRevisionMatches(mapping, sourceUid, sourceRow) &&
         mappingTargetRevisionMatches(mapping, existingMappingTarget)) {
@@ -6151,13 +6154,22 @@ async function copySessionRecord(src, targetUid, options = {}) {
       const row = await readRow(reuseId, targetUid);
       if (row) {
         log(`[sessions-auto-copy] ${sourceUid.slice(0, 8)} -> ${targetUid.slice(0, 8)} lineage ${String(lineageId).slice(0, 8)} 内容冲突，复用既有成员 ${String(reuseId).slice(0, 8)}，不再新建副本`);
+        // 真分叉必须留痕，否则任务 30 分钟后被清理就没法再处理。
+        try {
+          SESSION_DIVERGENCE.record({ lineageId, sourceUid, targetUid, sourceId: src.id, targetId: reuseId });
+        } catch (error) {
+          log('[sessions-auto-copy] 分叉登记失败: ' + error.message);
+        }
         // Report this as a real conflict instead of a silent skip: the pair
         // diverged and the destination was intentionally left untouched. The
         // panel otherwise shows “跳过”, which reads like “already synced”.
         return { status: 'conflict', conflicts: 1, sourceId: src.id, targetId: reuseId, branched: false, failedFiles: 0, warning: '内容冲突，已复用既有会话', sourceBytes: 0, totalBytes: 0, copiedBytes: 0 };
       }
     }
-    const targetId = branched ? crypto.randomUUID() : selection.targetId;
+    const targetId = options.forceOverwrite === true
+      ? ((existingMappingTarget && existingMappingTarget.id) || (candidates[0] && candidates[0].id) || '')
+      : (branched ? crypto.randomUUID() : selection.targetId);
+    if (options.forceOverwrite === true && !targetId) throw new Error('目标账号没有可覆盖的会话');
     if (branched) {
       aliases.push(targetId);
       if (codeBuddyFiles) codeBuddyFiles.register({...sourceRow,id:targetId,user_id:targetUid});
@@ -6165,7 +6177,7 @@ async function copySessionRecord(src, targetUid, options = {}) {
     const existing = candidates.find(row => row.id === targetId) || null;
     // Equal message snapshots still need independent title synchronization.
     // The trimmed selection is enough; no message file rewrite is needed.
-    if (!branched && selection.comparison.kind === 'equal') {
+    if (options.forceOverwrite !== true && !branched && selection.comparison.kind === 'equal') {
       let titleChanged = false;
       if (existing && sessionTitlePair(sourceRow) !== sessionTitlePair(existing)) {
         const baseline = sharedTitleBaseline(mapping, reverseMapping, sourceRow, existing);
@@ -6222,11 +6234,11 @@ async function copySessionRecord(src, targetUid, options = {}) {
       ? '会话超过 100 MB，同步可能较慢' : '';
     // Selection may have yielded while inspecting other legacy copies.
     // Require the chosen complete snapshot to remain the same before writing.
-    if (!branched && selection.snapshot.records && sessionSync.compareSnapshots(selection.snapshot, right).kind !== 'equal') {
+    if (options.forceOverwrite !== true && !branched && selection.snapshot.records && sessionSync.compareSnapshots(selection.snapshot, right).kind !== 'equal') {
       throw new Error('会话记录正在变化，请稍后重试');
     }
     const comparison = sessionSync.compareSnapshots(left, right);
-    if (comparison.kind === 'conflict') throw new Error('会话记录正在变化，请稍后重试');
+    if (options.forceOverwrite !== true && comparison.kind === 'conflict') throw new Error('会话记录正在变化，请稍后重试');
     let changed = runtimeRepairBytes > 0;
     let totalBytes = left.totalBytes;
     let copiedBytes = runtimeRepairBytes;
@@ -6278,6 +6290,31 @@ async function copySessionRecord(src, targetUid, options = {}) {
       copiedBytes += applied.copiedBytes;
       changed = true;
     };
+    if (options.forceOverwrite === true) {
+      // 用户在冲突处理里明确选了「保留这一边」：把源完整镜像到目标，
+      // 包括删除目标独有文件，之后两边内容完全一致。
+      if (!existing) throw new Error('目标账号没有可覆盖的会话');
+      await update(left, right, sourceRow, existing, false, options.keepExtra === true);
+      const targetRowForMapping = persistedTargetRow || existing;
+      await withAutoCopyMetaWrite(() => {
+        if (!getAutoCopySessionMembers(DATA_DIR, lineageId, targetUid).includes(targetId)) {
+          addAutoCopySessionMember(DATA_DIR, lineageId, targetUid, targetId);
+        }
+        return setAutoCopyMapping(DATA_DIR, lineageId, targetUid, {
+          targetId, status: 'copied', failedFiles: 0, fingerprintVersion: 3,
+          ...mappingWithSourceRevision(mapping, sourceUid, sourceRow),
+          ...mappingWithTitleBaseline(mapping, reverseMapping, sourceRow, targetRowForMapping),
+          targetRevision: sessionCopyRowRevision(targetRowForMapping),
+          targetStateRevision: sessionCopyStableStateRevision(targetRowForMapping),
+          sourceBytes: left.totalBytes, totalBytes: left.totalBytes,
+        });
+      });
+      finishAutoDirty(targetId, true);
+      return {
+        status: 'copied', sourceId: sourceRow.id, targetId, branched: false, failedFiles: 0,
+        warning: '', sourceBytes: left.totalBytes, totalBytes: left.totalBytes, copiedBytes,
+      };
+    }
     if (comparison.kind === 'left-extends') await update(left, right, sourceRow, existing);
     else if (comparison.kind === 'right-extends') await update(right, left, existing, sourceRow);
     else if (comparison.kind === 'repair') {
@@ -10785,6 +10822,189 @@ function decryptLegacyExport(b64, password) {
   return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
 
+/* ================= 真分叉：登记 / 对比 / 处理 ================= */
+async function readSessionRowAny(id, uid) {
+  const rows = await sqliteQuery(
+    'SELECT ' + SESSION_COPY_COLUMNS.join(',') + ' FROM sessions WHERE id = ? AND user_id = ? AND deleted_at IS NULL LIMIT 1;',
+    [String(id || ''), String(uid || '')]
+  );
+  return rows[0] || null;
+}
+
+function transcriptFileFor(sessionId) {
+  const id = String(sessionId || '').trim();
+  if (!id || !isValidSessionId(id)) return '';
+  const projects = path.join(PROFILE.dataRoot, 'projects');
+  try {
+    for (const entry of fs.readdirSync(projects, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const file = path.join(projects, entry.name, id + '.jsonl');
+      if (fs.existsSync(file)) return file;
+    }
+  } catch (_) { return ''; }
+  return '';
+}
+
+function messageTextOf(record) {
+  if (!record || typeof record !== 'object') return '';
+  const content = record.content !== undefined ? record.content
+    : (record.text !== undefined ? record.text : (record.message && record.message.content));
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((part) => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part.text === 'string') return part.text;
+      if (part && typeof part.content === 'string') return part.content;
+      return '';
+    }).filter(Boolean).join(' ');
+  }
+  return '';
+}
+
+function sessionTailPreview(sessionId, limit = 3) {
+  const file = transcriptFileFor(sessionId);
+  if (!file) return [];
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return []; }
+  const messages = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch (_) { continue; }
+    if (!record || record.type !== 'message') continue;
+    const body = messageTextOf(record).replace(/\s+/g, ' ').trim();
+    const role = String(record.role || (record.message && record.message.role) || '').toLowerCase() || 'assistant';
+    if (!body) continue;
+    messages.push({ role, text: body.slice(0, 160) });
+  }
+  return messages.slice(-Math.max(1, limit));
+}
+
+function sessionMessageCount(sessionId) {
+  const file = transcriptFileFor(sessionId);
+  if (!file) return 0;
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return 0; }
+  let count = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try { if (JSON.parse(line).type === 'message') count += 1; } catch (_) {}
+  }
+  return count;
+}
+
+function accountNickname(uid) {
+  const account = listAccounts(DATA_DIR).find((item) => String(item && item.uid) === String(uid));
+  return String((account && (account.nickname || account.name)) || String(uid || '').slice(0, 8));
+}
+
+async function describeDivergence(entry) {
+  const [sourceRow, targetRow] = await Promise.all([
+    readSessionRowAny(entry.sourceId, entry.sourceUid),
+    readSessionRowAny(entry.targetId, entry.targetUid),
+  ]);
+  if (!sourceRow || !targetRow) return null;
+  const side = (row, uid) => ({
+    uid, id: String(row.id), nickname: accountNickname(uid),
+    title: String(row.custom_title || row.title || '未命名会话'),
+    updatedAt: Number(row.updated_at || 0),
+    messages: sessionMessageCount(row.id),
+    tail: sessionTailPreview(row.id, 3),
+  });
+  return {
+    lineageId: entry.lineageId,
+    detectedAt: entry.detectedAt,
+    source: side(sourceRow, entry.sourceUid),
+    target: side(targetRow, entry.targetUid),
+  };
+}
+
+async function listDivergences() {
+  const entries = SESSION_DIVERGENCE.list();
+  const list = [];
+  for (const entry of entries) {
+    try {
+      const described = await describeDivergence(entry);
+      if (described) list.push(described);
+    } catch (error) {
+      log('[sessions-divergence] 读取分叉详情失败: ' + error.message);
+    }
+  }
+  return list;
+}
+
+async function renameSessionRow(row, title) {
+  await assertSessionSyncIdle([row.id]);
+  await sqliteRun(
+    'UPDATE sessions SET custom_title = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL;',
+    [String(title || ''), row.id, row.user_id]
+  );
+  return readSessionRowAny(row.id, row.user_id);
+}
+
+async function resolveSessionDivergence(body = {}) {
+  const lineageId = String(body.lineageId || '').trim();
+  if (!lineageId) throw new Error('缺少 lineageId');
+  const strategy = String(body.strategy || '').trim();
+  if (!['keep', 'merge', 'both'].includes(strategy)) throw new Error('未知的处理方式');
+  const members = getAutoCopySessionMemberRecords(DATA_DIR, lineageId).filter((member) => member && member.superseded !== true);
+  const byUid = new Map();
+  for (const member of members) if (!byUid.has(String(member.uid))) byUid.set(String(member.uid), String(member.id));
+  if (byUid.size < 2) throw new Error('该血缘没有待处理的分叉');
+  const uids = [...byUid.keys()];
+  const [uidA, uidB] = uids;
+  const rowA = await readSessionRowAny(byUid.get(uidA), uidA);
+  const rowB = await readSessionRowAny(byUid.get(uidB), uidB);
+  if (!rowA || !rowB) throw new Error('分叉会话在数据库中已不存在');
+  await assertSessionSyncIdle([rowA.id, rowB.id]);
+
+  if (strategy === 'keep') {
+    const keepUid = String(body.keepUid || uidA);
+    const keepIsA = keepUid === uidA;
+    const keepRow = keepIsA ? rowA : rowB;
+    const keepUidResolved = keepIsA ? uidA : uidB;
+    const otherUid = keepIsA ? uidB : uidA;
+    const result = await copySessionRecord(keepRow, otherUid, {
+      sourceUid: keepUidResolved, lineageId, forceOverwrite: true,
+    });
+    SESSION_DIVERGENCE.remove(lineageId);
+    return { strategy, keepUid: keepUidResolved, result };
+  }
+
+  if (strategy === 'merge') {
+    const aliases = [rowA.id, rowB.id];
+    const cache = getSessionSyncCache();
+    const snapA = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, rowA.id, aliases, cache);
+    const snapB = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, rowB.id, aliases, cache);
+    const merged = sessionSync.mergeTranscriptBytes(snapA, snapB);
+    const mergedSource = Object.assign({}, snapA, {
+      rewriteBytes: (key) => (key === snapA.transcriptKey ? merged.bytes : null),
+    });
+    await sessionSync.repairRuntimeIdentity(mergedSource, {
+      backupRoot: path.join(DATA_DIR, 'session-sync-backups'),
+      guard: async () => { await assertSessionSyncIdle([rowA.id, rowB.id]); },
+    });
+    const refreshedA = await readSessionRowAny(rowA.id, uidA);
+    // 两边都保留各自独有文件，随后反向补齐，最终内容完全一致。
+    await copySessionRecord(refreshedA || rowA, uidB, { sourceUid: uidA, lineageId, forceOverwrite: true, keepExtra: true });
+    const refreshedB = await readSessionRowAny(rowB.id, uidB);
+    await copySessionRecord(refreshedB || rowB, uidA, { sourceUid: uidB, lineageId, forceOverwrite: true, keepExtra: true });
+    SESSION_DIVERGENCE.remove(lineageId);
+    return { strategy, merged: merged.stats };
+  }
+
+  // both：两条分支各自保留并改名，拆成两条血缘后互相复制，两边最终都有两条会话
+  const baseTitle = String(rowA.custom_title || rowA.title || '未命名会话');
+  const renamedA = await renameSessionRow(rowA, `${baseTitle}（${accountNickname(uidA)}）`);
+  const renamedB = await renameSessionRow(rowB, `${baseTitle}（${accountNickname(uidB)}）`);
+  removeAutoCopySessionMember(DATA_DIR, lineageId, uidB, rowB.id);
+  const branchLineage = ensureAutoCopySession(DATA_DIR, uidB, rowB.id, { enabled: false });
+  const first = await copySessionRecord(renamedA || rowA, uidB, { sourceUid: uidA, lineageId });
+  const second = await copySessionRecord(renamedB || rowB, uidA, { sourceUid: uidB, lineageId: branchLineage });
+  SESSION_DIVERGENCE.remove(lineageId);
+  return { strategy, branchLineage, results: [first, second] };
+}
+
 function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || HOST}`);
   const p = url.pathname;
@@ -13013,6 +13233,32 @@ function handleApi(req, res) {
     });
   }
   // 复制会话：POST /api/sessions/copy { ids, targetUid }（保留原会话，复制记录+消息文件到目标账号）
+  // 真分叉列表：面板据此展示对比与处理入口
+  if (req.method === 'GET' && p === '/api/sessions/diverged') {
+    return listDivergences()
+      .then((list) => json(res, 200, { ok: true, diverged: list }))
+      .catch((error) => json(res, 500, { ok: false, error: error.message }));
+  }
+
+  // 真分叉处理：keep（保留其一）/ merge（融合）/ both（都保留并改名）
+  if (req.method === 'POST' && p === '/api/sessions/resolve') {
+    return readBody(req).then(async (body) => {
+      if (accountSwitchInProgress) return json(res, 409, { ok: false, error: '账号正在切换，请稍后处理' });
+      const copyOperation = Symbol('resolve-divergence');
+      sessionCopyLocks.set(copyOperation, true);
+      try {
+        const result = await resolveSessionDivergence(body || {});
+        await refreshWorkBuddySessionList(String((currentAccount() || {}).uid || '').trim(), 'sessions-resolve');
+        return json(res, 200, Object.assign({ ok: true }, result));
+      } catch (error) {
+        log('[sessions-divergence] 处理失败: ' + error.message);
+        return json(res, 400, { ok: false, error: error.message });
+      } finally {
+        sessionCopyLocks.delete(copyOperation);
+      }
+    });
+  }
+
   if (req.method === 'POST' && p === '/api/sessions/copy') {
     return readBody(req).then(async (body) => {
       let ids;
