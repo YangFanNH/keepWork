@@ -51,6 +51,19 @@ const LABEL_FIELDS = [
   'RuleName',
   'Description',
 ];
+// [积分领取时间] 官方资源接口一直带着 CreateTime / DeductionStartTime（两者在
+// 赠送包、裂变包上相等），就是这一笔积分「到账」的时刻；此前只解析了到期字段，
+// 面板只能显示「到期时间」。领取时刻与到期时刻（= 领取 + 有效期）配套展示，
+// 也是「每日获取」曲线的数据来源。
+const GRANT_TIME_FIELDS = [
+  'CreateTime',
+  'DeductionStartTime',
+  'PackageStartTime',
+  'SlicePeriodStartTime',
+  'StartTime',
+  'BeginTime',
+  'EffectiveTime',
+];
 
 function firstNumber(value, fields) {
   for (const field of fields) {
@@ -120,6 +133,7 @@ function extractCreditSegments(accounts, source) {
           remaining: Number(remaining.toFixed(2)),
           total: Number((total === null ? remaining : Math.max(total, remaining)).toFixed(2)),
           expiresAt: earliestTimestamp(item, EXPIRY_FIELDS),
+          createdAt: earliestTimestamp(item, GRANT_TIME_FIELDS),
           source: firstText(item, LABEL_FIELDS) || source || '积分',
           packageCode: item && item.PackageCode ? String(item.PackageCode) : '',
         };
@@ -135,6 +149,7 @@ function sortCreditSegments(segments) {
       remaining: Number(Number(segment.remaining).toFixed(2)),
       total: Number(Number(segment.total || segment.remaining).toFixed(2)),
       expiresAt: segment.expiresAt === null || segment.expiresAt === undefined ? null : Number(segment.expiresAt),
+      createdAt: segment.createdAt === null || segment.createdAt === undefined ? null : Number(segment.createdAt),
       source: String(segment.source || '积分'),
       packageCode: String(segment.packageCode || ''),
     }))
@@ -156,11 +171,13 @@ function mergeCreditSegments(segments) {
     if (previous) {
       previous.remaining += Number(segment.remaining) || 0;
       previous.total += Number(segment.total || segment.remaining) || 0;
+      if (previous.createdAt === null && Number.isFinite(Number(segment.createdAt))) previous.createdAt = Number(segment.createdAt);
     } else {
       merged.set(key, {
         remaining: Number(segment.remaining) || 0,
         total: Number(segment.total || segment.remaining) || 0,
         expiresAt: segment.expiresAt === undefined ? null : segment.expiresAt,
+        createdAt: segment.createdAt === undefined ? null : segment.createdAt,
         source: String(segment.source || '积分'),
         packageCode: String(segment.packageCode || ''),
       });
@@ -213,4 +230,14 @@ function parseEnterpriseUsage(payload, source) {
   };
 }
 
-module.exports = { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, ENTERPRISE_EDITIONS };
+module.exports = {
+  extractCreditSegments,
+  sortCreditSegments,
+  mergeCreditSegments,
+  parseEnterpriseUsage,
+  ENTERPRISE_EDITIONS,
+  // 供 credit-grants.js 复用同一套字段取值规则，避免两份接口字段表各自漂移。
+  parseTimestamp,
+  firstNumber,
+  firstText,
+};

@@ -11,6 +11,7 @@ function projection(result) {
     creditUnlimited: result.unlimited === true,
     creditSegments: (Array.isArray(result.segments) ? result.segments : []).filter(segment => segment && number(segment.remaining) !== null).map(segment => ({
       remaining: number(segment.remaining), total: number(segment.total), expiresAt: number(segment.expiresAt),
+      createdAt: number(segment.createdAt),
       source: typeof segment.source === 'string' ? segment.source : '',
       packageCode: typeof segment.packageCode === 'string' ? segment.packageCode : '',
     })),

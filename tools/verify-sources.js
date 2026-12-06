@@ -94,6 +94,27 @@ const RULES = [
     title: '额度面板 20s 轮询（前端）',
     why: '面板停留时不刷新，用量滞后',
   },
+  {
+    id: 'credit-grants-parse',
+    file: 'credit-grants.js',
+    needle: 'function extractCreditGrants',
+    title: '积分领取时刻/发放记录解析',
+    why: '积分只显示到期时间，获取曲线无数据源',
+  },
+  {
+    id: 'daemon-credit-grants-api',
+    file: 'daemon.js',
+    needle: "'/api/credit-grants'",
+    title: '积分获取曲线接口',
+    why: '用量统计拿不到发放记录，无法叠加获取曲线',
+  },
+  {
+    id: 'inject-credit-grant-curve',
+    file: 'inject.js',
+    needle: 'creditTrendState.compare',
+    title: '获取/消耗双曲线叠加',
+    why: '用量统计只画消耗，看不到差额（剩余）来源',
+  },
 ];
 
 function readSource(file) {

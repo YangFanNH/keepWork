@@ -2554,6 +2554,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '正在查询积分用量…': 'Querying credit usage…',
     '积分查询进度': 'Credit query progress',
     '积分消耗': 'Credits used',
+    '积分获取': 'Credits granted',
+    '消耗': 'Used', '获取': 'Granted', '差额': 'Difference', '差额（获取 − 消耗）': 'Difference (granted − used)',
+    '领取时间': 'Granted at',
+    '获取按积分包到账时间统计，含已用光与已到期部分；差额 = 获取 − 消耗，到期未用完的积分不计入余额。': 'Grants are counted by package delivery time, including used-up and expired packs. Difference = granted − used; credits that expired unused are not part of the balance.',
+    ' 的获取记录不可用，仅显示消耗。': ' grant records unavailable; only usage is shown.',
     '积分（部分账号查询失败）': 'credits (some accounts failed)',
     '查询失败，暂无数据': 'Query failed; no data',
     '查询失败，请点击刷新重试': 'Query failed. Click Refresh to retry.',
@@ -7773,10 +7778,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function creditPopoverHtml(segment) {
       var lines = String(segment.getAttribute('data-tip') || '').split('\n');
+      // 领取时间来自官方资源接口的 CreateTime，和到期时间一起给出，
+      // 才能判断「这一笔是什么时候到账、还剩几天」。
+      var claim = String(segment.getAttribute('data-claim') || '');
       return '<div class="wbs-daily-popover-head"><strong>' + esc(lines[0] || '积分') + '</strong></div>' +
         (lines[3] ? '<div class="wbs-credit-tip-account">' + esc(lines[3]) + '</div>' : '') +
         '<div class="wbs-credit-tip-value"><i class="credit"></i><b>' + esc(lines[1] || '') + '</b></div>' +
-        '<div class="wbs-daily-manual">' + esc(lines[2] || '有效期未知') + '</div>';
+        '<div class="wbs-daily-manual">' + esc(lines[2] || '有效期未知') + '</div>' +
+        (claim ? '<div class="wbs-daily-manual wbs-credit-tip-claim">' + esc(claim) + '</div>' : '');
     }
 
     function hideCreditTooltip() {
@@ -8224,7 +8233,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               var tip = creditSummaryTip(segment);
               var attrTip = esc(tip).replace(/"/g, '&quot;');
               var daysLeft = segment.expiresAt === null || segment.expiresAt === undefined || segment.expiresAt === '' ? null : (Number(segment.expiresAt) - Date.now()) / 86400000;
-              return '<span class="wbs-credit-segment" style="--wbs-credit-alpha:' + creditOpacity(daysLeft).toFixed(5) + ';flex:' + Math.max(0.008, amount / total).toFixed(4) + ' 1 0" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
+              return '<span class="wbs-credit-segment" style="--wbs-credit-alpha:' + creditOpacity(daysLeft).toFixed(5) + ';flex:' + Math.max(0.008, amount / total).toFixed(4) + ' 1 0" data-tip="' + attrTip + '" aria-label="' + attrTip + '"' + creditClaimAttr(segment) + '></span>';
             }).join('');
             return '<div class="wbs-credit-summary-row"><span>' + esc(label) + '</span><div class="wbs-credit-summary-track" style="--wbs-credit-alpha:' + rowAlpha.toFixed(5) + '">' + nodes + '</div><b>' + esc(fmtCredits(row.credits)) + '</b></div>';
           }).join('') || '<div class="wbs-empty">暂无可汇总积分</div>') + '</div>' +
@@ -9283,7 +9292,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         button.onclick = function () { state.mode = button.dataset.trendMode; renderUsageBreakdown(panel, days, records, modes, state, formatValue); };
       });
       var legend = panel.querySelector('.wbs-trend-legend');
-      legend.innerHTML = mode === 'total' ? '' : groups.map(function (group) {
+      // 总览：默认只画消耗；拿到官方发放记录后叠加「获取」虚线，
+      // 两者差额（获取 − 消耗）进悬浮提示，正好对应这一天的净变化。
+      if (mode === 'total') {
+        if (!state.hiddenTotal) state.hiddenTotal = {};
+        var compare = state.compare && Array.isArray(state.compare.values) ? state.compare : null;
+        var totalSeries = [{ key: 'used', label: compare ? wbsTranslateString('消耗', WBS_LANGUAGE) : wbsTranslateString('总量', WBS_LANGUAGE), values: days.map(function (day) { return day.value; }), color: 'var(--wbs-trend-series-1)' }];
+        if (compare) {
+          totalSeries.push({ key: 'grant', label: compare.label || wbsTranslateString('获取', WBS_LANGUAGE), values: compare.values,
+            color: 'var(--wbs-trend-series-2)', dash: 1 });
+          totalSeries.push({ key: 'net', label: wbsTranslateString('差额', WBS_LANGUAGE), hide: true,
+            values: compare.values.map(function (value, index) {
+              return Number(((Number(value) || 0) - (Number(days[index] && days[index].value) || 0)).toFixed(2));
+            }) });
+        }
+        legend.innerHTML = compare ? totalSeries.map(function (line) {
+          if (line.hide) return '';
+          var on = !state.hiddenTotal[line.key];
+          return '<button type="button" data-trend-series="' + escAttr(line.key) + '" aria-pressed="' + on + '" class="' + (on ? 'active' : '') + '" title="' + escAttr(line.label) + '"><i style="--wbs-series-color:' + (on ? line.color : 'var(--wb-icon-tertiary)') + '"></i><span>' + esc(line.label) + '</span></button>';
+        }).join('') : '';
+        legend.querySelectorAll('[data-trend-series]').forEach(function (button) {
+          button.onclick = function () {
+            var key = button.dataset.trendSeries;
+            if (state.hiddenTotal[key]) delete state.hiddenTotal[key];
+            else state.hiddenTotal[key] = true;
+            renderUsageBreakdown(panel, days, records, modes, state, formatValue);
+          };
+        });
+        var shown = totalSeries.filter(function (line) { return !state.hiddenTotal[line.key]; });
+        renderUsageTrendChart(panel.querySelector('.wbs-usage-trend'), days, formatValue, shown.length ? shown : totalSeries.slice(0, 1));
+        return;
+      }
+      legend.innerHTML = groups.map(function (group) {
         var active = selected.has(group.key);
         return '<button type="button" data-trend-series="' + escAttr(group.key) + '" aria-pressed="' + active + '" class="' + (active ? 'active' : '') + '" title="' + escAttr(group.label) + '"><i style="--wbs-series-color:' + (active ? colors[slots.get(group.key) % colors.length] : 'var(--wb-icon-tertiary)') + '"></i><span>' + esc(group.label) + '</span></button>';
       }).join('') || '<span class="wbs-trend-no-series">暂无分组数据</span>';
@@ -9295,8 +9335,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           renderUsageBreakdown(panel, days, records, modes, state, formatValue);
         };
       });
-      var series = mode === 'total' ? [{ label: '总量', values: days.map(function (day) { return day.value; }), color: getComputedStyle(panel).getPropertyValue('--wbs-trend-series-1').trim() || colors[0] }] :
-        groups.filter(function (group) { return selected.has(group.key); }).map(function (group, index) {
+      var series = groups.filter(function (group) { return selected.has(group.key); }).map(function (group, index) {
           var dot = Array.from(legend.querySelectorAll('[data-trend-series]')).find(function (button) { return button.dataset.trendSeries === group.key; }).querySelector('i');
           return { label: group.label, values: group.values, color: getComputedStyle(dot).color, dash: index % 3 };
         });
@@ -9369,6 +9408,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         context.save(); context.globalAlpha = .28; context.fillStyle = area; context.fill(); context.restore();
       }
       series.forEach(function (line) {
+        if (line.hide) return; // 只在悬浮提示里出现的派生序列（如差额）
         context.beginPath();
         line.values.forEach(function (value, index) { var px = x(index), py = y(value); if (!index) context.moveTo(px, py); else context.lineTo(px, py); });
         context.strokeStyle = line.color || primary;
@@ -9485,7 +9525,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       mask.querySelector('[data-token-close]').addEventListener('click', closeStats);
       // 刷新重跑当前页签的查询：Token 重新统计本机记录，积分重新查询官方用量。
       refreshButton.addEventListener('click', function () {
-        if (mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab') === 'credit') loadCredits();
+        if (mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab') === 'credit') loadCredits(true);
         else load(true);
       });
       mask.addEventListener('click', function (event) { event.stopPropagation(); if (event.target === mask) closeStats(); });
@@ -9514,6 +9554,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var creditSyncOverlay = mask.querySelector('.wbs-credit-sync-overlay');
       var creditResult = mask.querySelector('[data-credit-result]');
       var creditData = null;
+      // 获取记录与消耗记录分开取：并发请求互不阻塞，任一失败都不影响另一条曲线。
+      var creditGrants = null;
       var creditReadSerial = 0;
       var creditAccounts = [];
       var creditBusy = false;
@@ -9539,6 +9581,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           days.push({ title: key, label: key.slice(5), value: byDay[key] ? byDay[key].used : 0 });
           date.setDate(date.getDate() + 1);
         }
+        // 获取曲线：官方资源接口按积分包发放日汇总（含已用光、已过期的包），
+        // 与消耗同轴叠画，两者差额就是当天的净变化。
+        var acquiredByDay = Object.create(null), acquiredTotal = 0, granted = false;
+        if (creditGrants && Array.isArray(creditGrants.daily)) {
+          creditGrants.daily.forEach(function (row) {
+            if (ids.indexOf(row.uid) < 0) return;
+            var amount = Number(row.amount) || 0;
+            if (!amount) return;
+            acquiredByDay[row.date] = (acquiredByDay[row.date] || 0) + amount;
+            acquiredTotal += amount;
+            granted = true;
+          });
+        }
+        days.forEach(function (day) { day.grant = acquiredByDay[day.title] || 0; });
+        creditTrendState.compare = granted
+          ? { label: '获取', values: days.map(function (day) { return day.grant; }) }
+          : null;
         var byModel = Object.create(null);
         var modelRecords = [];
         (creditData.daily || []).forEach(function (item) {
@@ -9555,8 +9614,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             modelRecords.push({ day: item.date, model: model, value: used });
           });
         });
-        creditBody.innerHTML = '<div class="wbs-token-stats-grid wbs-credit-stats-grid"><div><span>积分消耗</span><strong>' + (creditData.daily.length ? esc(fmtCredits(total)) : '—') + '</strong></div><div><span>调用</span><strong>' + (creditData.daily.length ? esc(formatTokenCount(calls)) : '—') + '</strong></div></div>' +
-          '<div class="wbs-token-stats-section"><div class="wbs-token-stats-section-title">每日趋势</div>' + usageTrendChartHtml('每日积分趋势', true) + ((creditData.failures || []).length ? '<div class="wbs-credit-stats-note">* 表示部分账号查询失败；— 表示查询失败，暂无数据。</div>' : '') + '</div>' +
+        creditBody.innerHTML = '<div class="wbs-token-stats-grid wbs-credit-stats-grid"><div><span>积分消耗</span><strong>' + (creditData.daily.length ? esc(fmtCredits(total)) : '—') + '</strong></div><div><span>调用</span><strong>' + (creditData.daily.length ? esc(formatTokenCount(calls)) : '—') + '</strong></div>' +
+          (granted ? '<div><span>积分获取</span><strong>' + esc(fmtCredits(acquiredTotal)) + '</strong></div><div><span>差额（获取 − 消耗）</span><strong>' + esc(fmtCredits(acquiredTotal - total)) + '</strong></div>' : '') + '</div>' +
+          '<div class="wbs-token-stats-section"><div class="wbs-token-stats-section-title">每日趋势</div>' + usageTrendChartHtml('每日积分趋势', true) +
+          (granted ? '<div class="wbs-credit-stats-note">获取按积分包到账时间统计，含已用光与已到期部分；差额 = 获取 − 消耗，到期未用完的积分不计入余额。</div>' : '') +
+          ((creditData.failures || []).length ? '<div class="wbs-credit-stats-note">* 表示部分账号查询失败；— 表示查询失败，暂无数据。</div>' : '') +
+          ((creditGrants && (creditGrants.failures || []).length) ? '<div class="wbs-credit-stats-note">' + esc((creditGrants.failures || []).map(function (a) { return a.nickname; }).join('、') + ' 的获取记录不可用，仅显示消耗。') + '</div>' : '') + '</div>' +
           '<div class="wbs-usage-columns">' +
           usagePieHtml(selected.map(function (a) { return { label: a.nickname || a.uid, value: byAccount[a.uid] || 0, calls: accountCalls[a.uid] || 0 }; }), '账号用量', '积分', fmtCredits, '暂无账号数据') +
           usagePieHtml(Object.keys(byModel).map(function (model) { return { label: model, value: byModel[model].used, calls: byModel[model].count }; }), '模型用量', '积分', fmtCredits, '暂无模型数据') + '</div>';
@@ -9616,7 +9679,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           creditQueryFailed('无法读取查询进度，请重新选择时间重试');
         });
       }
-      function loadCredits() {
+      // 获取（发放）记录：与消耗统计并行请求，慢或失败都不阻塞消耗面板。
+      function loadCreditGrants(days, force) {
+        api('/api/credit-grants?days=' + encodeURIComponent(days) + (force ? '&refresh=1' : '')).then(function (result) {
+          if (!mask.isConnected || !result || !Array.isArray(result.daily)) return;
+          // 切换时间窗后旧请求才返回时丢弃，避免两条曲线日期轴错位。
+          if (Number(result.days) !== Number(usageDays('credit'))) return;
+          creditGrants = result;
+          if (creditData) renderCredits();
+        }).catch(function () { /* 获取记录不可用时只画消耗曲线 */ });
+      }
+      function loadCredits(force) {
         if (creditBusy) return;
         if (creditPollTimer) clearTimeout(creditPollTimer);
         var serial = ++creditReadSerial;
@@ -9628,6 +9701,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         mask.querySelector('[data-credit-progress-detail]').textContent = '';
         mask.querySelector('.wbs-usage-scroll').scrollTop = 0;
         var request = { days: usageDays('credit') };
+        loadCreditGrants(request.days, force === true);
         api('/api/credit-stats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }).then(function (result) {
           if (!mask.isConnected || serial !== creditReadSerial) return;
           creditAccounts = result.accounts || [];
@@ -17151,6 +17225,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return (source || '积分') + '\n' + amount + '\n' + expiryLine;
     }
 
+    function creditClaimText(segment) {
+      if (!segment || !segment.createdAt) return '';
+      var at = Number(segment.createdAt);
+      if (!isFinite(at) || at <= 0) return '';
+      var expires = Number(segment.expiresAt);
+      var life = isFinite(expires) && expires > at ? Math.round((expires - at) / 86400000) : 0;
+      return '领取时间 ' + fmtDateTime(at) + (life > 0 && life <= 366 ? '（有效期 ' + life + ' 天）' : '');
+    }
+
+    function creditClaimAttr(segment) {
+      var text = creditClaimText(segment);
+      return text ? ' data-claim="' + esc(text).replace(/"/g, '&quot;') + '"' : '';
+    }
+
     function creditSummaryTip(segment) {
       var accountName = segment.accountName || '未命名账号';
       var lines = creditTip(segment).split('\n');
@@ -17169,7 +17257,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var weight = Math.max(0.008, amount / total);
         var tip = creditTip(segment);
         var attrTip = esc(tip).replace(/"/g, '&quot;');
-        return '<span class="wbs-credit-segment" style="--wbs-credit-alpha:' + creditOpacity(segment.expiresAt ? (Number(segment.expiresAt) - Date.now()) / 86400000 : null).toFixed(5) + ';flex:' + weight.toFixed(4) + ' 1 0" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
+        return '<span class="wbs-credit-segment" style="--wbs-credit-alpha:' + creditOpacity(segment.expiresAt ? (Number(segment.expiresAt) - Date.now()) / 86400000 : null).toFixed(5) + ';flex:' + weight.toFixed(4) + ' 1 0" data-tip="' + attrTip + '" aria-label="' + attrTip + '"' + creditClaimAttr(segment) + '></span>';
       }).join('');
       return '<div class="wbs-credit-bar" role="img" aria-label="积分到期分布">' + cells + '</div>';
     }

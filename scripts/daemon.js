@@ -151,7 +151,8 @@ const {
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
 const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
-const { buildCreditResourceBody } = require('./credit-resource-queries.js');
+const { buildCreditResourceBody, buildCreditGrantBody } = require('./credit-resource-queries.js');
+const { extractCreditGrants, summarizeGrantsByDay } = require('./credit-grants.js');
 const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usage.js');
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
 const { createCreditUsageStore } = require('./credit-usage-store.js');
@@ -550,6 +551,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // #507: explicit cleanup of old Windows client temp files, only before a verified cold launch.
 // 1.2.81：在共享目标分支加入视频壁纸及失败重试、主题路径边界修复。
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
+// 1.2.86：积分段显示领取时间（资源接口 CreateTime），用量统计新增「获取」曲线与差额对照。
 const DAEMON_VERSION = '1.2.23';
 const DAEMON_BUILD_ID = 'release-1.2.23-sidebar-indexed-sessions';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
@@ -10393,6 +10395,9 @@ async function fetchResource(accessToken, body, source) {
     count: accounts.length,
     totalDosage: data && data.TotalDosage,
     segments: mergeCreditSegments(extractCreditSegments(accounts, source)),
+    // 余额段会丢掉「已用完/已过期」的包，获取曲线需要完整发放记录，故单独保留。
+    grants: extractCreditGrants(accounts, source),
+    accounts,
   };
 }
 
@@ -10549,7 +10554,7 @@ async function fetchCredits(accessToken, account) {
         credits: null, count: 0, totalDosage: 0,
         meterCredits: null, packageCredits: 0,
         meterError: '缺少企业 ID', packageError: null,
-        segments: [], unlimited: false, cycleResetTime: null,
+        segments: [], grants: [], unlimited: false, cycleResetTime: null,
       };
     }
     const r = await robustFetchEnterpriseResource(accessToken, resolvedId, typeof info.domain === 'string' ? info.domain : undefined);
@@ -10562,6 +10567,7 @@ async function fetchCredits(accessToken, account) {
       meterError: null,
       packageError: null,
       segments: Array.isArray(r.segments) ? r.segments : [],
+      grants: [],
       unlimited: !!r.unlimited,
       cycleResetTime: r.cycleResetTime || null,
     };
@@ -10589,9 +10595,82 @@ async function fetchCredits(accessToken, account) {
     meterError: null,
     packageError: null,
     segments,
+    grants: Array.isArray(result.grants) ? result.grants : [],
     unlimited: false,
     cycleResetTime: null,
   };
+}
+
+/**
+ * 查询近 N 天发放的积分包（含已用完、已过期的）。资源接口的
+ * PackageEndTimeRangeBegin 提前到窗口起点后，历史赠送包会一起返回，
+ * 因此不必本地长期累积快照就能重建获取曲线。分页上限 5 页（500 个包）。
+ */
+const CREDIT_GRANT_PAGE_LIMIT = 5;
+const CREDIT_GRANT_CACHE_TTL_MS = 10 * 60 * 1000;
+const creditGrantCache = new Map(); // uid -> { fetchedAt, days, grants }
+
+async function fetchCreditGrantsSince(accessToken, days) {
+  const grants = [];
+  for (let page = 1; page <= CREDIT_GRANT_PAGE_LIMIT; page++) {
+    const result = await fetchResource(accessToken, buildCreditGrantBody(days, new Date(), page), 'grants');
+    const accounts = Array.isArray(result.accounts) ? result.accounts : [];
+    if (Array.isArray(result.grants) && result.grants.length) grants.push(...result.grants);
+    if (accounts.length < 100) break;
+  }
+  return grants;
+}
+
+async function grantsForAccount(uid, days, force) {
+  const cached = creditGrantCache.get(uid);
+  const at = Date.now();
+  if (!force && cached && cached.days >= days && at - cached.fetchedAt < CREDIT_GRANT_CACHE_TTL_MS) return cached.grants;
+  const file = accountBackupFile(uid);
+  if (!fs.existsSync(file)) throw new Error('账号备份不存在');
+  const root = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
+  const info = (root && root.account) || {};
+  const enterpriseId = typeof info.enterpriseId === 'string' ? info.enterpriseId.trim() : '';
+  const isEnterprise = !!enterpriseId || (typeof info.type === 'string' && ENTERPRISE_EDITIONS.includes(info.type));
+  if (isEnterprise) {
+    // 企业配额只按周期重置整体发放，没有「积分包」概念，不参与获取曲线。
+    const empty = [];
+    creditGrantCache.set(uid, { fetchedAt: at, days, grants: empty });
+    return empty;
+  }
+  const token = wdCompatAuthToken(root && root.auth);
+  if (!token) throw new Error('账号凭据不可用');
+  const grants = await fetchCreditGrantsSince(token, days);
+  creditGrantCache.set(uid, { fetchedAt: at, days, grants });
+  return grants;
+}
+
+/** 汇总指定账号近 N 天的获取量（按本地日期），失败的账号单独返回原因。 */
+async function collectDailyGrants(accounts, days, options = {}) {
+  const range = historyRange(days);
+  const list = Array.isArray(accounts) ? accounts : [];
+  const daily = [];
+  const failures = [];
+  for (let index = 0; index < list.length; index += 3) {
+    const batch = list.slice(index, index + 3);
+    const results = await Promise.all(batch.map(async (account) => {
+      const uid = String(account.uid);
+      try {
+        return { uid, nickname: account.nickname || '', grants: await grantsForAccount(uid, range.days, options.force === true) };
+      } catch (error) {
+        return { uid, nickname: account.nickname || '', error: String(error && error.message || error).slice(0, 200) };
+      }
+    }));
+    for (const result of results) {
+      if (result.error) {
+        log(`[credit-grants] 查询 ${result.uid.slice(0, 8)} 失败: ${result.error}`);
+        failures.push({ uid: result.uid, nickname: result.nickname, error: '积分获取记录不可用' });
+        continue;
+      }
+      const byDay = summarizeGrantsByDay(result.grants, range.from, range.to);
+      for (const [date, row] of byDay) daily.push({ uid: result.uid, date, amount: row.amount, count: row.count });
+    }
+  }
+  return { from: range.from, to: range.to, days: range.days, daily, failures, fetchedAt: Date.now() };
 }
 
 async function refreshCreditRotationAccounts(currentUid, currentResult) {
@@ -11835,6 +11914,24 @@ function handleApi(req, res) {
   }
   if (req.method === 'GET' && p === '/api/credit-stats/sync') {
     return json(res, 200, { ok: true, job: creditHistorySync.status() });
+  }
+  // 积分获取曲线（只读）：各账号近 N 天的发放记录，按本地日期汇总。
+  if (req.method === 'GET' && p === '/api/credit-grants') {
+    return (async () => {
+      try {
+        const days = Math.max(1, Math.min(90, Number(url.searchParams.get('days') || 7)));
+        const accounts = listAccounts(DATA_DIR).filter((account) => !isAccountIdentityExpired(account));
+        const uid = url.searchParams.get('account') || '';
+        if (uid && !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: '账号选择无效' });
+        const selected = uid ? accounts.filter((account) => account.uid === uid) : accounts;
+        if (!selected.length) return json(res, 400, { ok: false, error: '没有可查询积分的有效账号' });
+        const result = await collectDailyGrants(selected, days, { force: url.searchParams.get('refresh') === '1' });
+        return json(res, 200, { ok: true, ...result });
+      } catch (error) {
+        log('[credit-grants] 查询失败: ' + String(error && error.message || error).slice(0, 160));
+        return json(res, 500, { ok: false, error: '积分获取记录查询失败' });
+      }
+    })();
   }
   if (req.method === 'POST' && p === '/api/credit-stats') {
         return readBody(req).then((body) => {

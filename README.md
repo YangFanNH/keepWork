@@ -47,6 +47,8 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 今日已使用偏低（官方二次结算后 credit 不回写） | `credit-request-usage.js`、`daemon.js` | 已内联 |
 | 非当前账号的今日用量永不同步 | `daemon.js` `/api/credits` | 已内联 |
 | 今日已使用不含运行中消耗（官方延后结算） | `credit-live-usage.js`、`inject.js` | 已内联 |
+| 积分只显示到期时间、看不到领取时刻 | `credit-segments.js`、`inject.js` | 已内联（`createdAt`） |
+| 用量统计缺「获取」曲线（无法与消耗对照） | `credit-grants.js`、`daemon.js`、`inject.js` | 已内联（`/api/credit-grants`） |
 
 ## 修改与提交
 
@@ -62,6 +64,7 @@ node tools/verify-sources.js        # 9 项源码不变量
 node --check scripts/lib.js
 node tools/verify-sources.js
 node tools/test-lineage-exclusivity.js    # 21 项回归
+node tools/test-credit-grants.js          # 18 项回归（积分获取曲线）
 
 # 重启 daemon 生效（watchdog 自动拉起），然后
 git add -A && git commit -m "fix(daemon): …"
@@ -83,6 +86,7 @@ git add -A && git commit -m "fix(daemon): …"
 | `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/test-credit-usage-reconcile.js` | 额度对账回归（11 项）：官方二次结算的 credit 必须覆盖旧值 |
 | `tools/test-credit-live-usage.js` | 运行中实时额度回归（25 项）：叠加、逐轮结算、phase/topic 过滤、TTL |
+| `tools/test-credit-grants.js` | 积分领取时刻与获取曲线回归（18 项）：CreateTime、用光/过期仍计入、月度周期、日期汇总、去重、请求体 |
 | `tools/prune-session-sync-cache.js` | 手动压缩 `session-sync-cache.json`（默认 dry-run，`--apply` 写回） |
 | `tools/test-lineage-exclusivity.js` | lineage 互斥不变式回归测试（21 项） |
 | `tools/migrate-superseded-members.js` | 为历史数据补 superseded 标记 |
@@ -136,6 +140,7 @@ E:\work\keepWork\uninstall-keepwork.cmd -RemoveData  # 连 %APPDATA%\keepWork �
 - `重复会话清理与实时计费-20261205.md` — 重复会话清理与额度实时化
 - `重复会话根因修复-20261205.md` — lineage 成员互斥三层防护
 - `缺陷复查与优化建议-20261205.md` — 全量复查：5 项新缺陷、1 项误判纠正
+- `积分领取时间与获取曲线-20261206.md` — 领取时刻（CreateTime）与每日获取曲线的口径、实现、验证
 - `源码维护与版本管理-20261205.md` — 当前维护规范（先读这份）
 
 **已修复**：取钥失败（P0）、日志 token 泄漏（P0）、凭据文件权限（P1）、
