@@ -6231,7 +6231,7 @@ async function copySessionRecord(src, targetUid, options = {}) {
     let totalBytes = left.totalBytes;
     let copiedBytes = runtimeRepairBytes;
     let persistedTargetRow = existing || null;
-    const update = async (from, to, fromRow, toRow, missingOnly = false) => {
+    const update = async (from, to, fromRow, toRow, missingOnly = false, keepExtra = false) => {
       await yieldAutoCopyToRenderer();
       const verifyRows = async () => {
         await assertSessionSyncIdle([fromRow && fromRow.id, toRow && toRow.id]);
@@ -6270,7 +6270,7 @@ async function copySessionRecord(src, targetUid, options = {}) {
       };
       const applied = await sessionSync.applySnapshotAsync(from, to, {
         backupRoot: path.join(DATA_DIR, 'session-sync-backups'), metadata: toRow,
-        missingOnly, guard: verifyRows,
+        missingOnly, keepExtra, guard: verifyRows,
         onProgress: options.onProgress,
         commit,
       });
@@ -6281,7 +6281,11 @@ async function copySessionRecord(src, targetUid, options = {}) {
     if (comparison.kind === 'left-extends') await update(left, right, sourceRow, existing);
     else if (comparison.kind === 'right-extends') await update(right, left, existing, sourceRow);
     else if (comparison.kind === 'repair') {
-      if (comparison.missingRight) await update(left, right, sourceRow, existing, true);
+      if (comparison.missingRight) {
+        // 产物索引落后（源条目是目标条目的超集）时必须覆盖内容不同的文件，
+        // missingOnly 会跳过已存在的文件；keepExtra 保证不删目标独有的文件。
+        await update(left, right, sourceRow, existing, !comparison.indexRepair, !!comparison.indexRepair);
+      }
       if (comparison.missingLeft) {
         // Re-read after the first repair, so race detection uses current bytes.
         left = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, sourceRow.id, aliases, syncCache);
