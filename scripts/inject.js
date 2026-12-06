@@ -3365,6 +3365,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           remaining: credits,
           total: detail.total || credits,
           expiresAt: detail.expiresAt,
+          // 到期分布是二次汇总出来的对象，领取时间必须显式带过来，
+          // 否则这里只剩到期时间（用户反馈的「分布里看不到领取时间」）。
+          createdAt: detail.createdAt,
           source: detail.source,
           accountName: detail.accountName,
         });
@@ -3382,7 +3385,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var expiry = segment.expiresAt;
         var days = expiry !== null && expiry !== undefined && expiry !== '' && isFinite(Number(expiry))
           ? Math.max(0, Math.ceil((Number(expiry) - now) / 86400000)) : null;
-        add(days, amount, { total: segment.total || amount, expiresAt: expiry, source: segment.source, accountName: accountName }); balance -= amount;
+        add(days, amount, { total: segment.total || amount, expiresAt: expiry, createdAt: segment.createdAt, source: segment.source, accountName: accountName }); balance -= amount;
       });
       add(null, balance);
     });
