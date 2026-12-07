@@ -944,6 +944,81 @@ function transcriptLineDigest(line, aliases) {
   return digest(JSON.stringify(canonicalTranscriptRecord(record, aliases)));
 }
 
+// 从一条 transcript 记录里提取「给人看的摘要」：角色 + 文本。
+// 向导需要让用户判断「这条讲的是什么」，而不是看 JSON。
+function transcriptLinePreview(line) {
+  let record;
+  try { record = JSON.parse(line); } catch (_) { return { role: 'unknown', text: '' }; }
+  if (!record || typeof record !== 'object') return { role: 'unknown', text: '' };
+  const role = String(record.role || record.type || 'unknown');
+  const pickText = (value) => {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) return value.map(pickText).filter(Boolean).join(' ');
+    if (value && typeof value === 'object') {
+      if (typeof value.text === 'string') return value.text;
+      if (typeof value.content === 'string') return value.content;
+      if (Array.isArray(value.content)) return pickText(value.content);
+      if (typeof value.message === 'string') return value.message;
+    }
+    return '';
+  };
+  const text = pickText(record.content) || pickText(record.message) || pickText(record.text) || '';
+  return { role, text: String(text).replace(/\s+/g, ' ').trim().slice(0, 400) };
+}
+
+// 真分叉的逐条差异：给冲突解决向导用。
+// 返回共同前缀长度、两侧各自独有的记录摘要，供用户「逐条选择保留哪一边」。
+// 只读，不改任何文件。
+function diffTranscript(source, target, { limit = 200 } = {}) {
+  const key = source.transcriptKey;
+  if (!key || target.transcriptKey !== key) throw Error('双方会话消息文件位置不一致，无法对比');
+  const sourceEntry = source.files.get(key);
+  const targetEntry = target.files.get(key);
+  if (!sourceEntry || !targetEntry) throw Error('会话消息文件缺失，无法对比');
+  const aliases = Array.from(new Set([...(source.aliases || []), ...(target.aliases || []), source.id, target.id]));
+  const sourceLines = transcriptLines(sourceEntry);
+  const targetLines = transcriptLines(targetEntry);
+  const sourceDigests = sourceLines.map((line) => transcriptLineDigest(line, aliases));
+  const targetDigests = targetLines.map((line) => transcriptLineDigest(line, aliases));
+  let prefix = 0;
+  while (prefix < sourceDigests.length && prefix < targetDigests.length && sourceDigests[prefix] === targetDigests[prefix]) {
+    prefix += 1;
+  }
+  // 判断目标侧记录是否「源侧完全没有」：完全不存在才算真独有（分叉）。
+  // 若源侧存在同一条记录但位置不同，那只是顺序差异，单独标记出来，
+  // 让向导能提示「可直接融合」而不是把它当成新内容。
+  const sourceAll = new Set(sourceDigests);
+  const sourceTail = new Set(sourceDigests.slice(prefix));
+  const onlySource = [];
+  const onlyTarget = [];
+  const reordered = [];
+  for (let i = prefix; i < sourceLines.length && onlySource.length < limit; i += 1) {
+    onlySource.push(Object.assign({ index: i + 1, digest: sourceDigests[i] }, transcriptLinePreview(sourceLines[i])));
+  }
+  for (let i = prefix; i < targetLines.length && onlyTarget.length < limit + reordered.length; i += 1) {
+    const item = Object.assign({ index: i + 1, digest: targetDigests[i] }, transcriptLinePreview(targetLines[i]));
+    // 源侧完全没有 → 真独有，必须让用户决定。
+    if (!sourceAll.has(targetDigests[i])) { onlyTarget.push(item); continue; }
+    // 源侧有、且不在前缀里 → 顺序差异，不需要用户逐条决定。
+    if (!sourceTail.has(targetDigests[i])) reordered.push(item);
+  }
+  return {
+    prefix,
+    sourceTotal: sourceLines.length,
+    targetTotal: targetLines.length,
+    onlySource,
+    onlyTarget,
+    reordered,
+    truncated: sourceLines.length - prefix > limit || targetLines.length - prefix > limit,
+    // 两侧独有记录互为对方已有内容 → 只是顺序不同，可安全自动融合。
+    sameContentDifferentOrder:
+      onlySource.length > 0 &&
+      onlyTarget.length > 0 &&
+      onlySource.length === onlyTarget.length &&
+      onlySource.every((item) => onlyTarget.some((other) => other.digest === item.digest)),
+  };
+}
+
 // 真分叉的「融合」：保留共同前缀，把目标分支独有的后续记录追加到源分支。
 // 追加时把会话 id 重绑定到源 id，并跳过源里已经出现过的同一条记录，避免重复。
 function mergeTranscriptBytes(source, target) {
@@ -1292,4 +1367,6 @@ module.exports = {
   canonicalArtifactIndex, artifactIndexIdentities, artifactIndexRelation, ARTIFACT_INDEX_SEMANTIC_VERSION,
   // Exposed for the divergence resolution path (融合) and its regression test.
   mergeTranscriptBytes,
+  // Exposed for the conflict resolution wizard (逐条差异) and its regression test.
+  diffTranscript, transcriptLinePreview,
 };

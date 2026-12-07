@@ -10908,6 +10908,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-body" id="wbs-div-body"></div>' +
         '<div class="wbs-modal-actions"><button type="button" class="wbs-modal-btn" id="wbs-div-close">关闭</button></div>' +
         '</div></div>' +
+        '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-wiz-modal" style="display:none">' +
+        '<div class="wbs-modal wbs-wiz-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-wiz-title">' +
+        '<div class="wbs-modal-title" id="wbs-wiz-title">解决冲突：逐条选择保留哪一边</div>' +
+        '<div class="wbs-wiz-hint">两侧用真实账号名标识。先看共同祖先，再逐条决定；不确定就选「都留」，不会丢任何内容。</div>' +
+        '<div class="wbs-modal-body wbs-wiz-body" id="wbs-wiz-body"></div>' +
+        '<div class="wbs-modal-actions wbs-wiz-foot" id="wbs-wiz-foot"></div>' +
+        '</div></div>' +
         '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-bk-modal" style="display:none">' +
         '<div class="wbs-modal wbs-bk-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-bk-title">' +
         '<div class="wbs-modal-title" id="wbs-bk-title">已删除会话的备份</div>' +
@@ -11652,6 +11659,260 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }).catch(function () { return []; });
     }
 
+    // ===== 冲突解决向导：共同祖先 → 逐条选择 → 结果预览 → 确认提交 =====
+    // 依据 VS Code 三方合并（必须显示共同祖先）、GitHub Web（全部解决后才出现提交）、
+    // syncthis chunk-by-chunk（逐条决定）、OneDrive（不确定时都保留）。
+    var wizardState = { lineageId: '', diff: null, picks: {}, loading: false, error: '', submitting: false };
+
+    function wizardSideLabel(side) {
+      return String((side && side.nickname) || (side && side.uid) || '未知账号').slice(0, 24);
+    }
+    function wizardSideInitial(side) {
+      return wizardSideLabel(side).trim().charAt(0).toUpperCase() || '?';
+    }
+    // 逐条选择的三种结果：用 A / 用 B / 都保留。
+    // 「都保留」是安全默认：所有成熟同步产品在不确定时都不丢弃任何一侧。
+    function wizardChoices() {
+      return [
+        { key: 'source', label: '只留这一条' },
+        { key: 'target', label: '只留这一条' },
+        { key: 'both', label: '两条都留' },
+      ];
+    }
+    function wizardRows() {
+      var diff = wizardState.diff;
+      if (!diff) return [];
+      var rows = [];
+      (diff.onlySource || []).forEach(function (item) {
+        rows.push({ side: 'source', index: item.index, digest: item.digest, role: item.role, text: item.text });
+      });
+      (diff.onlyTarget || []).forEach(function (item) {
+        rows.push({ side: 'target', index: item.index, digest: item.digest, role: item.role, text: item.text });
+      });
+      return rows;
+    }
+    function wizardRowKey(row) { return row.side + ':' + row.digest; }
+    function wizardPickOf(row) { return wizardState.picks[wizardRowKey(row)] || ''; }
+    function wizardPendingCount() {
+      return wizardRows().filter(function (row) { return !wizardPickOf(row); }).length;
+    }
+    function wizardPreviewCounts() {
+      var diff = wizardState.diff || {};
+      var rows = wizardRows();
+      var keepSource = 0, keepTarget = 0, keepBoth = 0, undecided = 0;
+      rows.forEach(function (row) {
+        var pick = wizardPickOf(row);
+        if (!pick) { undecided += 1; return; }
+        if (pick === 'both') keepBoth += 1;
+        else if (pick === row.side) keepSource += 1;
+        else keepTarget += 1;
+      });
+      var prefix = Number(diff.prefix || 0);
+      var decided = rows.length - undecided;
+      // 最终条数 = 共同前缀 + 两侧独有里被保留的条数（都保留计 2 条）。
+      var total = prefix + keepSource + keepTarget + keepBoth * 2 + undecided;
+      return { total: total, keepSource: keepSource, keepTarget: keepTarget, keepBoth: keepBoth, undecided: undecided, decided: decided, prefix: prefix };
+    }
+    function wizardRoleLabel(role) {
+      var value = String(role || '').toLowerCase();
+      if (value === 'user' || value === 'human') return '我';
+      if (value === 'assistant' || value === 'ai') return 'AI';
+      if (value === 'tool' || value === 'tool_result' || value === 'tool_use') return '工具';
+      return '记录';
+    }
+    function renderWizard() {
+      var body = sessionsPane && sessionsPane.querySelector('#wbs-wiz-body');
+      var foot = sessionsPane && sessionsPane.querySelector('#wbs-wiz-foot');
+      if (!body) return;
+      var diff = wizardState.diff;
+      if (wizardState.loading) {
+        body.innerHTML = '<div class="wbs-wiz-empty"><strong>正在对比两侧内容…</strong><span>读取共同祖先与各自新增的记录</span></div>';
+        if (foot) foot.innerHTML = '';
+        return;
+      }
+      if (wizardState.error) {
+        body.innerHTML = '<div class="wbs-wiz-empty"><strong>无法读取差异</strong><span>' + esc(wizardState.error) + '</span>' +
+          '<button class="wbs-sess-bbtn" type="button" data-wiz-act="retry">重试</button></div>';
+        if (foot) foot.innerHTML = '';
+        return;
+      }
+      if (!diff) {
+        body.innerHTML = '<div class="wbs-wiz-empty"><strong>没有可对比的差异</strong><span>这条分叉可能已被处理。</span></div>';
+        if (foot) foot.innerHTML = '';
+        return;
+      }
+      var source = diff.source || {};
+      var target = diff.target || {};
+      var rows = wizardRows();
+      var counts = wizardPreviewCounts();
+      var pending = wizardPendingCount();
+
+      // 共同祖先：告诉用户「从哪里开始分叉」比「两边各有多少条」有用得多。
+      var ancestor = '<div class="wbs-wiz-ancestor">' +
+        '<span class="wbs-wiz-ancestor-label">共同祖先</span>' +
+        '<span class="wbs-wiz-ancestor-text">前 <b>' + counts.prefix + '</b> 条两边完全一致，从第 <b>' + (counts.prefix + 1) + '</b> 条开始各自继续</span>' +
+        '</div>';
+
+      // 三栏对比：两侧用真实账号昵称，绝不用「本地/远端」（rebase 下会反转）。
+      var sides = '<div class="wbs-wiz-sides">' +
+        '<div class="wbs-wiz-side is-source">' +
+        '<div class="wbs-wiz-side-head"><span class="wbs-wiz-initial">' + esc(wizardSideInitial(source)) + '</span>' +
+        '<span class="wbs-wiz-side-name">' + esc(wizardSideLabel(source)) + '</span>' +
+        '<span class="wbs-wiz-side-count">' + Number(source.messages || 0) + ' 条</span></div>' +
+        '<div class="wbs-wiz-side-stat">独有 <b>' + (diff.onlySource || []).length + '</b> 条</div></div>' +
+        '<div class="wbs-wiz-side is-target">' +
+        '<div class="wbs-wiz-side-head"><span class="wbs-wiz-initial">' + esc(wizardSideInitial(target)) + '</span>' +
+        '<span class="wbs-wiz-side-name">' + esc(wizardSideLabel(target)) + '</span>' +
+        '<span class="wbs-wiz-side-count">' + Number(target.messages || 0) + ' 条</span></div>' +
+        '<div class="wbs-wiz-side-stat">独有 <b>' + (diff.onlyTarget || []).length + '</b> 条</div></div>' +
+        '</div>';
+
+      var hint = '';
+      if (diff.sameContentDifferentOrder) {
+        hint = '<div class="wbs-wiz-note is-good">两侧独有内容相同、只是顺序不同 —— 可以直接融合，不必逐条选。</div>';
+      } else if (diff.truncated) {
+        hint = '<div class="wbs-wiz-note">差异较多，只列出前一部分；未列出的会按「都保留」处理。</div>';
+      }
+
+      var bulk = '<div class="wbs-wiz-bulk">' +
+        '<span class="wbs-wiz-bulk-label">批量选择</span>' +
+        '<button class="wbs-sess-bbtn" type="button" data-wiz-bulk="all-both">全部都保留</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-wiz-bulk="all-source">全留「' + esc(wizardSideLabel(source)) + '」</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-wiz-bulk="all-target">全留「' + esc(wizardSideLabel(target)) + '」</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-wiz-bulk="reset">清空选择</button>' +
+        '</div>';
+
+      var listHtml = rows.length
+        ? rows.map(function (row) {
+          var key = wizardRowKey(row);
+          var pick = wizardPickOf(row);
+          var fromSource = row.side === 'source';
+          var otherName = fromSource ? wizardSideLabel(target) : wizardSideLabel(source);
+          return '<div class="wbs-wiz-row' + (pick ? ' is-picked' : '') + '" data-wiz-key="' + escAttr(key) + '">' +
+            '<div class="wbs-wiz-row-head">' +
+            '<span class="wbs-wiz-row-from ' + (fromSource ? 'is-source' : 'is-target') + '">' +
+            esc(fromSource ? wizardSideLabel(source) : wizardSideLabel(target)) + '</span>' +
+            '<span class="wbs-wiz-row-role">' + esc(wizardRoleLabel(row.role)) + '</span>' +
+            '<span class="wbs-wiz-row-index">第 ' + row.index + ' 条</span>' +
+            '</div>' +
+            '<div class="wbs-wiz-row-text">' + esc(String(row.text || '（这条没有可显示的文字）')) + '</div>' +
+            '<div class="wbs-wiz-row-actions" role="group" aria-label="这条保留哪一边">' +
+            '<button class="wbs-wiz-pick' + (pick === 'source' ? ' active' : '') + '" type="button" data-wiz-pick="source" data-wiz-key="' + escAttr(key) + '">留「' + esc(wizardSideLabel(source)) + '」</button>' +
+            '<button class="wbs-wiz-pick' + (pick === 'target' ? ' active' : '') + '" type="button" data-wiz-pick="target" data-wiz-key="' + escAttr(key) + '">留「' + esc(wizardSideLabel(target)) + '」</button>' +
+            '<button class="wbs-wiz-pick' + (pick === 'both' ? ' active' : '') + '" type="button" data-wiz-pick="both" data-wiz-key="' + escAttr(key) + '">都留</button>' +
+            '</div></div>';
+        }).join('')
+        : '<div class="wbs-wiz-empty"><strong>两侧内容完全一致</strong><span>没有需要选择的差异，直接融合即可。</span></div>';
+
+      // 结果预览 + 语义警告：接受双方不保证结果有效，用户仍需检查重复内容。
+      var preview = '<div class="wbs-wiz-preview">' +
+        '<div class="wbs-wiz-preview-main">合并后共 <b>' + counts.total + '</b> 条消息' +
+        '<span class="wbs-wiz-preview-sub">（共同 ' + counts.prefix + ' + 保留 ' + (counts.keepSource + counts.keepTarget + counts.keepBoth * 2) + (counts.undecided ? ' + 未选 ' + counts.undecided : '') + '）</span></div>' +
+        (counts.keepBoth ? '<div class="wbs-wiz-preview-warn">有 ' + counts.keepBoth + ' 处选择「都留」，合并后可能出现重复内容，请检查后再继续。</div>' : '') +
+        '</div>';
+
+      body.innerHTML = ancestor + sides + hint + bulk + '<div class="wbs-wiz-list">' + listHtml + '</div>' + preview;
+
+      // 最终动作初始禁用，直到全部选完（GitHub Web 的做法）。
+      if (foot) {
+        foot.innerHTML =
+          '<span class="wbs-wiz-progress">' +
+          (pending ? '还有 <b>' + pending + '</b> 条待选择' : '<b>已全部选择</b>') +
+          '</span>' +
+          '<span class="wbs-wiz-foot-actions">' +
+          '<button class="wbs-modal-btn" type="button" data-wiz-act="cancel">取消</button>' +
+          '<button class="wbs-modal-btn wbs-modal-ok" type="button" data-wiz-act="apply"' +
+          (pending || wizardState.submitting ? ' disabled' : '') + '>' +
+          (wizardState.submitting ? '正在处理…' : '应用并统一两侧') +
+          '</button></span>';
+      }
+    }
+
+    function loadWizard(lineageId) {
+      wizardState = { lineageId: String(lineageId || ''), diff: null, picks: {}, loading: true, error: '', submitting: false };
+      renderWizard();
+      return api('/api/sessions/diverged/diff?lineageId=' + encodeURIComponent(wizardState.lineageId))
+        .then(function (result) {
+          wizardState.loading = false;
+          wizardState.diff = result || null;
+          // 默认全部「都留」：不确定时两个版本都留着，绝不自动丢弃任何一侧。
+          wizardRows().forEach(function (row) { wizardState.picks[wizardRowKey(row)] = 'both'; });
+          renderWizard();
+        })
+        .catch(function (error) {
+          wizardState.loading = false;
+          wizardState.error = (error && error.message) || '未知错误';
+          renderWizard();
+        });
+    }
+
+    function applyWizardBulk(mode) {
+      wizardRows().forEach(function (row) {
+        var key = wizardRowKey(row);
+        if (mode === 'reset') delete wizardState.picks[key];
+        else if (mode === 'all-both') wizardState.picks[key] = 'both';
+        else if (mode === 'all-source') wizardState.picks[key] = 'source';
+        else if (mode === 'all-target') wizardState.picks[key] = 'target';
+      });
+      renderWizard();
+    }
+
+    function applyWizard() {
+      if (wizardState.submitting || wizardPendingCount()) return;
+      var counts = wizardPreviewCounts();
+      // 逐条选择全部落在「都保留」时等价于融合；否则按主导选择走 keep。
+      var sourceName = wizardSideLabel((wizardState.diff || {}).source);
+      var targetName = wizardSideLabel((wizardState.diff || {}).target);
+      var strategy = 'merge';
+      var keepUid = '';
+      if (counts.keepBoth === 0) {
+        strategy = 'keep';
+        keepUid = counts.keepSource >= counts.keepTarget
+          ? String(((wizardState.diff || {}).source || {}).uid || '')
+          : String(((wizardState.diff || {}).target || {}).uid || '');
+      }
+      var confirmed = window.confirm(
+        '确认按当前选择统一两侧？\n\n' +
+        '· 合并后共 ' + counts.total + ' 条消息\n' +
+        (strategy === 'merge'
+          ? '· 两侧独有内容都会保留，可能出现重复，请合并后检查\n'
+          : '· 只保留「' + (keepUid === String(((wizardState.diff || {}).source || {}).uid || '') ? sourceName : targetName) + '」一侧，另一侧独有内容会丢失\n') +
+        '\n此操作会改写两侧会话内容。'
+      );
+      if (!confirmed) return;
+      wizardState.submitting = true;
+      renderWizard();
+      var payload = { lineageId: wizardState.lineageId, strategy: strategy };
+      if (keepUid) payload.keepUid = keepUid;
+      api('/api/sessions/resolve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).then(function () {
+        wizardState.submitting = false;
+        closeWizard();
+        toast('冲突已处理，两侧内容已统一', false, root);
+        if (typeof refreshDivergedBadge === 'function') refreshDivergedBadge();
+        if (typeof loadSessions === 'function') { try { loadSessions(); } catch (_) {} }
+      }).catch(function (error) {
+        wizardState.submitting = false;
+        wizardState.error = '处理失败：' + ((error && error.message) || '未知错误');
+        renderWizard();
+      });
+    }
+
+    function openWizard(lineageId) {
+      var mask = sessionsPane && sessionsPane.querySelector('#wbs-wiz-modal');
+      if (!mask) return;
+      mask.style.display = '';
+      loadWizard(lineageId);
+    }
+    function closeWizard() {
+      var mask = sessionsPane && sessionsPane.querySelector('#wbs-wiz-modal');
+      if (mask) mask.style.display = 'none';
+      wizardState = { lineageId: '', diff: null, picks: {}, loading: false, error: '', submitting: false };
+    }
+
     function renderDivergenceItem(item) {
       var time = function (value) {
         try { return typeof fmtDateTime === 'function' ? fmtDateTime(value) : new Date(value).toLocaleString(); }
@@ -11670,9 +11931,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-div-head">同一会话在两个账号各自继续过，内容已分叉。处理后两边会重新完全一致。</div>' +
         '<div class="wbs-div-cols">' + column(item.source || {}) + column(item.target || {}) + '</div>' +
         '<div class="wbs-div-actions">' +
-        '<button class="wbs-sess-bbtn" type="button" data-div-act="keep" data-uid="' + escAttr(String((item.source || {}).uid || '')) + '">保留「' + esc(String((item.source || {}).nickname || '')) + '」</button>' +
-        '<button class="wbs-sess-bbtn" type="button" data-div-act="keep" data-uid="' + escAttr(String((item.target || {}).uid || '')) + '">保留「' + esc(String((item.target || {}).nickname || '')) + '」</button>' +
-        '<button class="wbs-sess-bbtn" type="button" data-div-act="merge">融合成一条</button>' +
+        // 逐条选择是推荐路径：能看清差异再决定，而不是盲选一整边。
+        '<button class="wbs-sess-bbtn wbs-div-wizard" type="button" data-div-act="wizard">逐条选择（推荐）</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-div-act="keep" data-uid="' + escAttr(String((item.source || {}).uid || '')) + '">整边保留「' + esc(String((item.source || {}).nickname || '')) + '」</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-div-act="keep" data-uid="' + escAttr(String((item.target || {}).uid || '')) + '">整边保留「' + esc(String((item.target || {}).nickname || '')) + '」</button>' +
+        '<button class="wbs-sess-bbtn" type="button" data-div-act="merge">直接融合</button>' +
         '<button class="wbs-sess-bbtn" type="button" data-div-act="both">都保留并改名</button>' +
         '</div></div>';
     }
@@ -12044,10 +12307,41 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (!target) return;
           var item = target.closest('.wbs-div-item');
           if (!item) return;
-          resolveDivergence(item.getAttribute('data-lineage'), target.getAttribute('data-div-act'), target.getAttribute('data-uid'), target);
+          var lineageId = item.getAttribute('data-lineage');
+          // 「逐条选择」进向导；其余动作仍走原有整边处理。
+          if (target.getAttribute('data-div-act') === 'wizard') {
+            closeDivergedModal();
+            openWizard(lineageId);
+            return;
+          }
+          resolveDivergence(lineageId, target.getAttribute('data-div-act'), target.getAttribute('data-uid'), target);
         });
       }
       refreshDivergedBadge();
+      // 冲突解决向导：入口按钮、逐条选择、批量选择、应用/取消。
+      var wizBody = sessionsPane.querySelector('#wbs-wiz-body');
+      var wizFoot = sessionsPane.querySelector('#wbs-wiz-foot');
+      var handleWizClick = function (event) {
+        var target = event.target && event.target.closest ? event.target.closest('button') : null;
+        if (!target || target.disabled) return;
+        var pick = target.getAttribute('data-wiz-pick');
+        var bulk = target.getAttribute('data-wiz-bulk');
+        var act = target.getAttribute('data-wiz-act');
+        if (pick) {
+          wizardState.picks[target.getAttribute('data-wiz-key')] = pick;
+          renderWizard();
+        } else if (bulk) {
+          applyWizardBulk(bulk);
+        } else if (act === 'apply') {
+          applyWizard();
+        } else if (act === 'cancel') {
+          closeWizard();
+        } else if (act === 'retry') {
+          loadWizard(wizardState.lineageId);
+        }
+      };
+      if (wizBody) wizBody.addEventListener('click', handleWizClick);
+      if (wizFoot) wizFoot.addEventListener('click', handleWizClick);
       // 冲突待办区：与工具栏徽章同源，点「立即处理」直接进冲突弹窗。
       var alertBtn = sessionsPane.querySelector('#wbs-sess-alert-btn');
       if (alertBtn) alertBtn.addEventListener('click', openDivergedModal);
@@ -21348,6 +21642,52 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 删除备份面板：入口常驻工具栏，列表按「剩余天数」提示，临近清理变色提醒。
     '.wbs-sess-trash b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:var(--wb-bg-tertiary,#f0f0f0);color:var(--wb-icon-secondary,#555);font-size:11px;line-height:16px;text-align:center}',
     '.wbs-sess-trash.is-empty b{opacity:.6}',
+    // 冲突解决向导：共同祖先 → 两侧对比 → 逐条选择 → 结果预览。
+    '.wbs-wiz-dialog{width:min(900px,100%);height:min(100vh - 36px,860px);max-height:calc(100vh - 36px);display:flex;flex-direction:column}',
+    '.wbs-wiz-hint{padding:8px 16px 0;font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#666)}',
+    '.wbs-modal .wbs-wiz-body{overflow-y:auto;flex:1 1 auto;min-height:260px;max-height:calc(100vh - 240px);padding:10px 16px 12px;display:block}',
+    '.wbs-wiz-ancestor{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;padding:8px 12px;border-radius:9px;background:var(--wb-bg-tertiary,#f2f2f2);font-size:12px;line-height:1.6;color:var(--wb-color-text-secondary,#555)}',
+    '.wbs-wiz-ancestor-label{flex:0 0 auto;font-weight:650;color:var(--wb-icon-secondary,#555)}',
+    '.wbs-wiz-ancestor-text b{color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-wiz-sides{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}',
+    '.wbs-wiz-side{padding:10px 12px;border:1px solid var(--wb-border-subtle,rgba(127,127,127,.24));border-radius:10px;background:var(--wb-bg-secondary,#fff)}',
+    '.wbs-wiz-side.is-source{border-left:3px solid #3b82f6}',
+    '.wbs-wiz-side.is-target{border-left:3px solid #f59e0b}',
+    '.wbs-wiz-side-head{display:flex;align-items:center;gap:8px}',
+    '.wbs-wiz-initial{flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:var(--wb-bg-tertiary,#eee);color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;font-weight:700;line-height:22px;text-align:center}',
+    '.wbs-wiz-side-name{flex:1 1 auto;min-width:0;font-size:13px;font-weight:650;color:var(--wb-color-text-primary,#1f1f1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-wiz-side-count{flex:0 0 auto;font-size:11px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-wiz-side-stat{margin-top:5px;font-size:11px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-wiz-side-stat b{color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-wiz-note{margin-bottom:10px;padding:7px 11px;border-left:3px solid var(--wb-color-warning,#d97706);border-radius:0 8px 8px 0;background:var(--wb-bg-tertiary,#f7f7f7);font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#555)}',
+    '.wbs-wiz-note.is-good{border-left-color:#10b981}',
+    '.wbs-wiz-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px}',
+    '.wbs-wiz-bulk-label{font-size:11px;color:var(--wb-icon-tertiary,#999);margin-right:2px}',
+    '.wbs-wiz-row{margin-bottom:8px;padding:10px 12px;border:1px solid var(--wb-border-subtle,rgba(127,127,127,.24));border-radius:10px;background:var(--wb-bg-secondary,#fff)}',
+    '.wbs-wiz-row.is-picked{border-color:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 32%,transparent)}',
+    '.wbs-wiz-row-head{display:flex;align-items:center;gap:8px;margin-bottom:5px;font-size:11px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-wiz-row-from{padding:1px 7px;border-radius:999px;font-weight:650}',
+    '.wbs-wiz-row-from.is-source{background:color-mix(in srgb,#3b82f6 14%,transparent);color:#2563eb}',
+    '.wbs-wiz-row-from.is-target{background:color-mix(in srgb,#f59e0b 16%,transparent);color:#b45309}',
+    '.wbs-wiz-row-role{font-weight:600;color:var(--wb-icon-secondary,#555)}',
+    '.wbs-wiz-row-text{font-size:12px;line-height:1.6;color:var(--wb-color-text-primary,#1f1f1f);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}',
+    '.wbs-wiz-row-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}',
+    '.wbs-wiz-pick{padding:4px 10px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:7px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:12px;cursor:pointer}',
+    '.wbs-wiz-pick:hover{background:var(--wb-bg-tertiary,#f0f0f0)}',
+    '.wbs-wiz-pick.active{border-color:var(--wb-button-primary-bg,#1f1f1f);background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);font-weight:600}',
+    '.wbs-wiz-preview{margin-top:12px;padding:10px 12px;border:1px solid var(--wb-border-subtle,rgba(127,127,127,.24));border-radius:10px;background:var(--wb-bg-tertiary,#f7f7f7)}',
+    '.wbs-wiz-preview-main{font-size:13px;color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-wiz-preview-main b{font-size:15px}',
+    '.wbs-wiz-preview-sub{margin-left:6px;font-size:11px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-wiz-preview-warn{margin-top:6px;font-size:12px;line-height:1.55;color:var(--wb-color-danger-text,#b91c1c)}',
+    '.wbs-wiz-empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 12px;text-align:center;font-size:12px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-wiz-empty strong{font-size:13px;color:var(--wb-color-text-secondary,#555);font-weight:650}',
+    '.wbs-wiz-foot{display:flex;align-items:center;justify-content:space-between;gap:10px}',
+    '.wbs-wiz-progress{font-size:12px;color:var(--wb-color-text-secondary,#555)}',
+    '.wbs-wiz-progress b{color:var(--wb-color-danger-text,#b91c1c)}',
+    '.wbs-wiz-foot-actions{display:flex;gap:8px}',
+    '.wbs-div-wizard{border-color:var(--wb-button-primary-bg,#1f1f1f);font-weight:600}',
+    '@media (max-width:560px){.wbs-wiz-sides{grid-template-columns:1fr}}',
     '.wbs-bk-dialog{width:min(820px,100%);height:min(100vh - 36px,820px);max-height:calc(100vh - 36px);display:flex;flex-direction:column}',
     '.wbs-bk-hint{padding:8px 16px 0;font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#666)}',
     '.wbs-bk-toolbar{display:flex;align-items:center;gap:10px;padding:10px 16px 6px}',

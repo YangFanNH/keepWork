@@ -199,7 +199,7 @@ console.log('场景 13：面板分组键归一化（正/反斜杠不得拆成两
   // 同一个空间拆成两个「空间」，两侧看起来就不一致（A 41+10 vs B 40+11）。
   const inject = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
   check('分组键走统一归一化函数', /function normalizeWsKey\(cwd\)/.test(inject) && /function sessionWsKey\(s\)/.test(inject));
-  check('渲染用 sessionWsKey 而不是原始 cwd', /var groupKey = sessionWsKey\(s\);/.test(inject));
+  check('渲染用 sessionWsKey 而不是原始 cwd', /groupKey = sessionWsKey\(s\);/.test(inject));
   check('归一化复用 canonicalWorkspaceUI 并转小写',
     /function normalizeWsKey\(cwd\) \{\s*return canonicalWorkspaceUI\(cwd\)\.toLowerCase\(\);/.test(inject));
   check('勾选与展开用同一分组键',

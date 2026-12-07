@@ -11422,6 +11422,35 @@ async function describeDivergence(entry) {
   };
 }
 
+// 冲突解决向导用：读出这条血缘两侧的逐条差异（共同祖先 + 各自独有）。
+// 只读，不写任何文件。
+async function describeDivergenceDiff(lineageId) {
+  const entry = SESSION_DIVERGENCE.get(lineageId);
+  if (!entry) throw new Error('该分叉已处理或不存在');
+  const [sourceRow, targetRow] = await Promise.all([
+    readSessionRowAny(entry.sourceId, entry.sourceUid),
+    readSessionRowAny(entry.targetId, entry.targetUid),
+  ]);
+  if (!sourceRow || !targetRow) throw new Error('分叉会话在数据库中已不存在');
+  const aliases = [sourceRow.id, targetRow.id];
+  const cache = getSessionSyncCache();
+  const [sourceSnapshot, targetSnapshot] = await Promise.all([
+    sessionSync.readSnapshotAsync(PROFILE.dataRoot, sourceRow.id, aliases, cache),
+    sessionSync.readSnapshotAsync(PROFILE.dataRoot, targetRow.id, aliases, cache),
+  ]);
+  const diff = sessionSync.diffTranscript(sourceSnapshot, targetSnapshot);
+  return {
+    lineageId: entry.lineageId,
+    source: { uid: entry.sourceUid, nickname: accountNickname(entry.sourceUid), id: String(sourceRow.id), messages: diff.sourceTotal },
+    target: { uid: entry.targetUid, nickname: accountNickname(entry.targetUid), id: String(targetRow.id), messages: diff.targetTotal },
+    prefix: diff.prefix,
+    onlySource: diff.onlySource,
+    onlyTarget: diff.onlyTarget,
+    truncated: diff.truncated,
+    sameContentDifferentOrder: diff.sameContentDifferentOrder,
+  };
+}
+
 async function listDivergences(pair = null) {
   const entries = SESSION_DIVERGENCE.list();
   const scoped = pair && pair.sourceUid && pair.targetUid
@@ -13972,6 +14001,16 @@ function handleApi(req, res) {
     const pairTarget = String(url.searchParams.get('targetUid') || '').trim();
     return listDivergences(pairSource && pairTarget ? { sourceUid: pairSource, targetUid: pairTarget } : null)
       .then((list) => json(res, 200, { ok: true, diverged: list }))
+      .catch((error) => json(res, 500, { ok: false, error: error.message }));
+  }
+
+  // 冲突解决向导的逐条差异：GET /api/sessions/diverged/diff?lineageId=...
+  // 只读：返回共同前缀、两侧各自独有的记录摘要，供用户逐条选择保留哪一边。
+  if (req.method === 'GET' && p === '/api/sessions/diverged/diff') {
+    const lineageId = String(url.searchParams.get('lineageId') || '').trim();
+    if (!lineageId) return json(res, 400, { ok: false, error: '缺少 lineageId' });
+    return describeDivergenceDiff(lineageId)
+      .then((diff) => json(res, 200, Object.assign({ ok: true }, diff)))
       .catch((error) => json(res, 500, { ok: false, error: error.message }));
   }
 

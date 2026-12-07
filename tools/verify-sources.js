@@ -319,6 +319,30 @@ const RULES = [
     title: '子弹窗基础宽度 420px（不再是 300px）',
     why: '300px 连一行完整中文说明都放不下，子弹窗比面板还小',
   },
+  {
+    id: 'inject-conflict-wizard',
+    file: 'inject.js',
+    needle: 'wbs-wiz-',
+    min: 20,
+    title: '冲突解决向导（共同祖先 / 逐条选择 / 结果预览）',
+    why: '只能整边二选一，用户看不清差异就盲选，容易丢内容',
+  },
+  {
+    id: 'sync-diff-transcript',
+    file: 'session-sync.js',
+    needle: 'diffTranscript',
+    min: 2,
+    title: '逐条差异计算（向导数据来源）',
+    why: '向导需要共同前缀与两侧独有记录，否则无法逐条选择',
+  },
+  {
+    id: 'daemon-divergence-diff-api',
+    file: 'daemon.js',
+    needle: 'describeDivergenceDiff',
+    min: 2,
+    title: '向导差异接口（只读）',
+    why: '前端拿不到逐条差异，向导无法工作',
+  },
 ];
 
 function readSource(file) {
