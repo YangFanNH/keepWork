@@ -242,6 +242,27 @@ function createCreditUsageStore(options = {}) {
     return summaries[accountUid] || null;
   }
 
+  // 结算实时额度必须用「当天全量账本记录」，不能只看本次增量。
+  // 账本记录一旦被锚点消费，后续增量同步就不会再带回它；若 settle 只看增量，
+  // done 上报晚于账本进账的轮次会永远挂到 TTL 到期，造成今日已使用虚高。
+  async function listUsageRecordsForUid(uid, date) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const usageDate = validDate(date);
+    const rows = await db.all(
+      `SELECT request_time, credit, agent_purpose
+       FROM credit_usage_records
+       WHERE profile_id = ? AND uid = ? AND usage_date = ?
+       ORDER BY request_time DESC`,
+      [profileId, accountUid, usageDate]
+    );
+    return rows.map((row) => ({
+      requestTime: Number(row.request_time),
+      credit: Number(row.credit),
+      agentPurpose: String(row.agent_purpose || ''),
+    }));
+  }
+
   async function listDailyUsageRange(uids, fromDate, toDate) {
     await initialize();
     const accountUids = Array.from(new Set((Array.isArray(uids) ? uids : []).map((uid) => validIdentity(uid, 'uid'))));
@@ -425,6 +446,7 @@ function createCreditUsageStore(options = {}) {
 
   return {
     dailyUsageForUid,
+    listUsageRecordsForUid,
     listDailyUsageRange,
     getDailyCheckin,
     listDailyCheckins,
