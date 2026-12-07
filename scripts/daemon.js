@@ -76,7 +76,6 @@ try { wsLib = require('ws'); } catch (_) {
   const cands = [
     path.join(__dirname, 'node_modules', 'ws'),
     path.join(__dirname, '..', '..', 'scripts', 'node_modules', 'ws'),
-    '$HOME/.workbuddy/binaries/node/workspace/node_modules/ws',
     path.join(os.homedir(), '.workbuddy', 'binaries', 'node', 'workspace', 'node_modules', 'ws'),
   ];
   for (const c of cands) {
