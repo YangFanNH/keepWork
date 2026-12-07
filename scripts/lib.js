@@ -1460,6 +1460,22 @@ function isAutoCopyTargetExcluded(dataDir, lineageId, uid) {
   return !!(lineage && Array.isArray(lineage.excludedUids) && lineage.excludedUids.includes(String(uid || '').trim()));
 }
 
+// 显式「补齐会话」时撤销删除留下的账号级排除：删除排除是为了防止自动复制把已删会话带回来，
+// 但用户主动要求两侧一致时，必须允许重新建立副本。
+function allowAutoCopyTarget(dataDir, lineageId, uid) {
+  const target = String(uid || '').trim();
+  if (!target) return false;
+  const meta = readMeta(dataDir);
+  const config = ensureAutoCopyMeta(meta);
+  const lineage = config.sessions[String(lineageId || '')];
+  if (!lineage) return false;
+  const current = Array.isArray(lineage.excludedUids) ? lineage.excludedUids : [];
+  if (!current.includes(target)) return false;
+  lineage.excludedUids = current.filter(value => value !== target);
+  writeMeta(dataDir, meta);
+  return true;
+}
+
 // 仅供显式「所有账号」删除及来源关系检查使用；普通删除不展开。
 // 按 lineage 扩展到全部已关联物理副本；无 lineage 的会话映射回自身。
 // 返回 [{ uid, id, lineageId }]；uid 可能为空（脏索引），id 必有值。
@@ -2290,6 +2306,7 @@ module.exports = {
   collectLineageMembersForDelete,
   recordSessionDeletion,
   isAutoCopyTargetExcluded,
+  allowAutoCopyTarget,
   getAutoCopyMapping,
   getAutoCopyMappings,
   migrateAutoCopyTargetRevisions,

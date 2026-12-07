@@ -207,6 +207,22 @@ const RULES = [
     title: '删除备份启动 + 每日清理',
     why: '过期备份不会自动消失，30 天窗口形同虚设',
   },
+  {
+    id: 'session-reconcile-sweep',
+    file: 'daemon.js',
+    needle: 'reconcileSessionSets(',
+    min: 4,
+    title: '切号后 + 定时双向补齐会话集合',
+    why: '运行中结束的会话永远补不到另一侧，两侧列表长期不一致',
+  },
+  {
+    id: 'session-purge-api',
+    file: 'daemon.js',
+    needle: 'purgeSoftDeletedSessions(',
+    min: 2,
+    title: '孤立软删除行全量清理（先备份）',
+    why: '软删除行与文件长期占空间，且真删除语义不成立',
+  },
 ];
 
 function readSource(file) {

@@ -76,6 +76,7 @@ try { wsLib = require('ws'); } catch (_) {
   const cands = [
     path.join(__dirname, 'node_modules', 'ws'),
     path.join(__dirname, '..', '..', 'scripts', 'node_modules', 'ws'),
+    '$HOME/.workbuddy/binaries/node/workspace/node_modules/ws',
     path.join(os.homedir(), '.workbuddy', 'binaries', 'node', 'workspace', 'node_modules', 'ws'),
   ];
   for (const c of cands) {
@@ -130,6 +131,7 @@ const {
   collectLineageMembersForDelete,
   recordSessionDeletion,
   isAutoCopyTargetExcluded,
+  allowAutoCopyTarget,
   getAutoCopyMapping,
   getAutoCopyMappings,
   migrateAutoCopyTargetRevisions: migrateAutoCopyTargetRevisionsFromMeta,
@@ -1995,6 +1997,7 @@ function syncCodeBuddyAuth() {
   return work;
 }
 async function switchAccountForProfile(uid) {
+  const previousUid = String((currentAccount() || {}).uid || '').trim();
   // 硬闸门放在任何写入之前：真分叉未处理时切换会覆盖一侧内容，
   // 必须先由用户在面板里选定保留方式，处理完才继续下一步。
   await assertNoAccountSwitchConflict(String((currentAccount() || {}).uid || '').trim(), uid);
@@ -2006,7 +2009,11 @@ async function switchAccountForProfile(uid) {
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
       backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid: String((currentAccount() || {}).uid || ''), targetUid: String(uid) }) : null;
-    try { return await switchTo(DATA_DIR, uid, log); }
+    try {
+      const result = await switchTo(DATA_DIR, uid, log);
+      scheduleSessionReconcile(previousUid, uid);
+      return result;
+    }
     catch (error) { if (sharing && sharing.rollback) sharing.rollback(); throw error; }
   }
   await syncCodeBuddyAuth();
@@ -2024,6 +2031,7 @@ async function switchAccountForProfile(uid) {
   const current = await syncCodeBuddyAuth();
   if (!current || accountIdentity(current.account) !== String(uid)) throw new Error('CodeBuddy 账号复核失败');
   backupCurrent(DATA_DIR, log);
+  scheduleSessionReconcile(previousUid, uid);
   return {uid:String(uid),nickname:wdCompatText(current.account.nickname),nativeSwitched:true};
 }
 
@@ -11463,6 +11471,102 @@ async function resolveSessionDivergence(body = {}) {
   return { strategy, branchLineage, results: [first, second] };
 }
 
+// 全量清理孤立软删除行：逐条备份后真删除（默认 dry-run 只返回数量）。
+async function purgeSoftDeletedSessions({ uids = [], apply = false, reason = 'purge' } = {}) {
+  if (PROFILE.kind !== 'workbuddy') return { total: 0, deleted: 0, failed: 0, items: [] };
+  const list = Array.from(new Set((uids || []).map(uid => String(uid || '').trim()).filter(Boolean)));
+  list.forEach(uid => assertSessionAccountIdentity(uid));
+  const filter = list.length ? ' AND user_id IN (' + sqlPlaceholders(list) + ')' : '';
+  const rows = await sqliteQuery(
+    'SELECT id, user_id, title, custom_title, deleted_at FROM sessions WHERE deleted_at > 0' + filter + ' ORDER BY deleted_at ASC;',
+    list
+  );
+  const items = rows.map(row => ({ id: String(row.id), uid: String(row.user_id), title: String(row.custom_title || row.title || ''), deletedAt: Number(row.deleted_at || 0) }));
+  if (!apply) return { total: items.length, deleted: 0, failed: 0, items: items.slice(0, 300) };
+  let deleted = 0, failed = 0;
+  for (const item of items) {
+    try { await backupAndDeleteSession(item.uid, item.id, reason); deleted += 1; }
+    catch (error) { failed += 1; log(`[sessions-purge] 清理失败 ${item.id.slice(0, 8)}: ${error.message}`); }
+  }
+  log(`[sessions-purge] 孤立软删除行清理：真删除 ${deleted} / 失败 ${failed}`);
+  return { total: items.length, deleted, failed };
+}
+
+// 双向补齐会话集合：一侧有、另一侧没有（或映射已失效）的可见会话，按原有复制管线补过去。
+async function reconcileSessionSets(sourceUid, targetUid, { apply = false } = {}) {
+  if (PROFILE.kind !== 'workbuddy') return { total: 0, copied: 0 };
+  const source = String(sourceUid || '').trim(), target = String(targetUid || '').trim();
+  if (!source || !target || source === target) throw new Error('需要两个不同账号');
+  assertSessionAccountIdentity(source); assertSessionAccountIdentity(target);
+  const rows = await sqliteQuery(
+    'SELECT ' + SESSION_COPY_COLUMNS.join(',') + ' FROM sessions WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 ORDER BY created_at ASC;',
+    [source]
+  );
+  const liveTargets = new Set((await sqliteQuery('SELECT id FROM sessions WHERE user_id = ? AND deleted_at IS NULL;', [target])).map(row => String(row.id)));
+  // 映射元数据可能因删除清理而丢失，但副本其实还在：按「标题 + cwd」再核对一次，
+  // 避免把已有的副本当成缺失而重复复制（重复复制会被判成标题冲突）。
+  const canonical = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').trim().toLowerCase();
+  const rowKey = row => String(row.custom_title || row.title || '').trim() + '|' + canonical(row.cwd);
+  const targetKeys = new Set((await sqliteQuery('SELECT title, custom_title, cwd FROM sessions WHERE user_id = ? AND deleted_at IS NULL;', [target])).map(rowKey));
+  const missing = rows.filter(row => {
+    const mapped = resolveAutoCopyTargetId(source, target, row.id);
+    if (mapped && liveTargets.has(mapped)) return false;
+    return !targetKeys.has(rowKey(row));
+  });
+  if (!apply) return {
+    sourceUid: source, targetUid: target, total: missing.length,
+    preview: missing.slice(0, 300).map(row => ({ id: row.id, title: String(row.custom_title || row.title || ''), cwd: String(row.cwd || ''), status: String(row.status || '') })),
+  };
+  await ensureSessionSpaceMirror(source, target);
+  let copied = 0, skipped = 0, conflicts = 0, failed = 0;
+  const errors = [];
+  for (const row of missing) {
+    try {
+      // 删除留下的账号级排除会阻止重新复制；补齐是显式动作，先撤销该排除。
+      try {
+        const known = getAutoCopySession(DATA_DIR, source, row.id);
+        const created = known && known.lineageId ? known.lineageId : ensureAutoCopySession(DATA_DIR, source, row.id, { enabled: true });
+        const lineageId = String(created && created.lineageId || created || '');
+        if (lineageId) allowAutoCopyTarget(DATA_DIR, lineageId, target);
+      } catch (_) {}
+      const result = await copySessionRecord(row, target, { auto: true });
+      if (result.status === 'conflict') conflicts += 1;
+      else if (result.status === 'skipped') skipped += 1;
+      else copied += 1;
+    } catch (error) {
+      failed += 1;
+      if (errors.length < 10) errors.push(String(error.message || error));
+    }
+  }
+  if (copied) {
+    await syncAccountSpaces(source, target, 'reconcile').catch(() => null);
+    await syncSessionPins(source, target).catch(() => null);
+    const current = String((currentAccount() || {}).uid || '').trim();
+    if (current === target || current === source) await refreshWorkBuddySessionList(current, 'sessions-reconcile').catch(() => null);
+  }
+  log(`[sessions-reconcile] ${source.slice(0, 8)} -> ${target.slice(0, 8)} 补会话：复制 ${copied} / 跳过 ${skipped} / 冲突 ${conflicts} / 失败 ${failed}`);
+  return { sourceUid: source, targetUid: target, total: missing.length, copied, skipped, conflicts, failed, errors };
+}
+
+// 切号完成后（等切换真正落定）双向补齐会话，保证两侧列表集合一致。
+// 正在运行的会话会被复制流程拒绝，留到下次它结束后再补。
+function scheduleSessionReconcile(previousUid, targetUid) {
+  const a = String(previousUid || '').trim();
+  const b = String(targetUid || '').trim();
+  if (PROFILE.kind !== 'workbuddy' || !a || !b || a === b) return;
+  const timer = setTimeout(async () => {
+    try {
+      await waitForAccountSwitchSettled();
+      await reconcileSessionSets(a, b, { apply: true });
+      await reconcileSessionSets(b, a, { apply: true });
+    } catch (error) {
+      log('[sessions-reconcile] 切号后自动补齐失败: ' + error.message);
+    }
+  }, 4000);
+  timer.unref && timer.unref();
+}
+
+
 function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || HOST}`);
   const p = url.pathname;
@@ -13916,6 +14020,30 @@ function handleApi(req, res) {
     });
   }
   // 删除会话：默认仅所选物理 ID；显式 lineage 范围须先预览并确认 previewToken。
+  // 全量清理孤立软删除行：POST /api/sessions/purge-deleted { apply, uids? }
+  if (req.method === 'POST' && p === '/api/sessions/purge-deleted') {
+    return readBody(req).then(async (body) => {
+      try {
+        const result = await purgeSoftDeletedSessions({
+          uids: Array.isArray(body && body.uids) ? body.uids : [],
+          apply: !!(body && body.apply === true),
+        });
+        return json(res, 200, Object.assign({ ok: true }, result));
+      } catch (error) { return json(res, 400, { ok: false, error: error.message }); }
+    }).catch((e) => json(res, 400, { ok: false, error: e.message }));
+  }
+  // 双向补齐会话：POST /api/sessions/reconcile { sourceUid, targetUid, apply }
+  if (req.method === 'POST' && p === '/api/sessions/reconcile') {
+    return readBody(req).then(async (body) => {
+      try {
+        const current = String((currentAccount() || {}).uid || '').trim();
+        const source = String(body && body.sourceUid || '').trim() || current;
+        const target = String(body && body.targetUid || '').trim();
+        const result = await reconcileSessionSets(source, target, { apply: body && body.apply === true });
+        return json(res, 200, Object.assign({ ok: true }, result));
+      } catch (error) { return json(res, 400, { ok: false, error: error.message }); }
+    }).catch((e) => json(res, 400, { ok: false, error: e.message }));
+  }
   if (req.method === 'POST' && p === '/api/sessions/delete') {
     return readBody(req).then(async (body) => {
       let ids;
@@ -15070,6 +15198,22 @@ function ensureDeleteBackupNotice() {
   }
 }
 ensureDeleteBackupNotice();
+// 每 15 分钟巡检一次会话集合：运行中的会话结束后会被这里补到另一侧，无需等到下次切号。
+const sessionReconcileSweep = setInterval(async () => {
+  if (PROFILE.kind !== 'workbuddy' || accountSwitchInProgress) return;
+  try {
+    const uids = Array.from(new Set(listAccounts(DATA_DIR).map(account => String(account && account.uid || '').trim()).filter(Boolean)));
+    for (let left = 0; left < uids.length; left += 1) {
+      for (let right = left + 1; right < uids.length; right += 1) {
+        await reconcileSessionSets(uids[left], uids[right], { apply: true }).catch(() => null);
+        await reconcileSessionSets(uids[right], uids[left], { apply: true }).catch(() => null);
+      }
+    }
+  } catch (error) {
+    log('[sessions-reconcile] 定时补齐失败: ' + error.message);
+  }
+}, 15 * 60 * 1000);
+sessionReconcileSweep.unref && sessionReconcileSweep.unref();
 const sessionCwdRepairTimer = setInterval(() => {
   repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 定时修复失败: ' + error.message));
 }, 5000);

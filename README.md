@@ -54,6 +54,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 用量统计缺「获取」曲线（无法与消耗对照） | `credit-grants.js`、`daemon.js`、`inject.js` | 已内联（`/api/credit-grants`） |
 | 分组信息不同步（副本掉进「最近」） | `session-space-sync.js`、`daemon.js` | 已内联（三向合并 + `space_id` 重映射） |
 | 删除/归档/未读不同步；删除只是软删除 | `session-lifecycle-sync.js`、`session-delete-backup.js`、`daemon.js` | 已内联（真删除 + 30 天可恢复备份） |
+| 两侧会话集合不一致（含孤立软删除行残留） | `daemon.js`（`reconcile` / `purge-deleted` + 15 分钟巡检） | 已内联（双向补齐 + 先备份再清理） |
 
 ## 修改与提交
 
