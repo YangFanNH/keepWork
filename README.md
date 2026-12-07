@@ -52,6 +52,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 今日已使用不含运行中消耗（官方延后结算） | `credit-live-usage.js`、`inject.js` | 已内联 |
 | 积分只显示到期时间、看不到领取时刻 | `credit-segments.js`、`inject.js` | 已内联（`createdAt`） |
 | 用量统计缺「获取」曲线（无法与消耗对照） | `credit-grants.js`、`daemon.js`、`inject.js` | 已内联（`/api/credit-grants`） |
+| 分组信息不同步（副本掉进「最近」） | `session-space-sync.js`、`daemon.js` | 已内联（三向合并 + `space_id` 重映射） |
 
 ## 修改与提交
 
@@ -69,6 +70,7 @@ node tools/verify-sources.js
 node tools/test-lineage-exclusivity.js    # 21 项回归
 node tools/test-credit-grants.js          # 18 项回归（积分获取曲线）
 node tools/test-switch-conflict-gate.js   # 22 项回归（切号冲突闸门）
+node tools/test-space-merge.js            # 26 项回归（分组三向合并）
 
 # 重启 daemon 生效（watchdog 自动拉起），然后
 git add -A && git commit -m "fix(daemon): …"
@@ -94,6 +96,7 @@ git add -A && git commit -m "fix(daemon): …"
 | `tools/test-credit-usage-reconcile.js` | 额度对账回归（11 项）：官方二次结算的 credit 必须覆盖旧值 |
 | `tools/test-credit-live-usage.js` | 运行中实时额度回归（25 项）：叠加、逐轮结算、phase/topic 过滤、TTL |
 | `tools/test-credit-grants.js` | 积分领取时刻与获取曲线回归（18 项）：CreateTime、用光/过期仍计入、月度周期、日期汇总、去重、请求体 |
+| `tools/test-space-merge.js` | 分组三向合并回归（26 项）：并集补建、路径身份、字段冲突、墓碑与复活、顺序重编号、cwd 归组、状态文件 |
 | `tools/prune-session-sync-cache.js` | 手动压缩 `session-sync-cache.json`（默认 dry-run，`--apply` 写回） |
 | `tools/test-lineage-exclusivity.js` | lineage 互斥不变式回归测试（21 项） |
 | `tools/migrate-superseded-members.js` | 为历史数据补 superseded 标记 |
@@ -149,6 +152,7 @@ E:\work\keepWork\uninstall-keepwork.cmd -RemoveData  # 连 %APPDATA%\keepWork �
 - `缺陷复查与优化建议-20261205.md` — 全量复查：5 项新缺陷、1 项误判纠正
 - `积分领取时间与获取曲线-20261206.md` — 领取时刻（CreateTime）与每日获取曲线的口径、实现、验证
 - `切换冲突闸门-20261207.md` — 切号遇到会话分叉：阻断式提示 + 处理完才放行
+- `分组与最近同步-20261207.md` — 分组三向合并、顺序重编号、`space_id` 重映射与验证结果
 - `源码维护与版本管理-20261205.md` — 当前维护规范（先读这份）
 
 **已修复**：取钥失败（P0）、日志 token 泄漏（P0）、凭据文件权限（P1）、

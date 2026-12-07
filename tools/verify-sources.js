@@ -131,6 +131,36 @@ const RULES = [
     title: '切换入口统一走冲突闸门（前端）',
     why: '某个入口绕开闸门后，冲突仍会被静默忽略',
   },
+  {
+    id: 'space-merge-three-way',
+    file: 'session-space-sync.js',
+    needle: 'function mergePair(',
+    title: '分组三向合并（base/ours/theirs）',
+    why: '分组退化成单向覆盖，目标账号的改名/排序被静默回滚',
+  },
+  {
+    id: 'space-merge-union',
+    file: 'session-space-sync.js',
+    needle: '只在一侧存在的墓碑不补建',
+    title: '分组并集补建（不因对方缺少而删除）',
+    why: '对方没有的分组被误删，或已删分组被反复带回来',
+  },
+  {
+    id: 'daemon-space-sync-hook',
+    file: 'daemon.js',
+    needle: 'syncAccountSpaces(',
+    min: 4,
+    title: '切号 / 复制 / 迁移 / 手动接口触发分组合并',
+    why: '某个入口漏掉合并，副本会掉进「最近」或指向不存在的分组',
+  },
+  {
+    id: 'daemon-space-bind',
+    file: 'daemon.js',
+    needle: 'sessionTargetSpaceId(',
+    min: 3,
+    title: '复制与更新时重映射 space_id',
+    why: '副本的分组归属与源账号不一致，「分组 / 最近」两边对不上',
+  },
 ];
 
 function readSource(file) {

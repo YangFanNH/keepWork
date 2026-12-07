@@ -33,6 +33,7 @@ const net = require('net');
 const { inspectPersona, copyPersona, readPersonaSettings, listPersonaSources, configurePersona, dismissPersonaNotice, syncSharedPersonaForSwitch } = require('./persona.js');
 let sessionSync = require('./session-sync.js');
 const { createSessionPinSync, readPinsInRenderer, applyPinsInRenderer } = require('./session-pin-sync');
+const { planSpaceMerge, registerCreatedSpace, createSpaceMergeStore, normalizeSpace, matchSpaces, spaceForCwd } = require('./session-space-sync');
 const {createCodeBuddyFiles} = require('./codebuddy-files.js');
 const { createAccountCreditCache } = require('./account-credit-cache.js');
 const { spawn, spawnSync, execFile } = require('child_process');
@@ -1996,6 +1997,10 @@ async function switchAccountForProfile(uid) {
   // 必须先由用户在面板里选定保留方式，处理完才继续下一步。
   await assertNoAccountSwitchConflict(String((currentAccount() || {}).uid || '').trim(), uid);
   await captureSessionPins();
+  // 切号前把两侧分组做一次三向合并（并集补建 + 时间线删除 + 会话重新绑定），
+  // 保证切换后「分组」与「最近」的归属和源账号一致。
+  try { await syncAccountSpaces(String((currentAccount() || {}).uid || '').trim(), uid, 'switch'); }
+  catch (error) { log('[spaces-sync] 切号前合并失败: ' + error.message); }
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
       backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid: String((currentAccount() || {}).uid || ''), targetUid: String(uid) }) : null;
@@ -5438,10 +5443,17 @@ async function insertCopiedSession(src, targetUid, newId) {
     src.use_sandbox_cli === null || src.use_sandbox_cli === undefined || src.use_sandbox_cli === '' ? null : Number(src.use_sandbox_cli),
     src.project_id || null,
   ];
+  // 分组归属随副本一起落到目标账号：space_id 必须映射成目标账号自己的分组 id，
+  // 否则副本会掉进「最近」或被客户端按 cwd 猜到一个已删除的分组。
+  let targetSpaceId = null;
+  try {
+    const resolved = await sessionTargetSpaceId(src.user_id, targetUid, src.id);
+    if (resolved !== undefined) targetSpaceId = resolved;
+  } catch (_) {}
   try {
   await sqliteRun(
-    'INSERT INTO sessions (' + SESSION_COPY_COLUMNS.join(',') + ') VALUES (' + sqlPlaceholders(vals) + ');',
-    vals
+    'INSERT INTO sessions (' + SESSION_COPY_COLUMNS.concat(['space_id']).join(',') + ') VALUES (' + sqlPlaceholders(vals.concat([targetSpaceId])) + ');',
+    vals.concat([targetSpaceId])
   );
   } catch(error) {
     if(rollbackNativeIndex) await rollbackNativeIndex();
@@ -5996,6 +6008,8 @@ async function copySessionRecord(src, targetUid, options = {}) {
   if (!sourceUid || !targetUid || sourceUid === targetUid) return { status: 'skipped', sourceId: src.id, targetId: src.id };
   assertSessionAccountIdentity(sourceUid);
   assertSessionAccountIdentity(targetUid);
+  // 复制前先做一次分组合并：目标账号缺该分组时，副本才不会掉进「最近」。
+  await ensureSessionSpaceMirror(sourceUid, targetUid);
   // Provenance, not matching titles/timestamps, identifies an existing copy.
   const lineageId = options.lineageId || getAutoCopySession(DATA_DIR, sourceUid, src.id).lineageId ||
     ensureAutoCopySession(DATA_DIR, sourceUid, src.id, { enabled: false });
@@ -6271,11 +6285,21 @@ async function copySessionRecord(src, targetUid, options = {}) {
         else if (!missingOnly) {
           const updatedAt = Number(fromRow.updated_at || 0);
           const lastActivityAt = Number(fromRow.last_activity_at || fromRow.updated_at || 0);
-          await sqliteRun(
-            'UPDATE sessions SET title = ?, custom_title = ?, status = ?, updated_at = ?, last_activity_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL;',
-            [fromRow.title || '', fromRow.custom_title || '', fromRow.status || 'Pending',
-              updatedAt, lastActivityAt, toRow.id, toRow.user_id]
-          );
+          // 分组可能在此期间被移动：用源会话当前的 space_id 重新映射，而不是沿用旧绑定。
+          const mappedSpace = await sessionTargetSpaceId(fromRow.user_id, toRow.user_id, fromRow.id).catch(() => undefined);
+          if (mappedSpace === undefined) {
+            await sqliteRun(
+              'UPDATE sessions SET title = ?, custom_title = ?, status = ?, updated_at = ?, last_activity_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL;',
+              [fromRow.title || '', fromRow.custom_title || '', fromRow.status || 'Pending',
+                updatedAt, lastActivityAt, toRow.id, toRow.user_id]
+            );
+          } else {
+            await sqliteRun(
+              'UPDATE sessions SET title = ?, custom_title = ?, status = ?, updated_at = ?, last_activity_at = ?, space_id = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL;',
+              [fromRow.title || '', fromRow.custom_title || '', fromRow.status || 'Pending',
+                updatedAt, lastActivityAt, mappedSpace, toRow.id, toRow.user_id]
+            );
+          }
           await writeSessionContextWindow(toRow.id, sourceContextWindow);
           await copySessionUsage(fromRow.id, toRow.id);
           persistedTargetRow = Object.assign({}, toRow, {
@@ -6713,6 +6737,214 @@ async function flushSessionPins() {
   catch (_) { log('[sessions-pins] 置顶恢复未确认，稍后重试'); }
 }
 
+// 分组（spaces + space_folders）跨账号合并：以「上次合并结果」为 base 做三向合并，
+// 只在一侧存在的分组补到另一侧，删除只用软删除墓碑并按时间线传播，物理行永不删除。
+let spaceMergeStore = null;
+function getSpaceMergeStore() {
+  if (!spaceMergeStore) spaceMergeStore = createSpaceMergeStore(path.join(DATA_DIR, 'session-space-sync-' + PROFILE.id + '.json'));
+  return spaceMergeStore;
+}
+
+async function readAccountSpaces(uid) {
+  const rows = await sqliteQuery(
+    'SELECT id, user_id, name, primary_folder_path, create_folder_path, pinned, sort_order, status, source_kind, transport, deleted_at, created_at, updated_at, last_activity_at FROM spaces WHERE user_id = ?;',
+    [uid]
+  );
+  if (!rows.length) return [];
+  const ids = rows.map(row => String(row.id));
+  const folderRows = [];
+  for (let index = 0; index < ids.length; index += 80) {
+    const chunk = ids.slice(index, index + 80);
+    const part = await sqliteQuery('SELECT space_id, path, sort_order FROM space_folders WHERE space_id IN (' + sqlPlaceholders(chunk) + ');', chunk);
+    folderRows.push(...part);
+  }
+  const foldersBySpace = new Map();
+  for (const folder of folderRows) {
+    const key = String(folder.space_id || '');
+    if (!foldersBySpace.has(key)) foldersBySpace.set(key, []);
+    foldersBySpace.get(key).push({ path: folder.path, sortOrder: Number(folder.sort_order || 0) });
+  }
+  return rows.map(row => normalizeSpace(row, foldersBySpace.get(String(row.id)) || []));
+}
+
+function workbuddyDeviceId() {
+  try { return fs.readFileSync(path.join(PROFILE.dataRoot, 'device-id'), 'utf8').trim(); } catch (_) { return ''; }
+}
+
+async function writeSpaceFolders(spaceId, folders) {
+  await sqliteRun('DELETE FROM space_folders WHERE space_id = ?;', [spaceId]);
+  for (const folder of folders || []) {
+    await sqliteRun('INSERT INTO space_folders (space_id, path, sort_order) VALUES (?, ?, ?);',
+      [spaceId, folder.path, Number(folder.sortOrder || 0)]);
+  }
+}
+
+async function applyAccountSpaceValues(uid, id, values) {
+  const updatedAt = Date.now();
+  await sqliteRun(
+    'UPDATE spaces SET name = ?, pinned = ?, sort_order = ?, primary_folder_path = ?, deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?;',
+    [values.name || '', values.pinned ? 1 : 0, values.sortOrder == null ? null : Number(values.sortOrder),
+      values.primaryFolderPath || null, values.alive ? -1 : Number(values.deletedAt || updatedAt), updatedAt, id, uid]
+  );
+  await writeSpaceFolders(id, values.folders);
+}
+
+async function createAccountSpace(uid, values) {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await sqliteRun(
+    'INSERT INTO spaces (id, user_id, device_id, name, primary_folder_path, create_folder_path, pinned, sort_order, status, transport, deleted_at, created_at, updated_at, source_kind, last_activity_at) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+    [id, uid, workbuddyDeviceId(), values.name || '', values.primaryFolderPath || null, null,
+      values.pinned ? 1 : 0, values.sortOrder == null ? null : Number(values.sortOrder), 'active', 'local',
+      -1, Number(values.createdAt || now), now, values.sourceKind || 'user', Number(values.lastActivityAt || now)]
+  );
+  await writeSpaceFolders(id, values.folders);
+  return id;
+}
+
+// 两侧分组 id 的对应关系只由「共享路径」决定，绝不按同名或索引猜测。
+async function spaceIdMapForPair(sourceUid, targetUid) {
+  const key = sourceUid + '|' + targetUid;
+  const cached = spaceIdMapCache.get(key);
+  if (cached && Date.now() - cached.at < 30000) return cached.map;
+  const [source, target] = await Promise.all([readAccountSpaces(sourceUid), readAccountSpaces(targetUid)]);
+  const map = new Map();
+  for (const pair of matchSpaces(source, target).pairs) map.set(pair.a.id, pair.b.id);
+  spaceIdMapCache.set(key, { at: Date.now(), map });
+  if (spaceIdMapCache.size > 32) spaceIdMapCache.delete(spaceIdMapCache.keys().next().value);
+  return map;
+}
+const spaceIdMapCache = new Map();
+const spaceSyncInFlight = new Map();
+const spaceMirrorReady = new Map();
+
+async function alignSessionSpaces(sourceUid, targetUid) {
+  const rules = getAutoCopyRules(DATA_DIR, sourceUid);
+  const allLineages = rules.allLineages || {};
+  const lineageIds = Array.from(new Set(Object.values(allLineages)));
+  if (!lineageIds.length) return 0;
+  const mappings = getAutoCopyMappings(DATA_DIR, lineageIds, targetUid);
+  const pairs = [];
+  for (const [sourceId, lineageId] of Object.entries(allLineages)) {
+    const mapping = mappings.get(String(lineageId));
+    if (mapping && mapping.targetId && String(mapping.targetId) !== String(sourceId)) {
+      pairs.push([String(sourceId), String(mapping.targetId)]);
+    }
+  }
+  if (!pairs.length) return 0;
+  const spaceMap = await spaceIdMapForPair(sourceUid, targetUid);
+  const sourceSpaces = await readAccountSpaces(sourceUid).catch(() => []);
+  let changed = 0;
+  for (let index = 0; index < pairs.length; index += 80) {
+    const chunk = pairs.slice(index, index + 80);
+    const rows = await sqliteQuery(
+      'SELECT id, space_id, cwd FROM sessions WHERE id IN (' + sqlPlaceholders(chunk.map(item => item[0])) + ');',
+      chunk.map(item => item[0])
+    );
+    const sourceRows = new Map(rows.map(row => [String(row.id), { space: String(row.space_id || ''), cwd: String(row.cwd || '') }]));
+    for (const [sourceId, targetId] of chunk) {
+      if (!sourceRows.has(sourceId)) continue;
+      const { space: raw, cwd } = sourceRows.get(sourceId);
+      let value;
+      if (!raw) {
+        // 源侧未归组：按 cwd 最长前缀找分组（与客户端同一判据），找到就同时绑定两边；
+        // 找不到才保持未归组，避免「最近」被凭空塞满。
+        const matched = spaceForCwd(sourceSpaces, cwd);
+        value = matched ? (spaceMap.get(matched.id) || null) : null;
+        if (value) {
+          await sqliteRun("UPDATE sessions SET space_id = ? WHERE id = ? AND user_id = ? AND COALESCE(space_id, '') = '';",
+            [matched.id, sourceId, sourceUid]).catch(() => null);
+        }
+      } else {
+        // 源分组在目标无对应 → 置空，绝不指向其他账号的分组 id。
+        value = raw === '-1' ? '-1' : (spaceMap.get(raw) || null);
+      }
+      const result = await sqliteRun(
+        "UPDATE sessions SET space_id = ? WHERE id = ? AND user_id = ? AND COALESCE(space_id, '') <> ?;",
+        [value, targetId, targetUid, value == null ? '' : value]
+      ).catch(() => null);
+      if (result && result.changes) changed += Number(result.changes);
+    }
+  }
+  return changed;
+}
+
+function syncAccountSpaces(uidA, uidB, reason) {
+  const a = String(uidA || '').trim();
+  const b = String(uidB || '').trim();
+  if (PROFILE.kind !== 'workbuddy' || !a || !b || a === b) return Promise.resolve(null);
+  const key = [a, b].sort().join('|');
+  if (spaceSyncInFlight.has(key)) return spaceSyncInFlight.get(key);
+  const task = (async () => {
+    const [spacesA, spacesB] = await Promise.all([readAccountSpaces(a), readAccountSpaces(b)]);
+    const store = getSpaceMergeStore();
+    const plan = planSpaceMerge({ aSpaces: spacesA, bSpaces: spacesB, baseline: store.get(a, b) });
+    let updated = 0, created = 0, failed = 0;
+    for (const write of plan.pairWrites) {
+      const uid = write.side === 'a' ? a : b;
+      try { await applyAccountSpaceValues(uid, write.id, write.values); updated += 1; }
+      catch (error) { failed += 1; log(`[spaces-sync] 更新分组 ${String(write.id).slice(0, 8)} 失败（${reason || ''}）: ${error.message}`); }
+    }
+    for (const create of plan.creates) {
+      const uid = create.side === 'a' ? a : b;
+      try {
+        const id = await createAccountSpace(uid, create.values);
+        created += 1;
+        registerCreatedSpace(plan.baseline, { sourceId: create.sourceId, createdId: id, side: create.side, values: create.values });
+      } catch (error) { failed += 1; log(`[spaces-sync] 补建分组失败（${reason || ''}）: ${error.message}`); }
+    }
+    // 有失败时不落基线，下次仍按旧的 base 重算，避免把未写入的值当成已同步。
+    if (!failed) store.put(a, b, plan.baseline, plan.conflicts);
+    spaceIdMapCache.delete(a + '|' + b);
+    spaceIdMapCache.delete(b + '|' + a);
+    const forward = await alignSessionSpaces(a, b).catch(() => 0);
+    const reverse = await alignSessionSpaces(b, a).catch(() => 0);
+    if (updated || created || forward || reverse || plan.conflicts.length) {
+      log(`[spaces-sync] ${a.slice(0, 8)} <-> ${b.slice(0, 8)} 更新 ${updated} / 补建 ${created} / 绑定会话 ${forward + reverse} / 冲突 ${plan.conflicts.length}${failed ? ' / 失败 ' + failed : ''}`);
+    }
+    return { updated, created, bound: forward + reverse, conflicts: plan.conflicts, failed };
+  })().catch((error) => {
+    log('[spaces-sync] 合并失败: ' + error.message);
+    return null;
+  }).finally(() => { spaceSyncInFlight.delete(key); spaceMirrorReady.delete(key); });
+  spaceSyncInFlight.set(key, task);
+  return task;
+}
+
+// 每次复制前确保该账号对的分组已合并，避免副本落入「最近」或指向不存在的分组。
+function ensureSessionSpaceMirror(sourceUid, targetUid) {
+  const a = String(sourceUid || '').trim(), b = String(targetUid || '').trim();
+  if (!a || !b || a === b) return Promise.resolve(null);
+  const key = [a, b].sort().join('|');
+  if (!spaceMirrorReady.has(key)) {
+    const task = syncAccountSpaces(a, b, 'copy').finally(() => spaceMirrorReady.delete(key));
+    spaceMirrorReady.set(key, task);
+  }
+  return spaceMirrorReady.get(key);
+}
+
+// 返回目标账号应写入的 space_id：
+//   undefined —— 源行不存在（外部导入/同账号），调用方不应改写；
+//   null      —— 源会话未归组；
+//   '-1'      —— 官方「独立任务」哨兵值，原样保留；
+//   其他       —— 源分组 id 在目标账号的对应 id，找不到对应则为 null。
+async function sessionTargetSpaceId(sourceUid, targetUid, sessionId) {
+  const a = String(sourceUid || '').trim(), b = String(targetUid || '').trim();
+  if (!a || !b || a === b || !sessionId) return undefined;
+  const rows = await sqliteQuery('SELECT space_id, cwd FROM sessions WHERE id = ? LIMIT 1;', [String(sessionId)]).catch(() => []);
+  if (!rows.length) return undefined;
+  const raw = String(rows[0].space_id || '');
+  if (raw === '-1') return '-1';
+  const map = await spaceIdMapForPair(a, b);
+  if (raw) return map.get(raw) || null;
+  // 源未归组：按 cwd 最长前缀找分组（与客户端判据一致），两边都不会在下次加载时被改回。
+  const spaces = await readAccountSpaces(a).catch(() => []);
+  const matched = spaceForCwd(spaces, rows[0].cwd);
+  return matched ? (map.get(matched.id) || null) : null;
+}
+
+
 function resolveAutoCopyTargetId(sourceUid, targetUid, sessionId) {
   const source = String(sourceUid || '').trim();
   const target = String(targetUid || '').trim();
@@ -7000,7 +7232,11 @@ async function refreshWorkBuddySessionList(targetUid, reason = 'sessions') {
 }
 
 async function refreshCopiedSessionList(job) {
-  if (job) await syncSessionPins(job.sourceUid, job.targetUid);
+  if (job) {
+    // 分组先合并再投递置顶：置顶按「复制映射」解析，分组归属也必须先就位。
+    await syncAccountSpaces(job.sourceUid, job.targetUid, 'auto-copy').catch(() => null);
+    await syncSessionPins(job.sourceUid, job.targetUid);
+  }
   if (!job || !(job.copied || job.partial || job.conflicts || job.openSessionId)) return false;
   return refreshWorkBuddySessionList(job.targetUid, 'sessions-auto-copy');
 }
@@ -12880,6 +13116,25 @@ function handleApi(req, res) {
       return json(res, 200, result);
     }).catch(() => json(res, 500, { ok: false, error: '读取侧边栏目录失败' }));
   }
+  // 分组三向合并：POST /api/spaces/sync { sourceUid, targetUid }
+  // 日常由切号 / 复制自动触发；这里供手动补跑与排障（只写分组元数据与会话归属，不动会话内容）。
+  if (req.method === 'POST' && p === '/api/spaces/sync') {
+    return readBody(req).then(async (body) => {
+      const current = String((currentAccount() || {}).uid || '').trim();
+      const a = String(body && body.sourceUid || '').trim() || current;
+      const b = String(body && body.targetUid || '').trim();
+      if (!a || !b || a === b) return json(res, 400, { ok: false, error: '需要两个不同的账号' });
+      try { assertSessionAccountIdentity(a); assertSessionAccountIdentity(b); }
+      catch (error) { return json(res, 400, { ok: false, error: error.message }); }
+      const result = await syncAccountSpaces(a, b, 'api');
+      if (!result) return json(res, 500, { ok: false, error: '分组合并失败，详见 daemon 日志' });
+      return json(res, 200, {
+        ok: true, sourceUid: a, targetUid: b,
+        updated: result.updated, created: result.created, bound: result.bound, failed: result.failed,
+        conflicts: getSpaceMergeStore().conflicts(a, b),
+      });
+    }).catch((e) => json(res, 400, { ok: false, error: e.message }));
+  }
   // 会话空间列表：GET /api/sessions/workspaces
   if (req.method === 'GET' && p === '/api/sessions/workspaces') {
       return sqliteQuery("SELECT DISTINCT cwd FROM sessions WHERE deleted_at IS NULL AND cwd IS NOT NULL AND cwd != '' ORDER BY cwd;")
@@ -13318,7 +13573,11 @@ function handleApi(req, res) {
           else if (result.status === 'skipped') skipped++;
           else copied++;
         }
-        for (const sourceUid of new Set(srcRows.map(row => String(row.user_id || '')))) await syncSessionPins(sourceUid, targetUid);
+        for (const sourceUid of new Set(srcRows.map(row => String(row.user_id || '')))) {
+          // 复制后再合并一次：捕获两侧在复制窗口内新增/改名/删除的分组，并重新绑定归属。
+          await syncAccountSpaces(sourceUid, targetUid, 'manual-copy').catch(() => null);
+          await syncSessionPins(sourceUid, targetUid);
+        }
         // [CodeBuddy 会话同步] 同步到当前账号时刷新 IDE workbench：扩展宿主的
         // indexCache 不因外部写 index.json 失效，侧边栏要等 TTL/重启才显示（详见
         // reloadIdeWorkbenchWindows 注释）。同步到其他账号无需刷新——切号时
@@ -13363,6 +13622,16 @@ function handleApi(req, res) {
           } catch (e) {
             // The DB move is complete; surface rule maintenance separately so it can be retried.
             log(`[sessions-auto-copy] 迁移规则 ${row.id} 失败: ${e.message}`);
+          }
+          // 所有权变更后 space_id 仍指向源账号的分组 id，必须重新映射，否则会话会从分组里消失。
+          try {
+            await syncAccountSpaces(row.user_id, targetUid, 'migrate');
+            const mappedSpace = await sessionTargetSpaceId(row.user_id, targetUid, row.id);
+            if (mappedSpace !== undefined) {
+              await sqliteRun('UPDATE sessions SET space_id = ? WHERE id = ? AND user_id = ?;', [mappedSpace, row.id, targetUid]);
+            }
+          } catch (e) {
+            log(`[spaces-sync] 迁移会话 ${row.id} 的分组归属失败: ${e.message}`);
           }
         }
         // The migration changes ownership in SQLite without going through
