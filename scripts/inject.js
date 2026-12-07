@@ -10864,6 +10864,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-batch">批量操作</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-import" title="从加密文件导入会话">' + IMPORT_ICON + '<span>导入</span></button>' +
+        '<button class="wbs-sess-bbtn wbs-sess-trash" type="button" id="wbs-sess-backups" title="已删除会话的备份，30 天内可恢复">' + TRASH_SVG + '<span>删除备份</span><b id="wbs-sess-backups-count">0</b></button>' +
         '<button class="wbs-sess-bbtn wbs-sess-diverged" type="button" id="wbs-sess-diverged" style="display:none" title="两个账号对同一会话各自继续过，需要选择保留方式">' + '<span>分叉待处理</span><b id="wbs-sess-diverged-count">0</b></button>' +
         '<span class="wbs-sess-count" id="wbs-sess-count"></span>' +
         '<div class="wbs-sess-batchbar" id="wbs-sess-batchbar" style="display:none">' +
@@ -10891,6 +10892,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-title" id="wbs-div-title">会话分叉处理</div>' +
         '<div class="wbs-modal-body" id="wbs-div-body"></div>' +
         '<div class="wbs-modal-actions"><button type="button" class="wbs-modal-btn" id="wbs-div-close">关闭</button></div>' +
+        '</div></div>' +
+        '<div class="wbs-modal-mask" id="wbs-bk-modal" style="display:none">' +
+        '<div class="wbs-modal wbs-bk-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-bk-title">' +
+        '<div class="wbs-modal-title" id="wbs-bk-title">已删除会话的备份</div>' +
+        '<div class="wbs-bk-hint">真删除的会话在这里保留 30 天。恢复会把它作为新会话加回所选账号，并按工作目录归回原分组。</div>' +
+        '<div class="wbs-bk-toolbar">' +
+        '<input type="search" class="wbs-bk-search" id="wbs-bk-search" placeholder="搜索标题或账号…" aria-label="搜索备份">' +
+        '<span class="wbs-bk-summary" id="wbs-bk-summary"></span>' +
+        '</div>' +
+        '<div class="wbs-modal-body wbs-bk-body" id="wbs-bk-body"></div>' +
+        '<div class="wbs-modal-actions"><button type="button" class="wbs-modal-btn" id="wbs-bk-close">关闭</button></div>' +
         '</div></div>' +
         '<div class="wbs-sess-list" id="wbs-sess-list"></div>' +
         '</div>' +
@@ -11538,6 +11550,139 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (mask) mask.style.display = 'none';
     }
 
+    // ===== 已删除会话的备份：列表 / 搜索 / 恢复 =====
+    // 后端早已有 /api/sessions/delete-backups 与 restore，但只有 CLI 入口，
+    // 用户在面板里看不到自己删过什么、还能不能救回来。
+    var backupState = { list: [], keyword: '', busyDir: '' };
+
+    function backupAccountName(uid) {
+      var accounts = (sessionsState && sessionsState.accounts) || [];
+      var hit = accounts.find(function (account) { return String(account.uid) === String(uid); });
+      return (hit && (hit.nickname || hit.name)) || String(uid || '').slice(0, 8) || '未知账号';
+    }
+
+    function backupTimeText(value) {
+      var ts = Number(value || 0);
+      if (!ts) return '';
+      try { return typeof fmtDateTime === 'function' ? fmtDateTime(ts) : new Date(ts).toLocaleString(); }
+      catch (_) { return new Date(ts).toLocaleString(); }
+    }
+
+    function backupsBadgeUpdate(list) {
+      var button = sessionsPane && sessionsPane.querySelector('#wbs-sess-backups');
+      var count = sessionsPane && sessionsPane.querySelector('#wbs-sess-backups-count');
+      var total = Array.isArray(list) ? list.length : 0;
+      if (count) count.textContent = String(total);
+      if (button) button.classList.toggle('is-empty', total === 0);
+    }
+
+    function refreshBackupsBadge() {
+      if (!sessionsPane || !sessionsPane.dataset.built) return Promise.resolve([]);
+      return api('/api/sessions/delete-backups').then(function (result) {
+        var list = (result && result.backups) || [];
+        backupState.list = list;
+        backupsBadgeUpdate(list);
+        return list;
+      }).catch(function () { return []; });
+    }
+
+    function filteredBackups() {
+      var keyword = String(backupState.keyword || '').trim().toLowerCase();
+      if (!keyword) return backupState.list;
+      return backupState.list.filter(function (item) {
+        var haystack = [item.title || '', backupAccountName(item.uid), String(item.id || '')].join(' ').toLowerCase();
+        return haystack.indexOf(keyword) >= 0;
+      });
+    }
+
+    function renderBackups() {
+      var body = sessionsPane && sessionsPane.querySelector('#wbs-bk-body');
+      var summary = sessionsPane && sessionsPane.querySelector('#wbs-bk-summary');
+      if (!body) return;
+      var all = backupState.list;
+      var list = filteredBackups();
+      var totalBytes = all.reduce(function (sum, item) { return sum + Number(item.bytes || 0); }, 0);
+      if (summary) {
+        summary.textContent = all.length
+          ? '共 ' + all.length + ' 份 · ' + sessionCopySizeText(totalBytes) + ' · 保留 30 天'
+          : '暂无备份';
+      }
+      if (!all.length) {
+        body.innerHTML = '<div class="wbs-bk-empty"><strong>还没有删除备份</strong>' +
+          '<span>在会话列表里删除会话后，这里会保留 30 天的完整备份（消息、附件与元数据），随时可以恢复。</span></div>';
+        return;
+      }
+      if (!list.length) {
+        body.innerHTML = '<div class="wbs-bk-empty"><strong>没有匹配「' + esc(backupState.keyword) + '」的备份</strong>' +
+          '<span>共 ' + all.length + ' 份备份，换个关键词或清空搜索框试试。</span></div>';
+        return;
+      }
+      body.innerHTML = list.map(function (item) {
+        var remaining = Number(item.remainingDays || 0);
+        var urgent = remaining <= 3;
+        var busy = backupState.busyDir === item.dir;
+        return '<div class="wbs-bk-item" data-bk-dir="' + escAttr(String(item.dir || '')) + '">' +
+          '<div class="wbs-bk-main">' +
+          '<div class="wbs-bk-title">' + esc(String(item.title || '（无标题会话）')) + '</div>' +
+          '<div class="wbs-bk-meta">' +
+          '<span class="wbs-bk-account">' + esc(backupAccountName(item.uid)) + '</span>' +
+          '<span>删除于 ' + esc(backupTimeText(item.deletedAt || item.createdAt)) + '</span>' +
+          '<span>' + Number(item.files || 0) + ' 个文件 · ' + esc(sessionCopySizeText(Number(item.bytes || 0))) + '</span>' +
+          '</div></div>' +
+          '<div class="wbs-bk-side">' +
+          '<span class="wbs-bk-left' + (urgent ? ' is-urgent' : '') + '" title="备份到期后会被自动清理">' +
+          (remaining > 0 ? '剩余 ' + remaining + ' 天' : '即将清理') + '</span>' +
+          '<button class="wbs-sess-bbtn wbs-bk-restore" type="button" data-bk-restore="' + escAttr(String(item.dir || '')) + '"' +
+          (busy ? ' disabled' : '') + '>' + (busy ? '恢复中…' : '恢复') + '</button>' +
+          '</div></div>';
+      }).join('');
+    }
+
+    function openBackupsModal() {
+      var mask = sessionsPane && sessionsPane.querySelector('#wbs-bk-modal');
+      var body = sessionsPane && sessionsPane.querySelector('#wbs-bk-body');
+      if (!mask || !body) return;
+      mask.style.display = '';
+      body.innerHTML = '<div class="wbs-bk-empty"><strong>读取中…</strong></div>';
+      refreshBackupsBadge().then(function () { renderBackups(); });
+    }
+
+    function closeBackupsModal() {
+      var mask = sessionsPane && sessionsPane.querySelector('#wbs-bk-modal');
+      if (mask) mask.style.display = 'none';
+    }
+
+    function restoreBackup(dir, button) {
+      var target = String(dir || '').trim();
+      if (!target || backupState.busyDir) return;
+      // 恢复到当前查看的账号；未指定账号时由后端落到当前登录账号。
+      var targetUid = sessionsState.uid === '' ? '' : (sessionsState.uid || sessionsState.currentUid || '');
+      var accountName = targetUid ? backupAccountName(targetUid) : '当前账号';
+      var confirmed = window.confirm(
+        '把这个备份恢复为新会话，添加到「' + accountName + '」？\n\n' +
+        '恢复不会覆盖任何现有会话；原备份仍会保留到 30 天期满。'
+      );
+      if (!confirmed) return;
+      backupState.busyDir = target;
+      if (button) button.disabled = true;
+      renderBackups();
+      api('/api/sessions/delete-backups/restore', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ dir: target, targetUid: targetUid }),
+      }).then(function (result) {
+        backupState.busyDir = '';
+        renderBackups();
+        toast('已恢复到「' + accountName + '」，可到会话列表查看', false, root);
+        if (typeof loadSessions === 'function') { try { loadSessions(); } catch (_) {} }
+        return result;
+      }).catch(function (error) {
+        backupState.busyDir = '';
+        renderBackups();
+        toast('恢复失败：' + ((error && error.message) || '未知错误'), true, root);
+      });
+    }
+
     function resolveDivergence(lineageId, strategy, keepUid, button) {
       if (!lineageId || !strategy) return;
       if (button) button.disabled = true;
@@ -11714,6 +11859,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       }
       refreshDivergedBadge();
+      // 删除备份入口：列表 / 搜索 / 恢复
+      var backupsBtn = sessionsPane.querySelector('#wbs-sess-backups');
+      if (backupsBtn) backupsBtn.addEventListener('click', openBackupsModal);
+      var backupsClose = sessionsPane.querySelector('#wbs-bk-close');
+      if (backupsClose) backupsClose.addEventListener('click', closeBackupsModal);
+      var backupsSearch = sessionsPane.querySelector('#wbs-bk-search');
+      if (backupsSearch) {
+        backupsSearch.addEventListener('input', function (event) {
+          backupState.keyword = String((event.target && event.target.value) || '');
+          renderBackups();
+        });
+      }
+      var backupsBody = sessionsPane.querySelector('#wbs-bk-body');
+      if (backupsBody) {
+        backupsBody.addEventListener('click', function (event) {
+          var target = event.target && event.target.closest ? event.target.closest('[data-bk-restore]') : null;
+          if (!target || target.disabled) return;
+          restoreBackup(target.getAttribute('data-bk-restore'), target);
+        });
+      }
+      refreshBackupsBadge();
       if (importBtn && importFile) {
         importBtn.addEventListener('click', function () { importFile.click(); });
         importFile.addEventListener('change', function (event) {
@@ -20631,6 +20797,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-diverged b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:var(--wb-color-danger,rgba(220,38,38,.14));color:var(--wb-color-danger-text,#b91c1c);font-size:11px;line-height:16px;text-align:center}',
     '.wbs-div-dialog{width:min(760px,92vw);max-height:82vh;display:flex;flex-direction:column}',
     '.wbs-div-dialog .wbs-modal-body{overflow-y:auto;max-height:62vh}',
+    // 删除备份面板：入口常驻工具栏，列表按「剩余天数」提示，临近清理变色提醒。
+    '.wbs-sess-trash b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:var(--wb-bg-tertiary,#f0f0f0);color:var(--wb-icon-secondary,#555);font-size:11px;line-height:16px;text-align:center}',
+    '.wbs-sess-trash.is-empty b{opacity:.6}',
+    '.wbs-bk-dialog{width:min(820px,94vw);max-height:86vh;display:flex;flex-direction:column}',
+    '.wbs-bk-hint{padding:8px 16px 0;font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#666)}',
+    '.wbs-bk-toolbar{display:flex;align-items:center;gap:10px;padding:10px 16px 6px}',
+    '.wbs-bk-search{flex:1 1 auto;min-width:0;height:30px;padding:0 10px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:8px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:12px;outline:none}',
+    '.wbs-bk-search:focus{border-color:var(--wb-button-primary-bg,#1f1f1f);box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 16%,transparent)}',
+    '.wbs-bk-summary{flex:0 0 auto;font-size:11px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
+    '.wbs-bk-body{overflow-y:auto;max-height:60vh;padding:6px 16px 12px}',
+    '.wbs-bk-empty{display:flex;flex-direction:column;gap:6px;padding:26px 12px;text-align:center;font-size:12px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-bk-empty strong{font-size:13px;color:var(--wb-color-text-secondary,#555);font-weight:650}',
+    '.wbs-bk-item{display:flex;align-items:center;gap:12px;padding:10px 12px;margin-bottom:8px;border:1px solid var(--wb-border-subtle,rgba(127,127,127,.24));border-radius:10px}',
+    '.wbs-bk-item:hover{background:var(--wb-bg-tertiary,#f7f7f7)}',
+    '.wbs-bk-main{flex:1 1 auto;min-width:0}',
+    '.wbs-bk-title{font-size:13px;font-weight:600;color:var(--wb-color-text-primary,#1f1f1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-bk-meta{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px;font-size:11px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-bk-account{color:var(--wb-color-text-secondary,#555);font-weight:600}',
+    '.wbs-bk-side{display:flex;align-items:center;gap:10px;flex:0 0 auto}',
+    '.wbs-bk-left{font-size:11px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
+    '.wbs-bk-left.is-urgent{color:var(--wb-color-danger-text,#b91c1c);font-weight:600}',
     '.wbs-div-item{border:1px solid var(--wb-border-subtle,rgba(127,127,127,.28));border-radius:10px;padding:10px;margin-bottom:10px}',
     '.wbs-div-head{font-size:12px;color:var(--wb-color-text-secondary,inherit);margin-bottom:6px}',
     '.wbs-div-cols{display:flex;gap:10px;align-items:stretch}',

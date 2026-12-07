@@ -255,6 +255,14 @@ const RULES = [
     title: '面板分组键按归一化路径（正/反斜杠不拆成两个空间）',
     why: '同一目录两种斜杠写法会被拆成两个「空间」，两侧分组看起来不一致（实测 8 个目录）',
   },
+  {
+    id: 'inject-delete-backup-panel',
+    file: 'inject.js',
+    needle: 'wbs-bk-',
+    min: 12,
+    title: '删除备份在会话面板可见、可搜索、可恢复',
+    why: '备份此前只有 CLI 入口，用户在面板里看不到删过什么、还能不能救回',
+  },
 ];
 
 function readSource(file) {
