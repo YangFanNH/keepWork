@@ -161,6 +161,52 @@ const RULES = [
     title: '复制与更新时重映射 space_id',
     why: '副本的分组归属与源账号不一致，「分组 / 最近」两边对不上',
   },
+  {
+    id: 'lifecycle-three-way',
+    file: 'session-lifecycle-sync.js',
+    needle: 'function planLifecycleMerge(',
+    title: '删除/归档/未读三向合并',
+    why: '删除与归档退化成单向覆盖，或一直存活的一侧被误判成复活',
+  },
+  {
+    id: 'lifecycle-backup-first',
+    file: 'daemon.js',
+    needle: 'backupAndDeleteSession(',
+    min: 2,
+    title: '真删除前必须先备份',
+    why: '会话被抹掉后无法恢复（行与文件都不可再生）',
+  },
+  {
+    id: 'lifecycle-pending-gate',
+    file: 'daemon.js',
+    needle: 'pendingDelete',
+    min: 3,
+    title: '真删除需显式确认（默认只登记待删）',
+    why: '历史删除差异会在首次同步时被静默批量抹掉',
+  },
+  {
+    id: 'delete-backup-module',
+    file: 'session-delete-backup.js',
+    needle: 'function createDeleteBackup(',
+    title: '删除备份模块（行 + 文件 + 清单）',
+    why: '备份结构丢失后，恢复接口拿到的是不完整数据',
+  },
+  {
+    id: 'delete-backup-retention',
+    file: 'session-delete-backup.js',
+    needle: 'expiresAt',
+    min: 2,
+    title: '删除备份 30 天保留与过期清理',
+    why: '备份永久堆积占满磁盘，或未到期就被清掉',
+  },
+  {
+    id: 'delete-backup-prune-timer',
+    file: 'daemon.js',
+    needle: 'pruneDeleteBackupsNow(',
+    min: 2,
+    title: '删除备份启动 + 每日清理',
+    why: '过期备份不会自动消失，30 天窗口形同虚设',
+  },
 ];
 
 function readSource(file) {

@@ -34,6 +34,8 @@ const { inspectPersona, copyPersona, readPersonaSettings, listPersonaSources, co
 let sessionSync = require('./session-sync.js');
 const { createSessionPinSync, readPinsInRenderer, applyPinsInRenderer } = require('./session-pin-sync');
 const { planSpaceMerge, registerCreatedSpace, createSpaceMergeStore, normalizeSpace, matchSpaces, spaceForCwd } = require('./session-space-sync');
+const { planLifecycleMerge, normalizeLifecycle, createLifecycleStore } = require('./session-lifecycle-sync');
+const { createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups } = require('./session-delete-backup');
 const {createCodeBuddyFiles} = require('./codebuddy-files.js');
 const { createAccountCreditCache } = require('./account-credit-cache.js');
 const { spawn, spawnSync, execFile } = require('child_process');
@@ -6903,7 +6905,9 @@ function syncAccountSpaces(uidA, uidB, reason) {
     if (updated || created || forward || reverse || plan.conflicts.length) {
       log(`[spaces-sync] ${a.slice(0, 8)} <-> ${b.slice(0, 8)} 更新 ${updated} / 补建 ${created} / 绑定会话 ${forward + reverse} / 冲突 ${plan.conflicts.length}${failed ? ' / 失败 ' + failed : ''}`);
     }
-    return { updated, created, bound: forward + reverse, conflicts: plan.conflicts, failed };
+    // 分组就位后再合并会话生命周期：删除/归档/未读都可能改变「分组 / 最近」的可见内容。
+    const lifecycle = await syncSessionLifecycle(a, b, reason).catch(() => null);
+    return { updated, created, bound: forward + reverse, conflicts: plan.conflicts, failed, lifecycle };
   })().catch((error) => {
     log('[spaces-sync] 合并失败: ' + error.message);
     return null;
@@ -6945,8 +6949,199 @@ async function sessionTargetSpaceId(sourceUid, targetUid, sessionId) {
 }
 
 
-function resolveAutoCopyTargetId(sourceUid, targetUid, sessionId) {
-  const source = String(sourceUid || '').trim();
+// ===== 会话生命周期同步：删除（真删除 + 备份）/ 归档 / 未读 =====
+const DELETE_BACKUP_ROOT = path.join(DATA_DIR, 'session-delete-backups');
+let lifecycleStore = null;
+function getLifecycleStore() {
+  if (!lifecycleStore) lifecycleStore = createLifecycleStore(path.join(DATA_DIR, 'session-lifecycle-sync-' + PROFILE.id + '.json'), fs, path);
+  return lifecycleStore;
+}
+
+async function readLifecyclePairs(sourceUid, targetUid) {
+  const pairs = [];
+  const seen = new Set();
+  const collect = (fromUid, toUid, reversed) => {
+    const rules = getAutoCopyRules(DATA_DIR, fromUid);
+    const allLineages = rules.allLineages || {};
+    if (!Object.keys(allLineages).length) return;
+    const mappings = getAutoCopyMappings(DATA_DIR, Array.from(new Set(Object.values(allLineages))), toUid);
+    for (const [sessionId, lineageId] of Object.entries(allLineages)) {
+      const key = String(lineageId || '');
+      if (!key || seen.has(key)) continue;
+      const mapping = mappings.get(key);
+      if (!mapping || !mapping.targetId) continue;
+      const targetId = String(mapping.targetId);
+      if (targetId === String(sessionId)) continue;
+      seen.add(key);
+      pairs.push(reversed
+        ? { lineageId: key, aId: targetId, bId: String(sessionId) }
+        : { lineageId: key, aId: String(sessionId), bId: targetId });
+    }
+  };
+  collect(sourceUid, targetUid, false);
+  collect(targetUid, sourceUid, true);
+  return pairs;
+}
+
+async function readSessionRowsByIds(ids) {
+  const unique = [...new Set(ids.map(String).filter(isValidSessionId))];
+  const map = new Map();
+  for (let index = 0; index < unique.length; index += 80) {
+    const chunk = unique.slice(index, index + 80);
+    const rows = await sqliteQuery(
+      'SELECT id, user_id, title, custom_title, deleted_at, status, unread, updated_at, cwd FROM sessions WHERE id IN (' + sqlPlaceholders(chunk) + ');',
+      chunk
+    ).catch(() => []);
+    for (const row of rows) map.set(String(row.id), row);
+  }
+  return map;
+}
+
+function lifecycleForSide(row, entry, now) {
+  if (row) return normalizeLifecycle(row);
+  if (!entry) return Object.assign(normalizeLifecycle(null), { exists: false });
+  // 行已被真删除：沿用登记过的删除时刻；没有登记则视为本次观测到的删除。
+  return Object.assign(normalizeLifecycle(null), {
+    exists: false, deleted: true, deletedAt: Number(entry.base && entry.base.deletedAt) || now,
+  });
+}
+
+// 真删除：先完整备份（行 + 全部文件），再删文件、记录复制排除、删 DB 行。
+// 备份失败就绝不删 —— 恢复能力是这套机制的前提。
+async function backupAndDeleteSession(uid, id, reason) {
+  const rows = await sqliteQuery('SELECT * FROM sessions WHERE id = ? AND user_id = ?;', [id, uid]);
+  const row = rows[0];
+  if (!row) return null;
+  // 有复制任务正在读写该会话时先不删，避免删到一半又被写回。
+  await assertSessionSyncIdle([id]);
+  const files = collectSessionArchiveFiles(PROFILE.dataRoot, id);
+  const backup = createDeleteBackup({
+    root: DELETE_BACKUP_ROOT, uid, record: row, files, reason,
+    deletedAt: Number(row.deleted_at) > 0 ? Number(row.deleted_at) : Date.now(),
+  });
+  if (!codeBuddyFiles) deleteSessionFiles(PROFILE.dataRoot, id);
+  recordSessionDeletion(DATA_DIR, [{ id, user_id: uid }]);
+  await sqliteRun('DELETE FROM sessions WHERE id = ? AND user_id = ?;', [id, uid]);
+  await sqliteRun('DELETE FROM session_usage WHERE session_id = ?;', [id]).catch(() => null);
+  return backup;
+}
+
+const lifecycleInFlight = new Map();
+function syncSessionLifecycle(uidA, uidB, reason, options = {}) {
+  const a = String(uidA || '').trim();
+  const b = String(uidB || '').trim();
+  const applyDeletions = options.applyDeletions === true;
+  if (PROFILE.kind !== 'workbuddy' || !a || !b || a === b) return Promise.resolve(null);
+  const key = [a, b].sort().join('|');
+  if (lifecycleInFlight.has(key)) return lifecycleInFlight.get(key);
+  const task = (async () => {
+    const pairs = await readLifecyclePairs(a, b);
+    if (!pairs.length) return { checked: 0, deleted: 0, archived: 0, unread: 0, pending: 0, conflicts: 0 };
+    const store = getLifecycleStore();
+    const rows = await readSessionRowsByIds(pairs.flatMap(pair => [pair.aId, pair.bId]));
+    const now = Date.now();
+    const conflicts = [];
+    let deleted = 0, archived = 0, unread = 0, deleteFailed = 0, pending = 0;
+    for (const pair of pairs) {
+      const entry = store.get(a, b, pair.lineageId);
+      const rowA = rows.get(pair.aId), rowB = rows.get(pair.bId);
+      if (!entry && !rowA && !rowB) continue;
+      const lifeA = lifecycleForSide(rowA, entry, now);
+      const lifeB = lifecycleForSide(rowB, entry, now);
+      const backups = entry && entry.backups ? Object.assign({}, entry.backups) : {};
+
+      // 已登记待真删除：只有显式 apply 才执行；否则保持不动，避免静默抹数据。
+      if (entry && entry.pendingDelete) {
+        if (!applyDeletions) {
+          pending += 1;
+          store.put(a, b, pair.lineageId, Object.assign({}, entry, { pendingDelete: entry.pendingDelete }));
+          continue;
+        }
+        let pairDeleteFailed = false;
+        for (const [side, uid, life] of [['a', a, lifeA], ['b', b, lifeB]]) {
+          if (!life.exists) continue;
+          try {
+            const backup = await backupAndDeleteSession(uid, life.id, reason || 'lifecycle-apply');
+            if (backup) { backups[side] = backup.dir; deleted += 1; }
+          } catch (error) {
+            pairDeleteFailed = true;
+            deleteFailed += 1;
+            log(`[sessions-lifecycle] 真删除失败（${side} ${life.id.slice(0, 8)}）: ${error.message}`);
+          }
+        }
+        store.put(a, b, pair.lineageId, {
+          lineageId: pair.lineageId, aId: pair.aId, bId: pair.bId,
+          base: { deleted: !pairDeleteFailed, deletedAt: pairDeleteFailed ? 0 : Number(entry.pendingDelete.deletedAt || now), status: (entry.base && entry.base.status) || '', unread: 0 },
+          observed: entry.observed, backups, updatedAt: now,
+        });
+        continue;
+      }
+
+      const base = entry ? entry.base : (rowA
+        ? { deleted: lifeA.deleted, deletedAt: lifeA.deletedAt, status: lifeA.status, unread: lifeA.unread }
+        : { deleted: lifeB.deleted, deletedAt: lifeB.deletedAt, status: lifeB.status, unread: lifeB.unread });
+      const plan = planLifecycleMerge({ a: lifeA, b: lifeB, base, observed: entry && entry.observed, now });
+      for (const conflict of plan.conflicts) conflicts.push(Object.assign({ lineageId: pair.lineageId }, conflict));
+      let pairDeleteFailed = false;
+      let pairPending = false;
+      for (const [side, uid, life] of [['a', a, lifeA], ['b', b, lifeB]]) {
+        if (!plan.actions[side].delete) continue;
+        if (!applyDeletions) { pairPending = true; continue; }
+        try {
+          const backup = await backupAndDeleteSession(uid, life.id, reason || 'lifecycle');
+          if (backup) { backups[side] = backup.dir; deleted += 1; }
+        } catch (error) {
+          pairDeleteFailed = true;
+          deleteFailed += 1;
+          log(`[sessions-lifecycle] 真删除失败（${side} ${life.id.slice(0, 8)}）: ${error.message}`);
+        }
+      }
+      if (pairPending) pending += 1;
+      for (const [side, uid, life] of [['a', a, lifeA], ['b', b, lifeB]]) {
+        if (!life.exists) continue;
+        const action = plan.actions[side];
+        if (action.setStatus != null && life.status !== action.setStatus) {
+          await sqliteRun('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?;',
+            [action.setStatus, Date.now(), life.id, uid]).catch(() => null);
+          archived += 1;
+        }
+        if (action.setUnread != null && life.unread !== action.setUnread) {
+          await sqliteRun('UPDATE sessions SET unread = ? WHERE id = ? AND user_id = ?;', [action.setUnread, life.id, uid]).catch(() => null);
+          unread += 1;
+        }
+      }
+      // 未 apply 时把删除意图登记为 pendingDelete，等显式确认后执行。
+      const nextBase = pairDeleteFailed && plan.nextBase.deleted
+        ? Object.assign({}, plan.nextBase, { deleted: false, deletedAt: 0 }) : plan.nextBase;
+      store.put(a, b, pair.lineageId, {
+        lineageId: pair.lineageId, aId: pair.aId, bId: pair.bId,
+        base: nextBase, observed: plan.nextObserved, backups,
+        resurrected: plan.resurrected === true,
+        pendingDelete: pairPending && !pairDeleteFailed
+          ? { deletedAt: plan.merged.deletedAt || now, sides: lifeA.exists && lifeB.exists ? ['a', 'b'] : ['a'] }
+          : null,
+        updatedAt: now,
+      });
+    }
+    store.save();
+    if (deleted || archived || unread || pending || conflicts.length || deleteFailed) {
+      log(`[sessions-lifecycle] ${a.slice(0, 8)} <-> ${b.slice(0, 8)} 真删除 ${deleted} / 待确认删除 ${pending} / 归档 ${archived} / 未读 ${unread} / 冲突 ${conflicts.length}${deleteFailed ? ' / 失败 ' + deleteFailed : ''}`);
+    }
+    // 真删除绕过官方 collection，当前账号可见列表需要主动刷新一次。
+    const current = String((currentAccount() || {}).uid || '').trim();
+    if (deleted > 0 && current && (current === a || current === b)) {
+      await refreshWorkBuddySessionList(current, 'sessions-lifecycle').catch(() => null);
+    }
+    return { checked: pairs.length, deleted, pending, archived, unread, conflicts: conflicts.length, failed: deleteFailed };
+  })().catch((error) => {
+    log('[sessions-lifecycle] 生命周期同步失败: ' + error.message);
+    return null;
+  }).finally(() => lifecycleInFlight.delete(key));
+  lifecycleInFlight.set(key, task);
+  return task;
+}
+
+function resolveAutoCopyTargetId(sourceUid, targetUid, sessionId) {  const source = String(sourceUid || '').trim();
   const target = String(targetUid || '').trim();
   const id = String(sessionId || '').trim();
   if (!source || !target || !id || typeof getAutoCopyRules !== 'function' || typeof getAutoCopyMapping !== 'function') return '';
@@ -13131,9 +13326,77 @@ function handleApi(req, res) {
       return json(res, 200, {
         ok: true, sourceUid: a, targetUid: b,
         updated: result.updated, created: result.created, bound: result.bound, failed: result.failed,
+        lifecycle: result.lifecycle || null,
         conflicts: getSpaceMergeStore().conflicts(a, b),
       });
     }).catch((e) => json(res, 400, { ok: false, error: e.message }));
+  }
+  // 会话生命周期同步（删除/归档/未读）：POST /api/sessions/lifecycle/sync { sourceUid, targetUid }
+  if (req.method === 'POST' && p === '/api/sessions/lifecycle/sync') {
+    return readBody(req).then(async (body) => {
+      const current = String((currentAccount() || {}).uid || '').trim();
+      const a = String(body && body.sourceUid || '').trim() || current;
+      const b = String(body && body.targetUid || '').trim();
+      if (!a || !b || a === b) return json(res, 400, { ok: false, error: '需要两个不同的账号' });
+      try { assertSessionAccountIdentity(a); assertSessionAccountIdentity(b); }
+      catch (error) { return json(res, 400, { ok: false, error: error.message }); }
+      const result = await syncSessionLifecycle(a, b, 'api', { applyDeletions: body && body.applyDeletions === true });
+      if (!result) return json(res, 500, { ok: false, error: '生命周期同步失败，详见 daemon 日志' });
+      return json(res, 200, { ok: true, sourceUid: a, targetUid: b, ...result });
+    }).catch((e) => json(res, 400, { ok: false, error: e.message }));
+  }
+  // 待确认的真删除：GET /api/sessions/lifecycle/pending
+  if (req.method === 'GET' && p === '/api/sessions/lifecycle/pending') {
+    return (async () => {
+      const pending = [];
+      try {
+        const file = path.join(DATA_DIR, 'session-lifecycle-sync-' + PROFILE.id + '.json');
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        for (const [pairKey, pair] of Object.entries((data && data.pairs) || {})) {
+          for (const [lineageId, entry] of Object.entries((pair && pair.lineages) || {})) {
+            if (!entry || !entry.pendingDelete) continue;
+            const ids = [entry.aId, entry.bId].filter(Boolean);
+            let titles = [];
+            try { titles = await sqliteQuery('SELECT id, title, custom_title FROM sessions WHERE id IN (' + sqlPlaceholders(ids) + ');', ids); } catch (_) {}
+            pending.push({
+              pair: pairKey, lineageId, aId: entry.aId, bId: entry.bId,
+              deletedAt: entry.pendingDelete.deletedAt,
+              titles: titles.map(row => ({ id: row.id, title: String(row.custom_title || row.title || '') })),
+            });
+          }
+        }
+      } catch (_) {}
+      return json(res, 200, { ok: true, pending });
+    })().catch((e) => json(res, 500, { ok: false, error: e.message }));
+  }
+  // 删除备份列表：GET /api/sessions/delete-backups
+  if (req.method === 'GET' && p === '/api/sessions/delete-backups') {
+    try { return json(res, 200, { ok: true, backups: listDeleteBackups(DELETE_BACKUP_ROOT) }); }
+    catch (e) { return json(res, 500, { ok: false, error: e.message }); }
+  }
+  // 从删除备份恢复：POST /api/sessions/delete-backups/restore { dir, targetUid }
+  if (req.method === 'POST' && p === '/api/sessions/delete-backups/restore') {
+    return readBody(req).then(async (body) => {
+      const targetUid = String(body && body.targetUid || '').trim() || String((currentAccount() || {}).uid || '').trim();
+      const dir = String(body && body.dir || '').trim();
+      if (!targetUid || !dir) return json(res, 400, { ok: false, error: '需要备份目录与目标账号' });
+      assertSessionAccountIdentity(targetUid);
+      const root = path.resolve(DELETE_BACKUP_ROOT);
+      const resolved = path.resolve(dir);
+      if (!resolved.startsWith(root + path.sep)) return json(res, 400, { ok: false, error: '备份路径无效' });
+      const backup = readDeleteBackup(resolved);
+      const result = await importSessionArchives({ sessions: [{ record: backup.record, files: backup.files }] }, targetUid);
+      if (!result.imported.length) return json(res, 500, { ok: false, error: (result.errors || []).join('；') || '恢复失败' });
+      const newId = String(result.imported[0].id || '');
+      // 恢复后按 cwd 就近归组，尽量回到原来的分组。
+      try {
+        const spaces = await readAccountSpaces(targetUid);
+        const matched = spaceForCwd(spaces, backup.record.cwd);
+        if (newId && matched) await sqliteRun('UPDATE sessions SET space_id = ? WHERE id = ? AND user_id = ?;', [matched.id, newId, targetUid]);
+      } catch (_) {}
+      log(`[sessions-delete] 已从备份恢复会话 ${backup.record.id} → ${newId}（账号 ${targetUid.slice(0, 8)}）`);
+      return json(res, 200, { ok: true, restored: 1, sourceId: backup.record.id, id: newId, targetUid });
+    }).catch((e) => json(res, 500, { ok: false, error: e.message }));
   }
   // 会话空间列表：GET /api/sessions/workspaces
   if (req.method === 'GET' && p === '/api/sessions/workspaces') {
@@ -14764,6 +15027,49 @@ refreshAskModeIfEnabled();
 // 启动时补偿持续会话指令块（开关开启但 app-config 块缺失/被改写时补写）
 refreshAutoContinueIfEnabled();
 repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 启动修复失败: ' + error.message));
+// 删除备份只保留 30 天：启动与每天清理一次，到期连文件一起彻底删除。
+function pruneDeleteBackupsNow(reason) {
+  try {
+    const result = pruneDeleteBackups(DELETE_BACKUP_ROOT);
+    if (result.removed) log(`[sessions-delete] ${reason}清理过期删除备份 ${result.removed} 份，释放 ${(result.bytes / 1024 / 1024).toFixed(1)} MB（保留 ${result.kept} 份）`);
+  } catch (error) {
+    log('[sessions-delete] 清理过期备份失败: ' + error.message);
+  }
+}
+pruneDeleteBackupsNow('启动时');
+const deleteBackupPruneTimer = setInterval(() => pruneDeleteBackupsNow('每日'), 24 * 60 * 60 * 1000);
+deleteBackupPruneTimer.unref && deleteBackupPruneTimer.unref();
+// 把恢复入口写在备份目录里，用户直接打开文件夹就能看到怎么恢复、还能恢复几天。
+function ensureDeleteBackupNotice() {
+  try {
+    fs.mkdirSync(DELETE_BACKUP_ROOT, { recursive: true, mode: 0o700 });
+    const file = path.join(DELETE_BACKUP_ROOT, '如何恢复.txt');
+    const text = [
+      'keepWork 删除备份',
+      '',
+      '这里保存的是跨账号「真删除」之前的完整会话（数据库行 + 消息文件 + 产物索引）。',
+      '恢复窗口 30 天，到期后本目录会自动彻底删除，无法再恢复。',
+      '',
+      '查看还能恢复哪些：',
+      '  node tools/restore-deleted-session.js --list',
+      '',
+      '恢复某一条（默认恢复到当前账号）：',
+      '  node tools/restore-deleted-session.js --restore <上面列出的目录>',
+      '  node tools/restore-deleted-session.js --restore <目录> --account <账号 uid>',
+      '',
+      '也可以调用本地接口：',
+      '  GET  /api/sessions/delete-backups',
+      '  POST /api/sessions/delete-backups/restore { "dir": "...", "targetUid": "..." }',
+      '',
+    ].join('\r\n');
+    let current = '';
+    try { current = fs.readFileSync(file, 'utf8'); } catch (_) {}
+    if (current !== text) fs.writeFileSync(file, text, { mode: 0o600 });
+  } catch (error) {
+    log('[sessions-delete] 写入恢复说明失败: ' + error.message);
+  }
+}
+ensureDeleteBackupNotice();
 const sessionCwdRepairTimer = setInterval(() => {
   repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 定时修复失败: ' + error.message));
 }, 5000);
