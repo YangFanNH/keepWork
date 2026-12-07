@@ -55,6 +55,10 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 分组信息不同步（副本掉进「最近」） | `session-space-sync.js`、`daemon.js` | 已内联（三向合并 + `space_id` 重映射） |
 | 删除/归档/未读不同步；删除只是软删除 | `session-lifecycle-sync.js`、`session-delete-backup.js`、`daemon.js` | 已内联（真删除 + 30 天可恢复备份） |
 | 两侧会话集合不一致（含孤立软删除行残留） | `daemon.js`（`reconcile` / `purge-deleted` + 15 分钟巡检） | 已内联（双向补齐 + 先备份再清理） |
+| 冲突处理完仍显示冲突（自我复现 + hydrating 卡死） | `daemon.js`（抑制表）、`inject.js`（忽略 hydrating） | 已内联（6h TTL 抑制 + 处理失败给可执行提示） |
+| 同一目录正/反斜杠被拆成两个「空间」 | `inject.js`（`normalizeWsKey` / `sessionWsKey`） | 已内联（与后端 `canonicalPath` 同口径） |
+| 删除备份在面板不可见（只有 CLI） | `inject.js`（备份面板） | 已内联（列表 / 搜索 / 剩余天数 / 一键恢复） |
+| 会话栏目不方便不直观不易操作 | `inject.js` | 已内联（搜索 / 账号色点 / 三种分组 / 冲突置顶 / 状态标记） |
 
 ## 修改与提交
 
@@ -62,7 +66,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 cd E:/work/keepWork
 
 # 改动前确认基线
-node tools/verify-sources.js        # 14 项源码不变量
+node tools/verify-sources.js        # 35 项源码不变量
 
 # 直接编辑 scripts/*.js
 
@@ -71,9 +75,11 @@ node --check scripts/lib.js
 node tools/verify-sources.js
 node tools/test-lineage-exclusivity.js    # 21 项回归
 node tools/test-credit-grants.js          # 18 项回归（积分获取曲线）
-node tools/test-switch-conflict-gate.js   # 22 项回归（切号冲突闸门）
-node tools/test-space-merge.js            # 26 项回归（分组三向合并）
+node tools/test-switch-conflict-gate.js   # 31 项回归（切号冲突闸门 + 处理后抑制）
+node tools/test-space-merge.js            # 32 项回归（分组三向合并 + 面板分组键归一化）
 node tools/test-session-lifecycle.js      # 30 项回归（删除/归档/未读 + 删除备份）
+node tools/test-delete-backup-panel.js    # 26 项回归（删除备份面板）
+node tools/test-session-panel-ux.js       # 35 项回归（会话栏目搜索/分组/账号标记/冲突置顶）
 
 # 重启 daemon 生效（watchdog 自动拉起），然后
 git add -A && git commit -m "fix(daemon): …"
@@ -90,18 +96,25 @@ git add -A && git commit -m "fix(daemon): …"
 
 | 工具 | 用途 |
 |------|------|
-| `tools/verify-sources.js` | **源码不变量校验**（14 项）——官方更新后第一时间跑，看丢了哪些修复 |
+| `tools/verify-sources.js` | **源码不变量校验**（35 项）——官方更新后第一时间跑，看丢了哪些修复 |
 | `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
 | `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/test-session-sync-compare.js` | 快照比较回归（15 项）：锁文件排除、产物索引落后/领先/分叉、size 差异 |
 | `tools/test-session-divergence.js` | 真分叉登记与融合回归（17 项）：登记簿增删、超期、融合前缀与重绑定 |
-| `tools/test-switch-conflict-gate.js` | 切号冲突闸门回归（22 项）：账号对筛选、登记簿联动、前后端闸门源码不变量 |
+| `tools/test-switch-conflict-gate.js` | 切号冲突闸门回归（31 项）：账号对筛选、登记簿联动、处理后抑制、hydrating 不阻塞 |
 | `tools/test-credit-usage-reconcile.js` | 额度对账回归（11 项）：官方二次结算的 credit 必须覆盖旧值 |
 | `tools/test-credit-live-usage.js` | 运行中实时额度回归（25 项）：叠加、逐轮结算、phase/topic 过滤、TTL |
 | `tools/test-credit-grants.js` | 积分领取时刻与获取曲线回归（18 项）：CreateTime、用光/过期仍计入、月度周期、日期汇总、去重、请求体 |
-| `tools/test-space-merge.js` | 分组三向合并回归（26 项）：并集补建、路径身份、字段冲突、墓碑与复活、顺序重编号、cwd 归组、状态文件 |
+| `tools/test-space-merge.js` | 分组三向合并回归（32 项）：并集补建、路径身份、字段冲突、墓碑与复活、顺序重编号、cwd 归组、面板分组键归一化 |
 | `tools/test-session-lifecycle.js` | 删除/归档/未读回归（30 项）：软删除升级真删除、一直存活不算复活、显式恢复、备份与 30 天清理 |
-| `tools/restore-deleted-session.js` | 删除备份可见入口：`--list` 看剩余天数，`--restore` 恢复 |
+| `tools/test-delete-backup-panel.js` | 删除备份面板回归（26 项）：入口常驻、列表字段、搜索、恢复确认、后端契约 |
+| `tools/test-session-panel-ux.js` | 会话栏目 UX 回归（35 项）：搜索、账号色点、三种分组、运行状态、冲突置顶、空状态、布局 |
+| `tools/restore-deleted-session.js` | 删除备份 CLI 入口：`--list` 看剩余天数，`--restore` 恢复（面板已可见，此为备用） |
+| `tools/diagnose-conflicts.js` | 只读诊断：冲突血缘两侧行对比、两侧会话集合统计、分组对比 |
+| `tools/diagnose-sets.js` | 只读诊断：按 lineage 配对找单边血缘、孤儿会话、分组差异 |
+| `tools/diagnose-cwd-normalize.js` | 只读诊断：证明正/反斜杠写法造成的分组差异 |
+| `tools/verify-session-ui.js` | CDP 打开面板检查元素并截图（需 WorkBuddy 运行中） |
+| `tools/verify-session-interaction.js` | CDP 实测搜索、分组切换、清除筛选 |
 | `tools/prune-session-sync-cache.js` | 手动压缩 `session-sync-cache.json`（默认 dry-run，`--apply` 写回） |
 | `tools/test-lineage-exclusivity.js` | lineage 互斥不变式回归测试（21 项） |
 | `tools/migrate-superseded-members.js` | 为历史数据补 superseded 标记 |
@@ -159,6 +172,7 @@ E:\work\keepWork\uninstall-keepwork.cmd -RemoveData  # 连 %APPDATA%\keepWork �
 - `切换冲突闸门-20261207.md` — 切号遇到会话分叉：阻断式提示 + 处理完才放行
 - `分组与最近同步-20261207.md` — 分组三向合并、顺序重编号、`space_id` 重映射与验证结果
 - `会话生命周期同步与删除备份-20261207.md` — 真删除、30 天可恢复备份、归档与未读合并
+- `会话栏目重做与冲突修复-20261207.md` — 冲突自我复现与 hydrating 卡死的根因、路径归一化、删除备份面板、会话栏目重做方案（**先读这份**）
 - `源码维护与版本管理-20261205.md` — 当前维护规范（先读这份）
 
 **已修复**：取钥失败（P0）、日志 token 泄漏（P0）、凭据文件权限（P1）、

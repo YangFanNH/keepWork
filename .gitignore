@@ -43,3 +43,6 @@
 
 # 工作区记忆与工具数据
 /.workbuddy/
+
+# UI 验证临时截图（tools/verify-session-ui.js 生成）
+/tools/.ui-verify*.png
