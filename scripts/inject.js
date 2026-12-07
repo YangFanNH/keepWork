@@ -17456,6 +17456,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var sleepUntilDoneSession = null; // 兼容旧字段；全量模式不再锁定单一会话
     function discoverSleepSessionBusy() {
       var wantedIds = arguments[0];
+      // 第二个参数为 true 时只认「真正在写入」的信号，忽略 hydrating（历史恢复）。
+      // 冲突处理 / 复制会主动读会话，读取必然触发 hydrating；把它算作 busy 会让
+      // 处理永远失败，登记簿清不掉、切号闸门一直拦（实测 5 连失败）。
+      var ignoreHydrating = arguments[1] === true;
       var controllers = [];
       try {
         if (WBS_COMPAT && typeof WBS_COMPAT.findConversationControllers === 'function') {
@@ -17470,18 +17474,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var id = controller && controller.conversationId ? String(controller.conversationId) : '';
         if (!id) continue;
         seen[id] = true;
-        var cached = sleepSessionCache[id] || (sleepSessionCache[id] = { controller: controller, lastSeen: now, wasBusy: false });
+        var cached = sleepSessionCache[id] || (sleepSessionCache[id] = { controller: controller, lastSeen: now, wasBusy: false, writing: false });
         cached.controller = controller;
         cached.lastSeen = now;
         var snapshot = acControllerSnapshot(controller);
+        cached.writing = !!(snapshot && (snapshot.busy || snapshot.blocked));
         cached.wasBusy = !!(snapshot && (snapshot.busy || snapshot.blocked || snapshot.hydrating));
-        if (cached.wasBusy && (!wantedIds || wantedIds[id])) busy = true;
+        var hit = ignoreHydrating ? cached.writing : cached.wasBusy;
+        if (hit && (!wantedIds || wantedIds[id])) busy = true;
       }
       Object.keys(sleepSessionCache).forEach(function (id) {
         var cached = sleepSessionCache[id];
         if (seen[id]) return;
         // Virtualized background conversations may be absent for one scan.
-        if (cached.wasBusy && (!wantedIds || wantedIds[id]) && now - cached.lastSeen < 15000) busy = true;
+        var staleHit = ignoreHydrating ? cached.writing : cached.wasBusy;
+        if (staleHit && (!wantedIds || wantedIds[id]) && now - cached.lastSeen < 15000) busy = true;
         else if (now - cached.lastSeen >= 15000) delete sleepSessionCache[id];
       });
       return busy;
@@ -17500,6 +17507,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (discoverSleepSessionBusy()) return true;
       return !!isSessionBusy(null).busy;
     }
+    // 冲突处理 / 复制要的是「这两个会话此刻有没有在写」，不是「有没有在加载」。
+    // viewHistoryRestorePhase（hydrating）在打开会话、读取历史时必然出现，把它算作 busy
+    // 会让冲突处理永远失败（实测 5 连失败），登记簿清不掉、切号闸门一直拦。
+    // 只认真正在产出内容的信号：生成中 / 发送中 / 流式请求 / 排队中。
     function isAnySessionBusyForIds(ids) {
       var wanted = Object.create(null);
       if (Array.isArray(ids)) {
@@ -17514,11 +17525,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var session = acMulti.sessions[known[j]];
         if (session && session.resourceActive) return true;
         var snapshot = session && session.controller ? acControllerSnapshot(session.controller) : null;
-        if (snapshot && (snapshot.busy || snapshot.blocked || snapshot.hydrating)) return true;
+        // hydrating 不算：历史恢复期间没有写入，强行等待只会死锁。
+        if (snapshot && (snapshot.busy || snapshot.blocked)) return true;
         var cached = sleepSessionCache[known[j]];
-        if (cached && cached.wasBusy && Date.now() - cached.lastSeen < 15000) return true;
+        if (cached && cached.writing && Date.now() - cached.lastSeen < 15000) return true;
       }
-      if (discoverSleepSessionBusy(wanted)) return true;
+      if (discoverSleepSessionBusy(wanted, true)) return true;
       var activeId = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
       return !!(activeId && wanted[String(activeId)] && isSessionBusy(activeId).busy);
     }

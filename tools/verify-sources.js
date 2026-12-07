@@ -223,6 +223,30 @@ const RULES = [
     title: '孤立软删除行全量清理（先备份）',
     why: '软删除行与文件长期占空间，且真删除语义不成立',
   },
+  {
+    id: 'divergence-suppress',
+    file: 'daemon.js',
+    needle: 'suppressDivergence(',
+    min: 4,
+    title: '分叉处理后抑制重复登记（防「处理完仍显示冲突」）',
+    why: '处理完下一轮 auto-copy 又重新登记冲突，切号闸门永远拦，用户反复处理无效',
+  },
+  {
+    id: 'divergence-suppress-gate',
+    file: 'daemon.js',
+    needle: 'isDivergenceSuppressed(',
+    min: 2,
+    title: '抑制表在登记与上报两处生效',
+    why: '只抑制登记不上报，或只上报不抑制，都会让已处理的冲突继续卡住切换',
+  },
+  {
+    id: 'inject-busy-ignore-hydrating',
+    file: 'inject.js',
+    needle: 'ignoreHydrating',
+    min: 3,
+    title: '按会话判定忙碌时忽略 hydrating（历史恢复）',
+    why: '处理冲突要读会话必然触发 hydrating，被算作 busy 后处理永远失败，登记簿清不掉',
+  },
 ];
 
 function readSource(file) {

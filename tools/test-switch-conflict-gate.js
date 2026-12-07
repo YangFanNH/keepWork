@@ -79,6 +79,37 @@ console.log('场景 3：源码闸门不变量');
   check('同步任务发现冲突时不自动关闭', /!conflictCount && !notice\.closeScheduled/.test(inject));
 }
 
+console.log('场景 4：处理后不再自我复现（抑制机制）');
+{
+  const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
+  const inject = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
+
+  // 根因：copySessionRecord 在 branched + liveTargetMembers 时无条件 record，
+  // 处理完下一轮 auto-copy 又重新登记 → 「处理完后切换还是显示有冲突」。
+  check('冲突登记前先查抑制表', /isDivergenceSuppressed\(lineageId, sourceUid, targetUid\)/.test(daemon));
+  check('抑制期内返回 skipped 而不是 conflict',
+    /已处理过（抑制期内）[\s\S]{0,400}?status: 'skipped'/.test(daemon));
+  check('三种处理方式成功后都写入抑制',
+    (daemon.match(/suppressDivergence\(lineageId, uidA, uidB, '(keep|merge|both)'\)/g) || []).length === 3,
+    String((daemon.match(/suppressDivergence\(lineageId, uidA, uidB, '(keep|merge|both)'\)/g) || []).length));
+  check('列表上报时跳过已抑制的血缘',
+    /isDivergenceSuppressed\(entry\.lineageId, entry\.sourceUid, entry\.targetUid\)/.test(daemon));
+  check('抑制按无序账号对记录（与双向匹配一致）',
+    /\[String\(uidA \|\| ''\)\.trim\(\), String\(uidB \|\| ''\)\.trim\(\)\]\.sort\(\)/.test(daemon));
+  check('抑制有有效期，不会永久静默', /DIVERGENCE_SUPPRESS_MS = 6 \* 60 \* 60 \* 1000/.test(daemon));
+
+  // 根因：hydrating（历史恢复）被算作 busy，处理冲突时读会话必然触发，
+  // 导致 assertSessionSyncIdle 永远失败（实测 5 连失败）。
+  check('按会话 id 判定忙碌时忽略 hydrating',
+    /isAnySessionBusyForIds[\s\S]{0,900}?snapshot && \(snapshot\.busy \|\| snapshot\.blocked\)\) return true/.test(inject)
+    && !/isAnySessionBusyForIds[\s\S]{0,900}?snapshot\.hydrating\) return true/.test(inject));
+  check('discoverSleepSessionBusy 支持忽略 hydrating',
+    /var ignoreHydrating = arguments\[1\] === true/.test(inject)
+    && /discoverSleepSessionBusy\(wanted, true\)/.test(inject));
+  check('处理失败时给出可执行提示（停哪个会话）',
+    /无法处理：这两个会话中有一个正在生成内容/.test(daemon));
+}
+
 console.log('');
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);

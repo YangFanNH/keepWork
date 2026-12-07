@@ -605,6 +605,59 @@ const CREDIT_USAGE_STORE = createCreditUsageStore({ dbPath: CREDIT_USAGE_DB_FILE
 const LIVE_CREDIT_USAGE = createLiveCreditUsage();
 // 真分叉登记簿：冲突只在复制时发现，任务 30 分钟后就被清理，必须落盘才能事后处理。
 const SESSION_DIVERGENCE = createDivergenceStore({ file: path.join(DATA_DIR, 'session-diverged.json') });
+// 分叉处理后的抑制表：用户已在面板明确处理过（keep / merge / both）的血缘，
+// 在抑制期内不再被 auto-copy 重新登记为冲突。
+// 没有它就会「处理完 → 下一轮复制仍判冲突 → 又登记 → 切号闸门继续拦」，
+// 表现为用户反馈的「处理完后切换还是显示有冲突」。
+const DIVERGENCE_SUPPRESS_FILE = path.join(DATA_DIR, 'session-divergence-suppressed.json');
+const DIVERGENCE_SUPPRESS_MS = 6 * 60 * 60 * 1000;
+function readDivergenceSuppressions() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(DIVERGENCE_SUPPRESS_FILE, 'utf8'));
+    const entries = raw && typeof raw === 'object' && raw.entries && typeof raw.entries === 'object' ? raw.entries : {};
+    const now = Date.now();
+    const result = new Map();
+    for (const [key, value] of Object.entries(entries)) {
+      const at = Number(value && value.at);
+      if (Number.isFinite(at) && now - at < DIVERGENCE_SUPPRESS_MS) result.set(key, { at, strategy: String((value && value.strategy) || '') });
+    }
+    return result;
+  } catch (_) { return new Map(); }
+}
+function writeDivergenceSuppressions(map) {
+  try {
+    const entries = {};
+    for (const [key, value] of map) entries[key] = value;
+    fs.mkdirSync(path.dirname(DIVERGENCE_SUPPRESS_FILE), { recursive: true });
+    const temp = DIVERGENCE_SUPPRESS_FILE + '.tmp-' + process.pid + '-' + Date.now();
+    fs.writeFileSync(temp, JSON.stringify({ version: 1, entries }, null, 1) + '\n', { mode: 0o600 });
+    fs.renameSync(temp, DIVERGENCE_SUPPRESS_FILE);
+  } catch (error) { log('[sessions-divergence] 写入抑制表失败: ' + error.message); }
+}
+function divergenceSuppressKey(lineageId, uidA, uidB) {
+  const pair = [String(uidA || '').trim(), String(uidB || '').trim()].sort().join('|');
+  return String(lineageId || '').trim() + '||' + pair;
+}
+// 抑制按「血缘 + 无序账号对」记录，与登记簿的双向匹配保持一致。
+function suppressDivergence(lineageId, uidA, uidB, strategy = '') {
+  const key = divergenceSuppressKey(lineageId, uidA, uidB);
+  if (!String(lineageId || '').trim()) return;
+  const map = readDivergenceSuppressions();
+  map.set(key, { at: Date.now(), strategy: String(strategy || '') });
+  writeDivergenceSuppressions(map);
+}
+function isDivergenceSuppressed(lineageId, uidA, uidB) {
+  const key = divergenceSuppressKey(lineageId, uidA, uidB);
+  if (!String(lineageId || '').trim()) return false;
+  return readDivergenceSuppressions().has(key);
+}
+function clearDivergenceSuppression(lineageId, uidA, uidB) {
+  const key = divergenceSuppressKey(lineageId, uidA, uidB);
+  const map = readDivergenceSuppressions();
+  if (!map.delete(key)) return false;
+  writeDivergenceSuppressions(map);
+  return true;
+}
 const creditHistorySync = createCreditHistorySync({
   cacheFile: path.join(DATA_DIR, 'credit-stats-cache.json'),
   apiHost: PROFILE.apiHost,
@@ -6180,6 +6233,14 @@ async function copySessionRecord(src, targetUid, options = {}) {
         : liveTargetMembers[0];
       const row = await readRow(reuseId, targetUid);
       if (row) {
+        // 用户刚处理过这条血缘（keep/merge/both）：在抑制期内不再重新登记。
+        // 否则「处理完 → 下一轮 auto-copy 又判冲突 → 又登记」会形成死循环，
+        // 表现为「处理完后切换还是显示有冲突」。
+        const suppressed = isDivergenceSuppressed(lineageId, sourceUid, targetUid);
+        if (suppressed) {
+          log(`[sessions-auto-copy] ${sourceUid.slice(0, 8)} -> ${targetUid.slice(0, 8)} lineage ${String(lineageId).slice(0, 8)} 已处理过（抑制期内），跳过登记`);
+          return { status: 'skipped', sourceId: src.id, targetId: reuseId, branched: false, failedFiles: 0, warning: '', sourceBytes: 0, totalBytes: 0, copiedBytes: 0 };
+        }
         log(`[sessions-auto-copy] ${sourceUid.slice(0, 8)} -> ${targetUid.slice(0, 8)} lineage ${String(lineageId).slice(0, 8)} 内容冲突，复用既有成员 ${String(reuseId).slice(0, 8)}，不再新建副本`);
         // 真分叉必须留痕，否则任务 30 分钟后被清理就没法再处理。
         try {
@@ -11369,6 +11430,12 @@ async function listDivergences(pair = null) {
   const list = [];
   for (const entry of scoped) {
     try {
+      // 已处理过且仍在抑制期内的血缘不再上报：处理完必须真的放行，
+      // 否则「处理完仍显示冲突」会一直卡住切换。
+      if (isDivergenceSuppressed(entry.lineageId, entry.sourceUid, entry.targetUid)) {
+        SESSION_DIVERGENCE.remove(entry.lineageId);
+        continue;
+      }
       const described = await describeDivergence(entry);
       if (described) list.push(described);
       // 两侧会话都已不在（软删除/被清理）：登记条目永远无法处理，直接摘掉，
@@ -11421,7 +11488,20 @@ async function resolveSessionDivergence(body = {}) {
   const rowA = await readSessionRowAny(byUid.get(uidA), uidA);
   const rowB = await readSessionRowAny(byUid.get(uidB), uidB);
   if (!rowA || !rowB) throw new Error('分叉会话在数据库中已不存在');
-  await assertSessionSyncIdle([rowA.id, rowB.id]);
+  // 处理失败必须说清「卡在哪、下一步做什么」，否则用户只会看到一句
+  // 「有会话在运行」而不知道该停哪个会话（实测因此反复重试都失败）。
+  try {
+    await assertSessionSyncIdle([rowA.id, rowB.id]);
+  } catch (error) {
+    const reason = String((error && error.message) || error);
+    if (/仍在运行/.test(reason)) {
+      throw new Error(
+        '无法处理：这两个会话中有一个正在生成内容。请先等待它结束，或在 WorkBuddy 里点「停止」，再回来处理。' +
+        '（会话：' + String(rowA.custom_title || rowA.title || '未命名会话') + ' / ' + String(rowB.custom_title || rowB.title || '未命名会话') + '）'
+      );
+    }
+    throw error;
+  }
 
   if (strategy === 'keep') {
     const keepUid = String(body.keepUid || uidA);
@@ -11433,6 +11513,7 @@ async function resolveSessionDivergence(body = {}) {
       sourceUid: keepUidResolved, lineageId, forceOverwrite: true,
     });
     SESSION_DIVERGENCE.remove(lineageId);
+    suppressDivergence(lineageId, uidA, uidB, 'keep');
     return { strategy, keepUid: keepUidResolved, result };
   }
 
@@ -11455,6 +11536,7 @@ async function resolveSessionDivergence(body = {}) {
     const refreshedB = await readSessionRowAny(rowB.id, uidB);
     await copySessionRecord(refreshedB || rowB, uidA, { sourceUid: uidB, lineageId, forceOverwrite: true, keepExtra: true });
     SESSION_DIVERGENCE.remove(lineageId);
+    suppressDivergence(lineageId, uidA, uidB, 'merge');
     return { strategy, merged: merged.stats };
   }
 
@@ -11467,6 +11549,7 @@ async function resolveSessionDivergence(body = {}) {
   const first = await copySessionRecord(renamedA || rowA, uidB, { sourceUid: uidA, lineageId });
   const second = await copySessionRecord(renamedB || rowB, uidA, { sourceUid: uidB, lineageId: branchLineage });
   SESSION_DIVERGENCE.remove(lineageId);
+  suppressDivergence(lineageId, uidA, uidB, 'both');
   return { strategy, branchLineage, results: [first, second] };
 }
 
