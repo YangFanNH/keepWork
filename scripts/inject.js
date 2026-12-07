@@ -11129,7 +11129,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (isTaskSessionRecordUI(s)) { tasks.push(s); return; }
         var cwd = s.cwd || '(未指定空间)';
         var owner = String(s.user_id || sessionsState.uid || '');
-        var groupKey = owner + '::' + cwd;
+        // 同一目录的正/反斜杠写法必须归到同一个空间，否则两侧看起来不一致。
+        var groupKey = sessionWsKey(s);
         if (!groups[groupKey]) { groups[groupKey] = { cwd: cwd, uid: owner, items: [] }; wsOrder.push(groupKey); }
         groups[groupKey].items.push(s);
       });
@@ -11281,6 +11282,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var parts = String(w || '').replace(/\\/g, '/').split('/').filter(Boolean);
       return parts.length >= 2 ? parts.slice(-2).join('/') : w;
     }
+    // 同一个工作目录在库里存在正斜杠与反斜杠两种写法（实测 8 个目录如此）。
+    // 按原始 cwd 分组会把同一个空间拆成两个「空间」，两侧看起来就不一致：
+    // 例如 A 显示「E:/…/demo-project 41」+「E:\…\demo-project 10」，B 显示 40 + 11。
+    // 分组键统一走 canonicalWorkspaceUI + 小写（Windows 路径不区分大小写），
+    // 显示仍用原始写法。自动同步开关也用同一口径，避免两套判据。
+    function normalizeWsKey(cwd) {
+      return canonicalWorkspaceUI(cwd).toLowerCase();
+    }
+    function sessionWsKey(s) {
+      var owner = String((s && s.user_id) || sessionsState.uid || '');
+      var cwd = String((s && s.cwd) || '');
+      if (!cwd) return owner + '::(未指定空间)';
+      return owner + '::' + normalizeWsKey(cwd);
+    }
     // 会话列表内事件委托
     function bindSessEvents(listEl) {
       listEl.onclick = function (e) {
@@ -11307,7 +11322,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var w = wsCheck.getAttribute('data-ws');
           var arr = filteredSessions().filter(function (s) {
             if (w === '__TASKS__') return isTaskSessionRecordUI(s);
-            return String(s.user_id || sessionsState.uid || '') + '::' + (s.cwd || '(未指定空间)') === w;
+            return sessionWsKey(s) === w;
           });
           var on = wsCheck.checked;
           arr.forEach(function (s) { sessionsState.selected[s.id] = on; });
@@ -11323,7 +11338,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           else {
             var groupItems = filteredSessions().filter(function (s) {
               if (w2 === '__TASKS__') return isTaskSessionRecordUI(s);
-              return String(s.user_id || sessionsState.uid || '') + '::' + (s.cwd || '(未指定空间)') === w2;
+              return sessionWsKey(s) === w2;
             });
             sessionsState.wsExpanded[w2] = groupItems.length;
           }
@@ -11351,10 +11366,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return { id: s.id, autoCopySession: !!s.autoCopySession, autoCopyWorkspace: !!s.autoCopyWorkspace };
       });
       var oldAutoCopy = sessionsState.autoCopy;
-      var changedKey = kind === 'workspace' ? canonicalWorkspaceUI(key) : String(key);
+      var changedKey = kind === 'workspace' ? normalizeWsKey(key) : String(key);
       sessionsState.list.forEach(function (s) {
         if (kind === 'session' && String(s.id) === changedKey && String(s.user_id || '') === String(uid)) s.autoCopySession = enabled;
-        if (kind === 'workspace' && canonicalWorkspaceUI(s.cwd) === changedKey) s.autoCopyWorkspace = enabled;
+        if (kind === 'workspace' && normalizeWsKey(s.cwd) === changedKey) s.autoCopyWorkspace = enabled;
       });
       updateAutoCopyButtons(listEl);
       api('/api/sessions/auto-copy', {
@@ -11384,7 +11399,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var state = false;
         var inherited = false;
         if (kind === 'workspace') {
-          state = sessionsState.list.some(function (s) { return canonicalWorkspaceUI(s.cwd) === canonicalWorkspaceUI(key) && !!s.autoCopyWorkspace; });
+          state = sessionsState.list.some(function (s) { return normalizeWsKey(s.cwd) === normalizeWsKey(key) && !!s.autoCopyWorkspace; });
         } else {
           var session = sessionsState.list.find(function (s) { return String(s.id) === String(key) && String(s.user_id || '') === String(uid); });
           if (session) {

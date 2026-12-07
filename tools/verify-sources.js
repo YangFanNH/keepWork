@@ -247,6 +247,14 @@ const RULES = [
     title: '按会话判定忙碌时忽略 hydrating（历史恢复）',
     why: '处理冲突要读会话必然触发 hydrating，被算作 busy 后处理永远失败，登记簿清不掉',
   },
+  {
+    id: 'inject-ws-key-normalized',
+    file: 'inject.js',
+    needle: 'sessionWsKey(s)',
+    min: 3,
+    title: '面板分组键按归一化路径（正/反斜杠不拆成两个空间）',
+    why: '同一目录两种斜杠写法会被拆成两个「空间」，两侧分组看起来不一致（实测 8 个目录）',
+  },
 ];
 
 function readSource(file) {

@@ -193,6 +193,27 @@ console.log('场景 12：未归组会话按 cwd 最长前缀就近归组（与�
   check('已删分组不参与归组', spaceForCwd(spaces, 'E:////Repo////量化////old////x')?.id !== 'dead');
 }
 
+console.log('场景 13：面板分组键归一化（正/反斜杠不得拆成两个空间）');
+{
+  // 实测：库里 8 个目录同时存在正斜杠与反斜杠两种写法，按原始 cwd 分组会把
+  // 同一个空间拆成两个「空间」，两侧看起来就不一致（A 41+10 vs B 40+11）。
+  const inject = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
+  check('分组键走统一归一化函数', /function normalizeWsKey\(cwd\)/.test(inject) && /function sessionWsKey\(s\)/.test(inject));
+  check('渲染用 sessionWsKey 而不是原始 cwd', /var groupKey = sessionWsKey\(s\);/.test(inject));
+  check('归一化复用 canonicalWorkspaceUI 并转小写',
+    /function normalizeWsKey\(cwd\) \{\s*return canonicalWorkspaceUI\(cwd\)\.toLowerCase\(\);/.test(inject));
+  check('勾选与展开用同一分组键',
+    (inject.match(/return sessionWsKey\(s\) === w2?;/g) || []).length === 2,
+    String((inject.match(/return sessionWsKey\(s\) === w2?;/g) || []).length));
+  check('自动同步开关与分组同口径（不出现第二套判据）',
+    !/canonicalWorkspaceUI\(s\.cwd\) === canonicalWorkspaceUI\(key\)/.test(inject)
+    && /normalizeWsKey\(s\.cwd\) === normalizeWsKey\(key\)/.test(inject));
+  // 后端 canonicalPath 已含小写归一化，前端不得比它更宽松。
+  check('后端分组身份仍按 canonicalPath 归一化',
+    /function canonicalPath\(value\) \{[\s\S]{0,160}?\.toLowerCase\(\)/.test(
+      fs.readFileSync(path.join(__dirname, '..', 'scripts', 'session-space-sync.js'), 'utf8')));
+}
+
 console.log('');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);
