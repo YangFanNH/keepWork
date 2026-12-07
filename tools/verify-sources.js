@@ -343,6 +343,22 @@ const RULES = [
     title: '向导差异接口（只读）',
     why: '前端拿不到逐条差异，向导无法工作',
   },
+  {
+    id: 'inject-host-event-isolation',
+    file: 'inject.js',
+    needle: 'isolateHostEvents',
+    min: 2,
+    title: '面板内事件不再冒泡到宿主（防点击穿透）',
+    why: '宿主在 document 上的全局监听会响应面板内点击，表现为「点面板却穿透到 WorkBuddy」',
+  },
+  {
+    id: 'inject-fab-free-position',
+    file: 'inject.js',
+    needle: 'wbs-fab-position-v4-',
+    min: 1,
+    title: '悬浮球可任意放置（right+bottom 双坐标持久化）',
+    why: '释放后强制吸回右边缘，用户无法把它停在顺手的位置',
+  },
 ];
 
 function readSource(file) {

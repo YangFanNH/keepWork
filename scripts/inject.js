@@ -6824,7 +6824,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     scheduleForkButtons();
     setBuildTimeout(wrapQueueReorder, 800);
 
-    // ===== 悬浮按钮位置：拖动时可在窗口内移动，释放后水平吸附右边 =====
+    // ===== 悬浮按钮位置：可在窗口内任意放置（不吸附边缘）=====
     var fabPosPending = false;
     var fabDrag = null;
     var fabDragMoved = false;
@@ -6833,16 +6833,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var FAB_DRAG_THRESHOLD = 6;
     var FAB_EDGE_GAP = 22;
     // The robot belongs to the conversation area, not to the window, so the
-    // anchor is that element's bottom-right corner. Anchoring to the component
-    // keeps the button beside the chat when the sidebar collapses, the window
-    // resizes, or a right-hand detail panel opens.
-    // v3 re-anchors the button to the conversation area. v2 stored a
-    // viewport-relative bottom offset, which parked the robot mid-screen
-    // (253px) even though it was asked to sit in the corner; that stale offset
-    // is dropped on purpose. The pre-drag v1 coordinates stay ignored for the
-    // reason recorded before: they could pin the robot under WorkBuddy's
-    // toolbar, leaving it visible but unusable after an upgrade.
-    var FAB_POSITION_KEY = 'wbs-fab-bottom-v3-' + PROFILE_ID;
+    // default anchor is that element's bottom-right corner. Anchoring to the
+    // component keeps the button beside the chat when the sidebar collapses,
+    // the window resizes, or a right-hand detail panel opens.
+    // v4 stores an explicit {right, bottom} pair so the button stays wherever
+    // the user dropped it. v3 stored only a bottom offset and snapped the
+    // button back to the right edge on release; that behaviour is removed
+    // because users want to park it anywhere. The v3 bottom is still migrated
+    // so the vertical position survives the upgrade. v2/v1 coordinates stay
+    // ignored: they could pin the robot under WorkBuddy's toolbar, leaving it
+    // visible but unusable after an upgrade.
+    var FAB_POSITION_KEY = 'wbs-fab-position-v4-' + PROFILE_ID;
+    var FAB_LEGACY_BOTTOM_KEY = 'wbs-fab-bottom-v3-' + PROFILE_ID;
     var FAB_RETIRED_POSITION_KEYS = [
       'wbs-fab-bottom-v2-' + PROFILE_ID,
       'wbs-fab-bottom-' + PROFILE_ID,
@@ -6852,20 +6854,49 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var area = WBS_COMPAT.findConversationArea(document);
       return area && area.kind === 'new-task' ? FAB_POSITION_KEY + '-new-task' : FAB_POSITION_KEY;
     }
+    function fabLegacyBottomKey() {
+      var area = WBS_COMPAT.findConversationArea(document);
+      return area && area.kind === 'new-task' ? FAB_LEGACY_BOTTOM_KEY + '-new-task' : FAB_LEGACY_BOTTOM_KEY;
+    }
 
-    function readFabBottom() {
+    // 返回 {right, bottom} 或 null。v4 是自由位置；v3 只有 bottom，
+    // 迁移时 right 交给调用方用默认锚点补齐。
+    function readFabPosition() {
+      var key = fabPositionKey();
       try {
-        var key = fabPositionKey();
         var raw = localStorage.getItem(key);
-        var value = Number(raw);
-        if (raw !== null && raw !== '' && isFinite(value)) return value;
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            var right = Number(parsed.right);
+            var bottom = Number(parsed.bottom);
+            if (isFinite(right) && isFinite(bottom)) return { right, bottom };
+          }
+        }
+      } catch (_) {}
+      // 迁移 v3 的纯数值 bottom。
+      try {
+        var legacyRaw = localStorage.getItem(fabLegacyBottomKey());
+        var legacy = Number(legacyRaw);
+        if (legacyRaw !== null && legacyRaw !== '' && isFinite(legacy)) return { right: null, bottom: legacy };
+      } catch (_) {}
+      // 清掉更早的退役坐标，避免降级/重注入时恢复错误位置。
+      try {
         for (var i = 0; key === FAB_POSITION_KEY && i < FAB_RETIRED_POSITION_KEYS.length; i++) {
-          // Drop retired coordinates so a downgrade/reinjection cannot restore
-          // a position whose reference point the anchor no longer means.
           localStorage.removeItem(FAB_RETIRED_POSITION_KEYS[i]);
         }
-        return null;
-      } catch (_) { return null; }
+      } catch (_) {}
+      return null;
+    }
+
+    function writeFabPosition(right, bottom) {
+      try {
+        localStorage.setItem(fabPositionKey(), JSON.stringify({
+          right: Math.round(right), bottom: Math.round(bottom),
+        }));
+        // 迁移完成后清掉旧键，避免两套坐标长期并存。
+        localStorage.removeItem(fabLegacyBottomKey());
+      } catch (_) {}
     }
 
     function readFabAnchorNode() {
@@ -6973,8 +7004,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (areaHidden || fab.classList.contains('hidden')) return;
       if (fabDrag) return;
       var anchor = fabAnchorOffsets();
-      var saved = readFabBottom();
-      applyFabPosition(fab, anchor.right, saved == null ? anchor.bottom : saved);
+      var saved = readFabPosition();
+      // 自由位置：right/bottom 都用用户放下的坐标；首次出现才回退到锚点。
+      var right = saved && saved.right != null ? saved.right : anchor.right;
+      var bottom = saved && saved.bottom != null ? saved.bottom : anchor.bottom;
+      applyFabPosition(fab, right, bottom);
     }
     setBuildTimeout(scheduleFabPos, 600); // 首屏定位
 
@@ -14638,23 +14672,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!fabDrag || (e && e.pointerId !== fabDrag.pointerId)) return;
         if (e && e.stopPropagation) e.stopPropagation();
         var rect = fab.getBoundingClientRect();
+        // 停在用户放下的位置，不再吸回右边缘。
+        var right = clampFabRight(window.innerWidth - rect.right, rect.width || 52);
         var bottom = clampFabBottom(window.innerHeight - rect.bottom, rect.height || 32);
-        // 释放后水平吸附回右边，垂直位置保留。
         if (fabSnapTimer !== null) {
           clearTimeout(fabSnapTimer);
           fabSnapTimer = null;
         }
-        fab.classList.remove('is-dragging');
-        fab.classList.add('is-snapping');
-        applyFabPosition(fab, fabAnchorOffsets().right, bottom);
+        fab.classList.remove('is-dragging', 'is-snapping');
+        applyFabPosition(fab, right, bottom);
         syncAutomationStopPosition();
-        try { localStorage.setItem(fabPositionKey(), String(Math.round(bottom))); } catch (_) {}
+        writeFabPosition(right, bottom);
         fabDrag = null;
         fabQuietMode.wake();
-        fabSnapTimer = setBuildTimeout(function () {
-          fabSnapTimer = null;
-          fab.classList.remove('is-snapping');
-        }, 620);
       }
       listen(handle, 'pointerup', finishFabDrag);
       listen(handle, 'pointercancel', finishFabDrag);
@@ -14822,6 +14852,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         moved: false,
       };
       panel.classList.add('wbs-dragging');
+      // 指针可能拖出面板落到 WorkBuddy 上。setPointerCapture 在合成事件下会失败，
+      // 因此再用 body 级 user-select:none 兜底，避免一路选中宿主的文本。
+      document.body.classList.add('wbs-window-dragging');
       try { panel.setPointerCapture(event.pointerId); } catch (_) {}
       event.preventDefault();
     }
@@ -14842,6 +14875,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var drag = panelDragState;
       if (!drag || (event && event.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
       panelDragState = null;
+      document.body.classList.remove('wbs-window-dragging');
       var panel = root.querySelector('.wbs-panel');
       if (panel) {
         panel.classList.remove('wbs-dragging');
@@ -14870,6 +14904,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         originHeight: rect.height,
       };
       panel.classList.add('wbs-resizing');
+      document.body.classList.add('wbs-window-dragging');
       try { handle.setPointerCapture(event.pointerId); } catch (_) {}
       event.preventDefault();
       event.stopPropagation();
@@ -14916,6 +14951,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var state = panelResizeState;
       if (!state || (event && event.pointerId !== undefined && event.pointerId !== state.pointerId)) return;
       panelResizeState = null;
+      document.body.classList.remove('wbs-window-dragging');
       var panel = root.querySelector('.wbs-panel');
       if (panel) panel.classList.remove('wbs-resizing');
       savePanelGeometry();
@@ -14985,6 +15021,50 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       setOpen(false);
     }
     listen(document, 'pointerdown', closePanelOnOutsidePointerDown, true);
+
+    // ===== 事件隔离：面板内的指针/滚轮事件不再冒泡到 WorkBuddy =====
+    // 宿主在 document 上注册了大量全局监听（关闭弹层、切换会话、拖拽选区…）。
+    // 我们的 root 挂在 body 下，面板内的一次点击会冒泡到 document，
+    // 宿主的监听器照常响应 —— 用户感知就是「点面板却穿透到了 WorkBuddy」。
+    // 只阻止冒泡、不 preventDefault：内部输入框、按钮、拖拽、滚动全部照旧。
+    // 我们自己的 document 级监听多数在 capture 阶段（早于本层），或在回调里
+    // 做了 contains 判断，因此不受影响。
+    //
+    // 注意：不能用 root.dataset 做「已安装」守卫。root 是跨注入保留的 DOM，
+    // 而监听器在 cleanup 时会被 disposer 移除 —— 守卫残留、监听器已没了，
+    // 重新注入后隔离会静默失效（实测过：重置注入后点击照样穿透）。
+    // 每次都重新绑定，并用 AbortController 在清理时精确解绑。
+    function isolateHostEvents() {
+      if (!root) return;
+      var controller = typeof AbortController === 'function' ? new AbortController() : null;
+      var signal = controller ? controller.signal : undefined;
+      ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'click', 'dblclick', 'contextmenu'].forEach(function (type) {
+        // 冒泡阶段兜底：capture 阶段的宿主监听先执行，这里负责挡住冒泡阶段的。
+        root.addEventListener(type, function (event) {
+          if (event.stopPropagation) event.stopPropagation();
+        }, signal ? { signal: signal } : false);
+      });
+      // 滚轮/触摸滚动不应带动底层的会话列表一起滚。
+      ['wheel', 'touchmove'].forEach(function (type) {
+        var options = { passive: true };
+        if (signal) options.signal = signal;
+        root.addEventListener(type, function (event) {
+          if (event.stopPropagation) event.stopPropagation();
+        }, options);
+      });
+      // 键盘：面板里输入时不应触发宿主快捷键（如 Cmd+K 打开搜索）。
+      // 但 Esc 要留给面板自己关闭，所以只隔离非 Escape 的冒泡。
+      root.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') return;
+        if (event.stopPropagation) event.stopPropagation();
+      }, signal ? { signal: signal } : false);
+      // 拖拽开始时不要触发宿主 dragstart。
+      root.addEventListener('dragstart', function (event) {
+        if (event.stopPropagation) event.stopPropagation();
+      }, signal ? { signal: signal } : false);
+      if (controller) registerDisposer(function () { controller.abort(); });
+    }
+    isolateHostEvents();
 
     // 供 daemon 程序化开合面板：等价于「点机器人按钮/点关闭按钮」，复用同一 setOpen，
     // 保证 DOM(.show/.hidden) 与 state.open 始终一致、完全可逆，不做任何 display 硬改。
@@ -21075,6 +21155,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-panel{position:fixed;right:22px;bottom:22px;width:960px;max-width:96vw;height:720px;max-height:calc(100vh - 44px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25)}',
     '.wbs-panel.show{display:flex}',
     // 窗口管理：标题栏可拖拽、四边四角可拉伸、最大化时铺满窗口。
+    // 拖拽/拉伸期间禁用整页选中：指针会拖出面板落到 WorkBuddy 上，
+    // 不禁用的话会一路选中宿主的文本（setPointerCapture 在合成事件下还会失败）。
+    'body.wbs-window-dragging,body.wbs-window-dragging *{user-select:none!important;-webkit-user-select:none!important;cursor:inherit!important}',
     '.wbs-panel .wbs-head{cursor:move;user-select:none;-webkit-user-select:none;touch-action:none}',
     '.wbs-panel.wbs-dragging,.wbs-panel.wbs-resizing{transition:none!important;user-select:none;-webkit-user-select:none}',
     '.wbs-panel.wbs-dragging *,.wbs-panel.wbs-resizing *{pointer-events:none}',
