@@ -4978,7 +4978,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '<span class="wbs-health-status" id="wbs-health-status" aria-live="polite"></span>',
       '</div></div>',
       '</div>',
-      '<button class="wbs-btn-close" type="button" data-act="close">✕</button>',
+      '<div class="wbs-head-actions">',
+      '<button class="wbs-btn-icon" type="button" data-act="maximize" title="最大化 / 还原（也可双击标题栏）" aria-label="最大化或还原面板">' +
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>',
+      '<button class="wbs-btn-close" type="button" data-act="close" title="关闭">✕</button>',
+      '</div>',
       '</div>',
       '<div class="wbs-tabs">',
       '<button class="wbs-tab active" type="button" data-tab="account"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>账号</span></button>',
@@ -10898,13 +10902,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-sess-copy-detail"></div><div class="wbs-sess-copy-track" role="progressbar" aria-label="会话同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="wbs-sess-copy-fill"></span></div>' +
         '</div>' +
         '<input type="file" id="wbs-sess-import-file" accept=".wds,.json,application/json,application/octet-stream" style="display:none">' +
-        '<div class="wbs-modal-mask" id="wbs-div-modal" style="display:none">' +
+        '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-div-modal" style="display:none">' +
         '<div class="wbs-modal wbs-div-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-div-title">' +
         '<div class="wbs-modal-title" id="wbs-div-title">会话分叉处理</div>' +
         '<div class="wbs-modal-body" id="wbs-div-body"></div>' +
         '<div class="wbs-modal-actions"><button type="button" class="wbs-modal-btn" id="wbs-div-close">关闭</button></div>' +
         '</div></div>' +
-        '<div class="wbs-modal-mask" id="wbs-bk-modal" style="display:none">' +
+        '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-bk-modal" style="display:none">' +
         '<div class="wbs-modal wbs-bk-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-bk-title">' +
         '<div class="wbs-modal-title" id="wbs-bk-title">已删除会话的备份</div>' +
         '<div class="wbs-bk-hint">真删除的会话在这里保留 30 天。恢复会把它作为新会话加回所选账号，并按工作目录归回原分组。</div>' +
@@ -10922,7 +10926,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '</div>' +
         '<div class="wbs-sess-list" id="wbs-sess-list"></div>' +
         '</div>' +
-        '<div class="wbs-modal-mask" id="wbs-sess-modal" style="display:none">' +
+        '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-sess-modal" style="display:none">' +
         '<div class="wbs-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-sess-modal-title">' +
         '<div class="wbs-modal-title" id="wbs-sess-modal-title">操作会话</div>' +
         '<div class="wbs-modal-body" id="wbs-sess-modal-body"></div>' +
@@ -14387,6 +14391,291 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       setOpen(true);
     });
     root.querySelector('[data-act="close"]').addEventListener('click', function () { setOpen(false); });
+
+    // ===== 面板窗口管理：拖拽移动 / 边缘拉伸 / 最大化 / 记住尺寸与位置 =====
+    // 此前面板写死 right:0;bottom:0;width:720px;height:650px，只能钉在右下角，
+    // 既不能移动也不能拉伸；子弹窗又以面板为容器，尺寸被进一步压小。
+    var PANEL_GEOMETRY_KEY = 'wbs.panel.geometry.v1';
+    var PANEL_MIN_WIDTH = 520;
+    var PANEL_MIN_HEIGHT = 420;
+    var PANEL_DEFAULT_WIDTH = 960;
+    var PANEL_DEFAULT_HEIGHT = 720;
+    var panelGeometry = { left: null, top: null, width: PANEL_DEFAULT_WIDTH, height: PANEL_DEFAULT_HEIGHT, maximized: false, restore: null };
+    var panelResizeState = null;
+    var panelDragState = null;
+
+    function readPanelGeometry() {
+      try {
+        var raw = window.localStorage.getItem(PANEL_GEOMETRY_KEY);
+        if (!raw) return;
+        var saved = JSON.parse(raw);
+        if (!saved || typeof saved !== 'object') return;
+        if (Number.isFinite(Number(saved.width))) panelGeometry.width = Math.max(PANEL_MIN_WIDTH, Number(saved.width));
+        if (Number.isFinite(Number(saved.height))) panelGeometry.height = Math.max(PANEL_MIN_HEIGHT, Number(saved.height));
+        if (Number.isFinite(Number(saved.left))) panelGeometry.left = Number(saved.left);
+        if (Number.isFinite(Number(saved.top))) panelGeometry.top = Number(saved.top);
+        panelGeometry.maximized = saved.maximized === true;
+        // 最大化态下存的 width/height 是整屏尺寸，还原时必须用 restore 里的原尺寸。
+        if (saved.restore && typeof saved.restore === 'object') {
+          panelGeometry.restore = {
+            left: Number(saved.restore.left), top: Number(saved.restore.top),
+            width: Number(saved.restore.width), height: Number(saved.restore.height),
+          };
+          if (panelGeometry.maximized) {
+            panelGeometry.left = panelGeometry.restore.left;
+            panelGeometry.top = panelGeometry.restore.top;
+            panelGeometry.width = panelGeometry.restore.width;
+            panelGeometry.height = panelGeometry.restore.height;
+          }
+        }
+      } catch (_) {}
+    }
+
+    function savePanelGeometry() {
+      try {
+        window.localStorage.setItem(PANEL_GEOMETRY_KEY, JSON.stringify({
+          left: panelGeometry.left, top: panelGeometry.top,
+          width: panelGeometry.width, height: panelGeometry.height,
+          maximized: panelGeometry.maximized,
+          restore: panelGeometry.restore || null,
+        }));
+      } catch (_) {}
+    }
+
+    // 位置与尺寸必须始终留在可视区内：窗口缩小或分辨率变化后，
+    // 否则面板会整个跑到屏幕外，用户以为面板消失了。
+    function clampPanelGeometry() {
+      var vw = Math.max(320, window.innerWidth || 1280);
+      var vh = Math.max(320, window.innerHeight || 800);
+      if (panelGeometry.maximized) {
+        panelGeometry.left = 0;
+        panelGeometry.top = 0;
+        panelGeometry.width = vw;
+        panelGeometry.height = vh;
+        return;
+      }
+      panelGeometry.width = Math.max(PANEL_MIN_WIDTH, Math.min(panelGeometry.width, vw));
+      panelGeometry.height = Math.max(PANEL_MIN_HEIGHT, Math.min(panelGeometry.height, vh));
+      var width = panelGeometry.width;
+      var height = panelGeometry.height;
+      if (panelGeometry.left == null || panelGeometry.top == null) {
+        // 首次打开：靠右下角，与旧行为一致，但用新的默认尺寸。
+        panelGeometry.left = Math.max(0, vw - width - 22);
+        panelGeometry.top = Math.max(0, vh - height - 22);
+      }
+      // 至少保留 80px 在屏幕内，保证标题栏永远抓得到。
+      panelGeometry.left = Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80));
+      panelGeometry.top = Math.max(0, Math.min(panelGeometry.top, vh - 44));
+    }
+
+    function applyPanelGeometry() {
+      var panel = root.querySelector('.wbs-panel');
+      if (!panel) return;
+      clampPanelGeometry();
+      var geometry = panelGeometry;
+      panel.classList.toggle('wbs-maximized', geometry.maximized);
+      // 无论是否最大化都显式写 left/top/width/height。
+      // 最大化时若清空内联样式，会回落到 CSS 的 right:22px/bottom:22px，
+      // 表现为「点了最大化却还是右下角一块」（实测踩过）。
+      panel.style.right = 'auto';
+      panel.style.bottom = 'auto';
+      panel.style.left = Math.round(geometry.left) + 'px';
+      panel.style.top = Math.round(geometry.top) + 'px';
+      panel.style.width = Math.round(geometry.width) + 'px';
+      panel.style.height = Math.round(geometry.height) + 'px';
+      panel.style.maxWidth = 'none';
+      panel.style.maxHeight = 'none';
+    }
+
+    function togglePanelMaximize(force) {
+      var next = typeof force === 'boolean' ? force : !panelGeometry.maximized;
+      if (next && !panelGeometry.maximized) {
+        // 最大化前记下原尺寸，还原时恢复 —— 否则还原后尺寸会变成整屏，
+        // 用户再也回不到自己调好的大小。
+        panelGeometry.restore = {
+          left: panelGeometry.left, top: panelGeometry.top,
+          width: panelGeometry.width, height: panelGeometry.height,
+        };
+      }
+      panelGeometry.maximized = next;
+      if (!next && panelGeometry.restore) {
+        panelGeometry.left = panelGeometry.restore.left;
+        panelGeometry.top = panelGeometry.restore.top;
+        panelGeometry.width = panelGeometry.restore.width;
+        panelGeometry.height = panelGeometry.restore.height;
+      }
+      applyPanelGeometry();
+      savePanelGeometry();
+      // 尺寸变化后内部滚动区需要重新计算，否则列表会出现截断。
+      try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+    }
+
+    function startPanelDrag(event) {
+      if (panelGeometry.maximized) return;
+      if (event.button !== undefined && event.button !== 0) return;
+      var target = event.target;
+      // 标题栏上的按钮、输入框不触发拖拽，否则点不到关闭/最大化。
+      if (target && target.closest && target.closest('button,input,select,textarea,a,[data-no-drag]')) return;
+      var panel = root.querySelector('.wbs-panel');
+      if (!panel) return;
+      var rect = panel.getBoundingClientRect();
+      panelDragState = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        originLeft: rect.left,
+        originTop: rect.top,
+        moved: false,
+      };
+      panel.classList.add('wbs-dragging');
+      try { panel.setPointerCapture(event.pointerId); } catch (_) {}
+      event.preventDefault();
+    }
+
+    function movePanelDrag(event) {
+      var drag = panelDragState;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      var dx = event.clientX - drag.startX;
+      var dy = event.clientY - drag.startY;
+      if (!drag.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      drag.moved = true;
+      panelGeometry.left = drag.originLeft + dx;
+      panelGeometry.top = drag.originTop + dy;
+      applyPanelGeometry();
+    }
+
+    function endPanelDrag(event) {
+      var drag = panelDragState;
+      if (!drag || (event && event.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
+      panelDragState = null;
+      var panel = root.querySelector('.wbs-panel');
+      if (panel) {
+        panel.classList.remove('wbs-dragging');
+        try { panel.releasePointerCapture(drag.pointerId); } catch (_) {}
+      }
+      if (drag.moved) savePanelGeometry();
+    }
+
+    function startPanelResize(event) {
+      if (panelGeometry.maximized) return;
+      if (event.button !== undefined && event.button !== 0) return;
+      var handle = event.currentTarget;
+      var direction = handle && handle.getAttribute ? handle.getAttribute('data-resize') : '';
+      if (!direction) return;
+      var panel = root.querySelector('.wbs-panel');
+      if (!panel) return;
+      var rect = panel.getBoundingClientRect();
+      panelResizeState = {
+        pointerId: event.pointerId,
+        direction: direction,
+        startX: event.clientX,
+        startY: event.clientY,
+        originLeft: rect.left,
+        originTop: rect.top,
+        originWidth: rect.width,
+        originHeight: rect.height,
+      };
+      panel.classList.add('wbs-resizing');
+      try { handle.setPointerCapture(event.pointerId); } catch (_) {}
+      event.preventDefault();
+      event.stopPropagation();
+    }
+
+    function movePanelResize(event) {
+      var state = panelResizeState;
+      if (!state || event.pointerId !== state.pointerId) return;
+      var dx = event.clientX - state.startX;
+      var dy = event.clientY - state.startY;
+      var direction = state.direction;
+      var left = state.originLeft;
+      var top = state.originTop;
+      var width = state.originWidth;
+      var height = state.originHeight;
+      // 左侧/上侧拉伸要同时移动原点，否则面板会朝反方向"长"。
+      if (direction.indexOf('e') >= 0) width = state.originWidth + dx;
+      if (direction.indexOf('s') >= 0) height = state.originHeight + dy;
+      if (direction.indexOf('w') >= 0) {
+        width = state.originWidth - dx;
+        left = state.originLeft + dx;
+      }
+      if (direction.indexOf('n') >= 0) {
+        height = state.originHeight - dy;
+        top = state.originTop + dy;
+      }
+      // 拖到最小尺寸后锁定原点，避免继续拖动时面板反向漂移。
+      if (width < PANEL_MIN_WIDTH) {
+        if (direction.indexOf('w') >= 0) left = state.originLeft + (state.originWidth - PANEL_MIN_WIDTH);
+        width = PANEL_MIN_WIDTH;
+      }
+      if (height < PANEL_MIN_HEIGHT) {
+        if (direction.indexOf('n') >= 0) top = state.originTop + (state.originHeight - PANEL_MIN_HEIGHT);
+        height = PANEL_MIN_HEIGHT;
+      }
+      panelGeometry.left = left;
+      panelGeometry.top = top;
+      panelGeometry.width = width;
+      panelGeometry.height = height;
+      applyPanelGeometry();
+    }
+
+    function endPanelResize(event) {
+      var state = panelResizeState;
+      if (!state || (event && event.pointerId !== undefined && event.pointerId !== state.pointerId)) return;
+      panelResizeState = null;
+      var panel = root.querySelector('.wbs-panel');
+      if (panel) panel.classList.remove('wbs-resizing');
+      savePanelGeometry();
+    }
+
+    function bindPanelWindowControls() {
+      var panel = root.querySelector('.wbs-panel');
+      if (!panel || panel.dataset.windowBound === '1') return;
+      panel.dataset.windowBound = '1';
+      readPanelGeometry();
+      applyPanelGeometry();
+
+      var head = panel.querySelector('.wbs-head');
+      if (head) {
+        head.addEventListener('pointerdown', startPanelDrag);
+        head.addEventListener('dblclick', function (event) {
+          if (event.target && event.target.closest && event.target.closest('button,input,select,textarea,a')) return;
+          togglePanelMaximize();
+        });
+      }
+      ['e', 'w', 'n', 's', 'ne', 'nw', 'se', 'sw'].forEach(function (direction) {
+        var handle = document.createElement('div');
+        handle.className = 'wbs-resize-handle wbs-resize-' + direction;
+        handle.setAttribute('data-resize', direction);
+        handle.setAttribute('aria-hidden', 'true');
+        handle.addEventListener('pointerdown', startPanelResize);
+        panel.appendChild(handle);
+      });
+      listen(window, 'pointermove', function (event) {
+        movePanelDrag(event);
+        movePanelResize(event);
+      });
+      listen(window, 'pointerup', function (event) {
+        endPanelDrag(event);
+        endPanelResize(event);
+      });
+      listen(window, 'pointercancel', function (event) {
+        endPanelDrag(event);
+        endPanelResize(event);
+      });
+      // 窗口尺寸变化后重新夹紧，避免面板跑到屏幕外。
+      listen(window, 'resize', function () {
+        if (!state.open) return;
+        applyPanelGeometry();
+      });
+      var maximizeBtn = panel.querySelector('[data-act="maximize"]');
+      if (maximizeBtn) {
+        maximizeBtn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          togglePanelMaximize();
+        });
+      }
+    }
+    bindPanelWindowControls();
 
     function closePanelOnOutsidePointerDown(event) {
       if (!state.open || (event.button !== undefined && event.button !== 0)) return;
@@ -20485,8 +20774,31 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     /* 面板：毛玻璃主题（半透明 + 模糊，背景图透出） */
     // 毛玻璃让官方按钮底色透明；面板内的选中态、开关和操作按钮仍需深色主题的对比色。
     'html[data-wbs-theme-id="nebula"] .wbs-panel,html[data-wbs-theme-id="nebula"] .wbs-modal,html[data-wbs-theme-id="nebula"] .wbs-account-note-popover,html[data-wbs-theme-id="nebula"] .wbs-status-popover,html[data-wbs-theme-id="nebula"] .wbs-credit-rotation-notice{--wb-button-primary-bg:var(--wb-palette-white-90);--wb-button-primary-fg:var(--wb-bg-primary)}',
-    '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;max-height:calc(100vh - 110px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25)}',
+    // 面板改用 fixed 直接相对视口定位。
+    // .wbs-root 是 position:fixed;right:22px;bottom:22px，面板若用 absolute，
+    // left/top 会相对这个偏移点计算 —— 实测拖拽方向完全反了（+200 却往右下走），
+    // 最大化也铺不满窗口。fixed 让 left/top/width/height 直接对应屏幕坐标。
+    '.wbs-panel{position:fixed;right:22px;bottom:22px;width:960px;max-width:96vw;height:720px;max-height:calc(100vh - 44px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25)}',
     '.wbs-panel.show{display:flex}',
+    // 窗口管理：标题栏可拖拽、四边四角可拉伸、最大化时铺满窗口。
+    '.wbs-panel .wbs-head{cursor:move;user-select:none;-webkit-user-select:none;touch-action:none}',
+    '.wbs-panel.wbs-dragging,.wbs-panel.wbs-resizing{transition:none!important;user-select:none;-webkit-user-select:none}',
+    '.wbs-panel.wbs-dragging *,.wbs-panel.wbs-resizing *{pointer-events:none}',
+    '.wbs-panel.wbs-maximized{border-radius:0;border:none;box-shadow:none}',
+    '.wbs-panel.wbs-maximized .wbs-resize-handle{display:none}',
+    '.wbs-head-actions{display:flex;align-items:center;gap:2px;flex:0 0 auto}',
+    '.wbs-btn-icon{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;border:none;background:none;color:var(--wb-icon-tertiary,#999);cursor:pointer;padding:5px 6px;border-radius:6px;line-height:1}',
+    '.wbs-btn-icon:hover{background:var(--wb-bg-hover,rgba(127,127,127,.12));color:var(--wb-icon-secondary,#555)}',
+    // 拉伸手柄：边缘 6px，角落 14px。命中区要够大，否则用户抓不到。
+    '.wbs-resize-handle{position:absolute;z-index:30;touch-action:none}',
+    '.wbs-resize-e{top:10px;bottom:10px;right:-3px;width:7px;cursor:ew-resize}',
+    '.wbs-resize-w{top:10px;bottom:10px;left:-3px;width:7px;cursor:ew-resize}',
+    '.wbs-resize-n{left:10px;right:10px;top:-3px;height:7px;cursor:ns-resize}',
+    '.wbs-resize-s{left:10px;right:10px;bottom:-3px;height:7px;cursor:ns-resize}',
+    '.wbs-resize-ne{top:-3px;right:-3px;width:16px;height:16px;cursor:nesw-resize}',
+    '.wbs-resize-nw{top:-3px;left:-3px;width:16px;height:16px;cursor:nwse-resize}',
+    '.wbs-resize-se{right:-3px;bottom:-3px;width:16px;height:16px;cursor:nwse-resize}',
+    '.wbs-resize-sw{left:-3px;bottom:-3px;width:16px;height:16px;cursor:nesw-resize}',
     '.wbs-root.wbs-panel-light,[data-wbs-appearance="light"]{color-scheme:light;--wb-bg-primary:#fff;--wb-bg-secondary:#fff;--wb-bg-tertiary:#f2f2f2;--wb-bg-popover:#fff;--wb-bg-input:#fff;--wb-bg-hover:#f5f5f5;--wb-bg-active:#eee;--wb-border-subtle:#f0f0f0;--wb-border-default:#e5e5e5;--wb-border-hover:#ccc;--wb-border-strong:#ccc;--wb-color-text-primary:#1f1f1f;--wb-color-text-secondary:#666;--wb-color-text-tertiary:#999;--wb-icon-secondary:#666;--wb-icon-tertiary:#999;--wb-button-primary-bg:#1f1f1f;--wb-button-primary-fg:#fff;--wb-button-primary-bg-hover:#333;--wb-button-primary-bg-disabled:#eee;--wb-button-primary-fg-disabled:#999}',
     '.wbs-panel-light .wbs-panel{background:var(--wb-bg-popover);color:var(--wb-color-text-primary)}',
     // CodeBuddy 的面板跟随官方浅色/深色；原生深色下必须在根节点同层覆盖
@@ -21024,18 +21336,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 空状态：标题 + 原因 + 下一步按钮，三段式。
     '.wbs-empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 12px;text-align:center;font-size:12px;color:var(--wb-icon-tertiary,#999)}',
     '.wbs-empty strong{font-size:13px;color:var(--wb-color-text-secondary,#555);font-weight:650}',
-    '.wbs-div-dialog{width:min(760px,92vw);max-height:82vh;display:flex;flex-direction:column}',
-    '.wbs-div-dialog .wbs-modal-body{overflow-y:auto;max-height:62vh}',
+    // 基础弹窗宽度必须在具体弹窗（.wbs-div-dialog / .wbs-bk-dialog 等）之前定义：
+    // 同优先级下后写的胜出，放后面会把 760/820px 的具体弹窗压回基础宽度（实测踩过）。
+    // 高度用 vh 而非百分比：mask 虽铺满面板，但百分比 max-height 在 flex 容器里
+    // 解析不稳定（实测弹窗恒为 486px，面板拉伸到 1392px 也不变）。
+    '.wbs-modal{width:420px;max-width:min(92vw,calc(100vw - 36px));max-height:calc(100vh - 36px);box-sizing:border-box;overflow:auto;background:var(--wb-bg-popover,#fff);border-radius:14px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.25);color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-modal-mask.wbs-modal-mask-panel .wbs-modal{max-width:min(92vw,calc(100vw - 36px))}',
+    // 高度跟随面板：面板可拉伸/最大化，弹窗应当一起变大而不是固定 82vh。
+    '.wbs-div-dialog{width:min(760px,100%);height:min(100vh - 36px,760px);max-height:calc(100vh - 36px);display:flex;flex-direction:column}',
+    '.wbs-modal.wbs-div-dialog .wbs-modal-body{overflow-y:auto;flex:1 1 auto;min-height:200px;max-height:calc(100vh - 220px)}',
     // 删除备份面板：入口常驻工具栏，列表按「剩余天数」提示，临近清理变色提醒。
     '.wbs-sess-trash b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:var(--wb-bg-tertiary,#f0f0f0);color:var(--wb-icon-secondary,#555);font-size:11px;line-height:16px;text-align:center}',
     '.wbs-sess-trash.is-empty b{opacity:.6}',
-    '.wbs-bk-dialog{width:min(820px,94vw);max-height:86vh;display:flex;flex-direction:column}',
+    '.wbs-bk-dialog{width:min(820px,100%);height:min(100vh - 36px,820px);max-height:calc(100vh - 36px);display:flex;flex-direction:column}',
     '.wbs-bk-hint{padding:8px 16px 0;font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#666)}',
     '.wbs-bk-toolbar{display:flex;align-items:center;gap:10px;padding:10px 16px 6px}',
     '.wbs-bk-search{flex:1 1 auto;min-width:0;height:30px;padding:0 10px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:8px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:12px;outline:none}',
     '.wbs-bk-search:focus{border-color:var(--wb-button-primary-bg,#1f1f1f);box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 16%,transparent)}',
     '.wbs-bk-summary{flex:0 0 auto;font-size:11px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
-    '.wbs-bk-body{overflow-y:auto;max-height:60vh;padding:6px 16px 12px}',
+    // 特异性要压过 .wbs-modal-body 的 max-height:280px（定义在后面），否则列表区被压成 280px。
+    '.wbs-modal .wbs-bk-body{overflow-y:auto;flex:1 1 auto;min-height:240px;max-height:calc(100vh - 230px);padding:6px 16px 12px}',
     '.wbs-bk-empty{display:flex;flex-direction:column;gap:6px;padding:26px 12px;text-align:center;font-size:12px;color:var(--wb-icon-tertiary,#999)}',
     '.wbs-bk-empty strong{font-size:13px;color:var(--wb-color-text-secondary,#555);font-weight:650}',
     '.wbs-bk-item{display:flex;align-items:center;gap:12px;padding:10px 12px;margin-bottom:8px;border:1px solid var(--wb-border-subtle,rgba(127,127,127,.24));border-radius:10px}',
@@ -21099,9 +21419,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-persona-notice-label{display:flex;align-items:center;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}.wbs-persona-notice .wbs-persona-help{flex:0 0 24px;width:24px;height:24px;color:var(--wb-color-text-secondary)}.wbs-persona-notice .wbs-persona-help:hover{color:var(--wb-color-text-primary);background:var(--wb-bg-hover)}.wbs-persona-notice-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}.wbs-persona-dismiss{padding:4px 0;border:0;background:transparent;color:var(--wb-color-text-secondary);font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}.wbs-persona-dismiss:hover{color:var(--wb-color-text-primary)}.wbs-persona-dismiss:disabled{opacity:.5;cursor:default}.wbs-persona-notice button:focus-visible{outline:2px solid var(--wb-accent-primary,var(--wb-color-text-primary));outline-offset:2px}.wbs-acct-toolbar:has(+.wbs-persona-notice:not([hidden])){border-bottom-color:transparent}.wbs-status-popover.is-persona{max-width:calc(100vw - 16px)}.wbs-persona-help-copy{font-size:12px;line-height:1.6;overflow-wrap:anywhere;color:var(--wb-color-text-secondary)}.wbs-persona-description{font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary);margin:7px 0;overflow-wrap:anywhere}.wbs-persona-source-label{display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:12px}.wbs-persona-source-label select{box-sizing:border-box;width:100%;min-width:0;padding:7px 9px;border:1px solid var(--wb-border-subtle);border-radius:8px;background:var(--wb-bg-secondary);color:var(--wb-color-text-primary);font:inherit}.wbs-account-order-modal section{flex-shrink:0}.wbs-account-order-modal :is(input,select):disabled{opacity:.5}:is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) .wbs-account-order-modal{color-scheme:dark}',
     '.wbs-persona-notice:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;margin-bottom:8px;border:1px solid var(--wb-border-default,#ddd);border-radius:9px;background:var(--wb-bg-secondary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font-size:12px}',
     '.wbs-modal-mask{position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center}',
-    /* 免打扰确认弹窗：挂载在面板容器内，仅覆盖面板区域（弹窗居中于面板，不盖住 WorkBuddy 窗口） */
-    '.wbs-modal-mask.wbs-modal-mask-panel{position:absolute;inset:0;z-index:2147483645;border-radius:18px}',
-    '.wbs-modal{width:300px;max-width:88vw;background:var(--wb-bg-popover,#fff);border-radius:14px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.25);color:var(--wb-color-text-primary,#1f1f1f)}',
+    /* 面板内弹窗：覆盖面板区域（弹窗居中于面板，不盖住 WorkBuddy 窗口）。
+       面板现在可拉伸到整屏，弹窗跟着面板尺寸走即可，不再需要固定小尺寸。 */
+    // 面板内弹窗：mask 必须铺满面板。面板是 flex 列容器，纯 inset:0 在某些布局下
+    // 高度塌成内容高度（实测 522px），弹窗因此撑不开 —— 显式给 100% 高宽。
+    '.wbs-modal-mask.wbs-modal-mask-panel{position:absolute;inset:0;width:100%;height:100%;z-index:2147483645;border-radius:18px;padding:18px;box-sizing:border-box}',
+    '.wbs-panel.wbs-maximized .wbs-modal-mask.wbs-modal-mask-panel{border-radius:0}',
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) :is(.wbs-modal,.wbs-account-note-popover,.wbs-status-popover,.wbs-credit-summary-popover){background:var(--wb-bg-popover,#131316);border-color:var(--wb-border-default,#2c2c33);color:var(--wb-color-text-primary,#e6e6e9)}',
     /* 弹窗文字主题适配：body 继承 .wbs-root 硬编码深色字，暗色下必须显式覆盖为浅色 */
     'html.cb-dark .wbs-modal,html.cb-dark .wbs-modal-title,html.cb-dark .wbs-modal-body,html[data-theme="dark"] .wbs-modal,html[data-theme="dark"] .wbs-modal-title,html[data-theme="dark"] .wbs-modal-body{color:#e6e6e9}',

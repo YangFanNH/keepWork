@@ -1,0 +1,103 @@
+'use strict';
+// 验证面板窗口管理：拖拽移动 / 边缘拉伸 / 最大化 / 尺寸记忆，以及子弹窗不再被压小。
+// 用户反馈：面板只能钉在右下角、不能拉伸，子弹窗更小，完全不方便使用。
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+let pass = 0;
+let fail = 0;
+function check(name, cond, detail) {
+  if (cond) { pass += 1; console.log('  ✅', name); }
+  else { fail += 1; console.log('  ❌', name, detail ? '— ' + detail : ''); }
+}
+
+const inject = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
+
+console.log('场景 1：面板定位基准（fixed 相对视口）');
+{
+  // 根因：.wbs-root 是 position:fixed;right:22px;bottom:22px，面板用 absolute 时
+  // left/top 相对这个偏移点算 —— 实测拖拽方向完全反了（+200 却往右下走）。
+  check('面板用 position:fixed 直接相对视口',
+    /'\.wbs-panel\{position:fixed;/.test(inject)
+    && !/'\.wbs-panel\{position:absolute;/.test(inject));
+  check('默认尺寸已放大（不再是 720x650）',
+    /'\.wbs-panel\{[^']*width:960px/.test(inject) && /'\.wbs-panel\{[^']*height:720px/.test(inject));
+  check('应用几何时清掉 right/bottom，避免四角约束打架',
+    /panel\.style\.right = 'auto'[\s\S]{0,120}?panel\.style\.bottom = 'auto'/.test(inject));
+  check('最大化时也显式写 left/top/width/height（清空会回落 CSS 旧值）',
+    !/if \(geometry\.maximized\) \{[\s\S]{0,260}?panel\.style\.left = ''/.test(inject));
+}
+
+console.log('场景 2：拖拽移动');
+{
+  check('标题栏绑定 pointerdown 拖拽', /head\.addEventListener\('pointerdown', startPanelDrag\)/.test(inject));
+  check('拖拽有 3px 阈值（避免点击被当成拖拽）', /Math\.abs\(dx\) < 3 && Math\.abs\(dy\) < 3/.test(inject));
+  check('标题栏上的按钮不触发拖拽',
+    /target\.closest\('button,input,select,textarea,a,\[data-no-drag\]'\)/.test(inject));
+  check('最大化时禁止拖拽', /function startPanelDrag[\s\S]{0,200}?if \(panelGeometry\.maximized\) return;/.test(inject));
+  check('拖拽结束保存几何', /if \(drag\.moved\) savePanelGeometry\(\)/.test(inject));
+  check('标题栏光标为 move', /'\.wbs-panel \.wbs-head\{cursor:move/.test(inject));
+}
+
+console.log('场景 3：边缘与角落拉伸');
+{
+  check('八个方向手柄齐全', /'e', 'w', 'n', 's', 'ne', 'nw', 'se', 'sw'/.test(inject));
+  check('左侧拉伸同时移动原点', /direction\.indexOf\('w'\) >= 0[\s\S]{0,120}?left = state\.originLeft \+ dx/.test(inject));
+  check('上侧拉伸同时移动原点', /direction\.indexOf\('n'\) >= 0[\s\S]{0,120}?top = state\.originTop \+ dy/.test(inject));
+  check('拖到最小尺寸后锁定原点（不反向漂移）',
+    /if \(width < PANEL_MIN_WIDTH\)[\s\S]{0,220}?left = state\.originLeft \+ \(state\.originWidth - PANEL_MIN_WIDTH\)/.test(inject));
+  check('有最小宽高约束', /var PANEL_MIN_WIDTH = 520/.test(inject) && /var PANEL_MIN_HEIGHT = 420/.test(inject));
+  check('手柄命中区够大（边缘 7px / 角落 16px）',
+    /\.wbs-resize-e\{[^}]*width:7px/.test(inject) && /\.wbs-resize-se\{[^}]*width:16px/.test(inject));
+  check('最大化时隐藏手柄', /\.wbs-panel\.wbs-maximized \.wbs-resize-handle\{display:none\}/.test(inject));
+}
+
+console.log('场景 4：最大化与还原');
+{
+  check('标题栏有最大化按钮', /data-act="maximize"/.test(inject));
+  check('双击标题栏切换最大化', /head\.addEventListener\('dblclick'[\s\S]{0,240}?togglePanelMaximize\(\)/.test(inject));
+  check('最大化前记录原尺寸', /panelGeometry\.restore = \{[\s\S]{0,160}?width: panelGeometry\.width/.test(inject));
+  check('还原时恢复原尺寸（不会变成整屏）',
+    /if \(!next && panelGeometry\.restore\)[\s\S]{0,240}?panelGeometry\.width = panelGeometry\.restore\.width/.test(inject));
+  check('还原时恢复原位置', /panelGeometry\.left = panelGeometry\.restore\.left/.test(inject));
+}
+
+console.log('场景 5：尺寸记忆与越界保护');
+{
+  check('几何写入 localStorage', /PANEL_GEOMETRY_KEY = 'wbs\.panel\.geometry\.v1'/.test(inject) && /window\.localStorage\.setItem\(PANEL_GEOMETRY_KEY/.test(inject));
+  check('restore 一并持久化（重启后仍能还原）', /restore: panelGeometry\.restore \|\| null/.test(inject));
+  check('读取时用 restore 覆盖整屏尺寸',
+    /if \(panelGeometry\.maximized\) \{[\s\S]{0,240}?panelGeometry\.width = panelGeometry\.restore\.width/.test(inject));
+  check('窗口缩小时重新夹紧', /listen\(window, 'resize'[\s\S]{0,160}?applyPanelGeometry\(\)/.test(inject));
+  check('至少保留 80px 在屏内（标题栏抓得到）',
+    inject.includes('Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80))'));
+  check('顶部不会拖出屏幕', inject.includes('Math.max(0, Math.min(panelGeometry.top, vh - 44))'));
+  check('localStorage 异常不阻断（隐私模式）', /function savePanelGeometry\(\) \{[\s\S]{0,120}?try \{/.test(inject));
+}
+
+console.log('场景 6：子弹窗不再被压小');
+{
+  check('基础弹窗从 300px 提到 420px', /'\.wbs-modal\{width:420px/.test(inject) && !/'\.wbs-modal\{width:300px/.test(inject));
+  check('基础宽度定义在具体弹窗之前（否则具体宽度被压回基础值）',
+    inject.indexOf("'.wbs-modal{width:420px") < inject.indexOf("'.wbs-bk-dialog{width:min(820px"));
+  check('会话弹窗 mask 挂到面板容器内',
+    /class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-bk-modal"/.test(inject)
+    && /class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-div-modal"/.test(inject));
+  check('mask 显式 100% 宽高（纯 inset:0 在 flex 容器会塌成内容高度）',
+    /'\.wbs-modal-mask\.wbs-modal-mask-panel\{[^']*width:100%;height:100%/.test(inject));
+  check('弹窗高度用 vh 而非百分比（百分比在 flex 里解析不稳定）',
+    /'\.wbs-modal\{[^']*max-height:calc\(100vh - 36px\)/.test(inject)
+    && !/'\.wbs-modal\{[^']*max-height:calc\(100% - 36px\)/.test(inject));
+  check('列表区特异性压过 .wbs-modal-body 的 280px 上限',
+    /'\.wbs-modal \.wbs-bk-body\{[\s\S]{0,200}?max-height:calc\(100vh - 230px\)/.test(inject));
+  check('分叉弹窗列表区同样放开',
+    /'\.wbs-modal\.wbs-div-dialog \.wbs-modal-body\{[\s\S]{0,200}?max-height:calc\(100vh - 220px\)/.test(inject));
+  check('具体弹窗宽度改为跟随面板（不再用 vw 超出面板）',
+    !/'\.wbs-bk-dialog\{width:min\(820px,94vw\)/.test(inject)
+    && /'\.wbs-bk-dialog\{width:min\(820px,100%\)/.test(inject));
+}
+
+console.log('');
+console.log(`通过 ${pass} 项，失败 ${fail} 项`);
+process.exit(fail ? 1 : 0);

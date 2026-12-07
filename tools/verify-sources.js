@@ -295,6 +295,30 @@ const RULES = [
     title: '冲突待办 sticky 常驻列表顶部',
     why: '冲突只藏在工具栏小按钮里，容易被忽略而卡住切换',
   },
+  {
+    id: 'inject-panel-window',
+    file: 'inject.js',
+    needle: 'wbs-resize-handle',
+    min: 3,
+    title: '面板可拖拽 / 拉伸 / 最大化 / 记住尺寸',
+    why: '面板此前写死右下角 720x650，既不能移动也不能拉伸',
+  },
+  {
+    id: 'inject-panel-fixed-viewport',
+    file: 'inject.js',
+    needle: "'.wbs-panel{position:fixed;",
+    min: 1,
+    title: '面板用 fixed 相对视口定位',
+    why: '用 absolute 时 left/top 相对 .wbs-root 偏移点算，拖拽方向完全反了',
+  },
+  {
+    id: 'inject-modal-not-tiny',
+    file: 'inject.js',
+    needle: "'.wbs-modal{width:420px",
+    min: 1,
+    title: '子弹窗基础宽度 420px（不再是 300px）',
+    why: '300px 连一行完整中文说明都放不下，子弹窗比面板还小',
+  },
 ];
 
 function readSource(file) {
