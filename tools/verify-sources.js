@@ -66,6 +66,28 @@ const RULES = [
     why: '面板打开时读数仍受 15s 节流，显示旧余额',
   },
   {
+    id: 'daemon-credit-live-settle-day',
+    file: 'daemon.js',
+    needle: 'LIVE_CREDIT_USAGE.settle(uid, dayRecords)',
+    min: 2,
+    title: '实时额度用当天全量账本结算（防重复计数虚高）',
+    why: '增量里不再带回已消费的账本记录，done 晚到时 pending 挂到 TTL，今日已使用虚高',
+  },
+  {
+    id: 'store-credit-day-records',
+    file: 'credit-usage-store.js',
+    needle: 'async function listUsageRecordsForUid(uid, date)',
+    title: '按天读取全量账本原始记录（结算数据源）',
+    why: 'settle 拿不到 requestTime / agentPurpose，无法撤掉已进账的实时额度',
+  },
+  {
+    id: 'inject-credit-done-explicit-start',
+    file: 'inject.js',
+    needle: "sendLiveCredit('done', creditLiveState.value, creditLiveState.startedAt)",
+    title: 'done 上报绑定本轮 startedAt（防跨轮幽灵额度）',
+    why: '上一轮 done 被新一轮覆盖后永远停在 running，叠加到账本造成虚高',
+  },
+  {
     id: 'lib-lineage-superseded',
     file: 'lib.js',
     needle: 'member.superseded === true',

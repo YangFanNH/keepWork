@@ -20676,9 +20676,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     }
 
-    function sendLiveCredit(phase, credit) {
+    // 显式传 startedAt：跨轮衔接时 done 必须归属「上一轮」，不能复用新一轮的
+    // startedAt。否则上一轮的 running 项会永远留在 daemon 侧（只有 done 能结算），
+    // 叠加到账本上造成今日已使用虚高。
+    function sendLiveCredit(phase, credit, explicitStartedAt) {
       if (credit == null || !isFinite(Number(credit))) return;
-      var startedAt = creditLiveState.startedAt || Date.now();
+      var startedAt = Number(explicitStartedAt) > 0
+        ? Number(explicitStartedAt)
+        : (creditLiveState.startedAt || Date.now());
       creditLiveCurrentUid().then(function (uid) {
         if (!uid) return null;
         var conversations = window.wb && window.wb.conversations;
@@ -20703,6 +20708,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var streaming = document.querySelector('.conversation-streaming-footer .cb-credit-usage-text');
       if (streaming) {
         if (!creditLiveState.running) {
+          // 新一轮开始：若上一轮的 done 还卡在 8s 观察窗口里，立刻用最后估值
+          // 把它按 done 收尾（带上一轮自己的 startedAt），再开新轮。
+          // 不清掉它的话，上一轮永远停在 running，daemon 侧不会结算、只能等 TTL。
+          if (creditLiveState.settleUntil && creditLiveState.value != null) {
+            sendLiveCredit('done', creditLiveState.value, creditLiveState.startedAt);
+          }
           creditLiveState.running = true;
           creditLiveState.startedAt = Date.now();
           creditLiveState.value = null;
@@ -20729,7 +20740,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!creditLiveState.settleUntil) return;
       if (Date.now() > creditLiveState.settleUntil) {
         creditLiveState.settleUntil = 0;
-        sendLiveCredit('done', creditLiveState.value);
+        // 有估值才上报 done；value 为 null 时上报无效，且不能让幽灵轮次残留。
+        if (creditLiveState.value != null) {
+          sendLiveCredit('done', creditLiveState.value, creditLiveState.startedAt);
+        }
         return;
       }
       var nodes = document.querySelectorAll('.conversation-finished-footer .cb-credit-usage-text');
@@ -20740,7 +20754,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var finalValue = parseCreditText(last);
         if (finalValue != null) {
           creditLiveState.value = finalValue;
-          sendLiveCredit('done', finalValue);
+          sendLiveCredit('done', finalValue, creditLiveState.startedAt);
         }
       }
     }

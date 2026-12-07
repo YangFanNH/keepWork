@@ -11286,7 +11286,13 @@ async function syncCurrentCreditUsage(uid, accessToken, options = {}) {
       syncedAt: nowMs,
     });
     // 账本里已经出现本轮记录，临时额度必须撤掉，否则会重复计数。
-    if (LIVE_CREDIT_USAGE.settle(uid, result.records)) {
+    // 必须用「当天全量账本」结算，不能用 result.records（本次锚点增量）：
+    // 账本记录一旦被前一次同步消费并前移锚点，增量里就不再带回它，
+    // 而 inject 的 done 上报可能晚于那次同步 —— 于是 pending 永远等不到
+    // 结算，一直挂到 TTL 到期，期间今日已使用 = 账本 + 重复的实时额度而虚高。
+    // 全量只有当天几十条，读一次即可彻底消除这类时序竞态。
+    const dayRecords = await CREDIT_USAGE_STORE.listUsageRecordsForUid(uid, todayStr(now));
+    if (LIVE_CREDIT_USAGE.settle(uid, dayRecords)) {
       log(`[credits-usage] 本轮已进账，撤掉实时额度 ${uid.slice(0, 8)}`);
     }
     if (reconcile) {
@@ -12664,7 +12670,14 @@ function handleApi(req, res) {
         sessionId: body.sessionId,
       });
       if (!entry) return json(res, 400, { ok: false, error: '额度值无效' });
-      const summary = await CREDIT_USAGE_STORE.dailyUsageForUid(uid, todayStr(new Date()));
+      const today = todayStr(new Date());
+      // done 到达时立刻用当天全量账本结算一次：本轮若已进账，即时撤掉临时额度，
+      // 不必等下一次 sync（20s 轮询 / 60s 对账）才回落到正确值。
+      if (body.phase === 'done') {
+        const dayRecords = await CREDIT_USAGE_STORE.listUsageRecordsForUid(uid, today);
+        LIVE_CREDIT_USAGE.settle(uid, dayRecords);
+      }
+      const summary = await CREDIT_USAGE_STORE.dailyUsageForUid(uid, today);
       return json(res, 200, { ok: true, entry, todayUsage: LIVE_CREDIT_USAGE.merge(uid, summary) });
     }).catch((error) => json(res, 400, { ok: false, error: error.message }));
   }
