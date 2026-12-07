@@ -2026,6 +2026,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // findWbsAdapter 的缓存校验会直接复用旧 shim，导致「修好代码重注入后仍跑旧逻辑」。
     try { delete window.__wbsAnySessionBusy; } catch (_) { window.__wbsAnySessionBusy = null; }
     try { delete window.__wbsAdapter; } catch (e) { window.__wbsAdapter = null; }
+    // 切换冲突闸门：模态挂在 body 上，重注入时必须连带样式一起清掉，否则会挡住新页面。
+    try { delete window.__wbsConflictGate; } catch (e) { window.__wbsConflictGate = null; }
+    var cgMasks = document.querySelectorAll('.wbs-cg-mask');
+    for (var ci = 0; ci < cgMasks.length; ci++) cgMasks[ci].remove();
+    if ((n = document.getElementById('wbs-cg-style'))) n.remove();
   })();
   // ===== 顶部红色角标已移除（用户要求）；仅保留 console 标记 =====
   try { console.log('[WBS] inject.js 已执行于', location.href, 'body=', !!document.body); } catch (_) {}
@@ -2247,15 +2252,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       refresh.disabled = true;
       var body = root.querySelector('.wbs-ide-modal-body');
       if (body) body.innerHTML = '<div class="wbs-ide-hint">' + t('正在切换到') + ' ' + escapeText(account.nickname || account.uid) + '…</div>';
-      api('/api/switch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid: account.uid, reload: true })
-      }).then(function () {
+      requestAccountSwitch({ uid: account.uid, reload: true }, { targetName: account.nickname || account.uid }).then(function () {
         // daemon 通过 CDP 触发 CodeBuddy 自动 reload，浮层会被 cleanup 重建
         closeModal();
       }).catch(function (err) {
-        if (body) body.innerHTML = '<div class="wbs-ide-error">' + t('切换失败：') + escapeText(err && err.message || err) + '</div>';
+        if (body) body.innerHTML = err && err.cancelled
+          ? '<div class="wbs-ide-hint">' + escapeText((err && err.message) || '已取消切换') + '</div>'
+          : '<div class="wbs-ide-error">' + t('切换失败：') + escapeText(err && err.message || err) + '</div>';
         refresh.disabled = false;
       });
     }
@@ -3029,6 +3032,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '客户端未在运行，无需重启': 'Client is not running; no relaunch needed',
     // —— 第十六批：自动化「新建任务」指定工作区（daemon 侧校验/报错文案） ——
     '工作区': 'Workspace', '(无)': '(none)',
+    // —— 第十七批：切换账号的会话分叉冲突闸门（冲突必须处理完才能继续） ——
+    '已暂停切换：先处理会话冲突': 'Switching paused: resolve session conflicts first',
+    '同步发现会话冲突：请先处理': 'Session conflicts found during sync: resolve them first',
+    '这些会话在两个账号里各自继续过。直接切换会覆盖其中一侧，因此切换已暂停；处理完成后两边会重新完全一致。': 'These conversations continued separately under two accounts. Switching now would overwrite one side, so the switch is paused. Once resolved, both sides become identical again.',
+    '本次同步保留了双方内容，没有覆盖任何一方。处理完才能继续切换账号或再次同步。': 'This sync kept both sides without overwriting either. Resolve the conflicts before switching accounts or syncing again.',
+    '请逐条选择处理方式；全部处理完，「继续切换」才会变为可点。': 'Choose how to resolve each conflict. "Continue switching" unlocks only after all are resolved.',
+    '请逐条选择处理方式；也可以稍后处理，但切换与自动同步会一直被拦住。': 'Choose how to resolve each conflict. You can postpone, but switching and auto-sync stay blocked.',
+    '两个账号各自继续过，内容已分叉': 'Both accounts continued this conversation; content has diverged',
+    '冲突已全部处理，两边内容已重新一致。': 'All conflicts resolved; both sides are identical again.',
+    '全部处理后可继续切换': 'Resolve all to continue switching',
+    '已全部处理': 'All resolved',
+    '取消切换': 'Cancel switch',
+    '稍后处理': 'Resolve later',
+    '保留「': 'Keep "',
+    '融合成一条': 'Merge into one',
+    '都保留并改名': 'Keep both and rename',
   };
   function wbsSystemLanguage() {
     var value = String((navigator && (navigator.language || navigator.userLanguage)) || '').toLowerCase();
@@ -3203,7 +3222,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
   var accountMaskEnabled = false;
   try { accountMaskEnabled = localStorage.getItem(WBS_ACCOUNT_MASK_KEY) === '1'; } catch (_) {}
-  var state = { accounts: [], current: null, open: false, batchRunning: false, creditRunId: 0, creditRefreshGeneration: {}, activityRunId: 0, dailyProgressRunId: 0, dailyProgressForceNext: false, dailyProgressRefreshing: {}, dailyProgressRefreshErrors: {}, dailyClaimedExpanded: {}, streakClaiming: {}, creditRemaining: 0, creditSummaryValue: null, mask: accountMaskEnabled, rotationNotice: null, rotationPromptDay: '', sessionCopyNotice: null, sessionCopyDetailsModal: null, sessionCopyNoticePollTimer: null, sessionCopyNoticeChecked: false, sessionCopyNoticeActiveAttempts: 0 };
+  var state = { accounts: [], current: null, open: false, batchRunning: false, creditRunId: 0, creditRefreshGeneration: {}, activityRunId: 0, dailyProgressRunId: 0, dailyProgressForceNext: false, dailyProgressRefreshing: {}, dailyProgressRefreshErrors: {}, dailyClaimedExpanded: {}, streakClaiming: {}, creditRemaining: 0, creditSummaryValue: null, mask: accountMaskEnabled, rotationNotice: null, rotationPromptDay: '', sessionCopyNotice: null, sessionCopyDetailsModal: null, sessionCopyNoticePollTimer: null, sessionCopyNoticeChecked: false, sessionCopyNoticeActiveAttempts: 0, sessionCopyConflictJobId: '' };
   var currentBuild = null;
   // 当前注入的 daemon 版本号（由 daemon.js 注入时把 __WBS_VERSION__ 替换为 DAEMON_VERSION）
   // 「关于」tab 直接展示，升级 daemon 后这里自动同步
@@ -3548,6 +3567,297 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     });
   }
+
+  // ===== 切换账号：会话分叉冲突闸门 =====
+  // 需求：切号时如果有冲突，提示必须明显，并且处理完才能继续下一步。
+  // 做法：
+  //  1) 后端在真正写入前拦住切换（409 + code=session-conflict），不处理就切不过去；
+  //  2) 这里用阻断式模态把冲突摆到用户眼前，只给「处理」和「取消切换」，没有“稍后再看”；
+  //  3) 全部处理完才点亮「继续切换」，点了才重放原来的切换请求。
+  var conflictGateState = null;
+
+  function conflictGatePayload(error) {
+    var payload = error && error.payload;
+    return payload && payload.code === 'session-conflict' ? payload : null;
+  }
+
+  function conflictGateTimeText(value) {
+    var ms = Number(value) || 0;
+    if (!ms) return '';
+    try { return new Date(ms).toLocaleString(); } catch (_) { return ''; }
+  }
+
+  function conflictGateTailHtml(tail) {
+    var rows = Array.isArray(tail) ? tail.slice(-3) : [];
+    if (!rows.length) return '<div class="wbs-cg-tail is-empty">（没有可展示的消息）</div>';
+    return rows.map(function (msg) {
+      var role = msg && msg.role === 'user' ? '我' : 'AI';
+      return '<div class="wbs-cg-tail"><b>' + esc(role) + '</b>' + esc(String((msg && msg.text) || '')) + '</div>';
+    }).join('');
+  }
+
+  function conflictGateSideHtml(side) {
+    var s = side && typeof side === 'object' ? side : {};
+    return '<div class="wbs-cg-col">' +
+      '<div class="wbs-cg-col-title">' + esc(String(s.title || '未命名会话')) + '</div>' +
+      '<div class="wbs-cg-col-meta">' + esc(String(s.nickname || '')) + ' · ' + (Number(s.messages) || 0) + ' 条消息 · ' + esc(conflictGateTimeText(s.updatedAt)) + '</div>' +
+      conflictGateTailHtml(s.tail) +
+      '</div>';
+  }
+
+  function conflictGatePair(list) {
+    var items = Array.isArray(list) ? list : [];
+    for (var i = 0; i < items.length; i++) {
+      var source = (items[i] && items[i].source) || {};
+      var target = (items[i] && items[i].target) || {};
+      if (source.uid && target.uid) return { sourceUid: String(source.uid), targetUid: String(target.uid) };
+    }
+    return null;
+  }
+
+  function conflictGateStyles() {
+    if (document.getElementById('wbs-cg-style')) return;
+    var style = document.createElement('style');
+    style.id = 'wbs-cg-style';
+    style.textContent = [
+      // 配色自成一套：宿主页面的 --wb-bg-elevated 在本机主题里是 #3c3c3c、
+      // --wb-color-text 又是空值，直接借用会出现深底深字（实测不可读）。
+      // 这里用默认浅色 + 深色覆盖，和会话同步浮层保持同一策略。
+      '.wbs-cg-mask{--wbcg-bg:#fff;--wbcg-fg:#1f2329;--wbcg-muted:#6b7280;--wbcg-line:#e2e5e9;--wbcg-soft:#f6f7f9;--wbcg-danger:#d4380d;--wbcg-danger-soft:#fdf1ec;--wbcg-primary:#141416;--wbcg-primary-fg:#fff;position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(10,14,20,.62);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);}',
+      'html.cb-dark .wbs-cg-mask,html[data-theme="dark"] .wbs-cg-mask,body[data-vscode-theme-name*="dark" i] .wbs-cg-mask{--wbcg-bg:#25262a;--wbcg-fg:#f2f3f5;--wbcg-muted:#b9bdc7;--wbcg-line:#3a3d44;--wbcg-soft:#2f3136;--wbcg-danger:#ff6a4d;--wbcg-danger-soft:#3a2620;--wbcg-primary:#f2f3f5;--wbcg-primary-fg:#1f2329;}',
+      '.wbs-cg-card{width:min(780px,100%);max-height:min(90vh,920px);display:flex;flex-direction:column;background:var(--wbcg-bg);color:var(--wbcg-fg);border:2px solid var(--wbcg-danger);border-radius:14px;box-shadow:0 20px 52px rgba(0,0,0,.4);overflow:hidden;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}',
+      '.wbs-cg-head{display:flex;align-items:flex-start;gap:12px;padding:15px 18px;background:var(--wbcg-danger-soft);border-bottom:1px solid var(--wbcg-line);}',
+      '.wbs-cg-warn{flex:0 0 30px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--wbcg-danger);color:#fff;font-weight:700;font-size:19px;line-height:1;}',
+      '.wbs-cg-headline{flex:1;min-width:0;}',
+      '.wbs-cg-title{font-size:15px;font-weight:600;line-height:1.35;color:var(--wbcg-danger);}',
+      '.wbs-cg-sub{margin-top:4px;font-size:12px;line-height:1.55;color:var(--wbcg-muted);}',
+      '.wbs-cg-badge{flex:0 0 auto;min-width:26px;height:22px;padding:0 8px;border-radius:11px;background:var(--wbcg-danger);color:#fff;font-size:12px;font-weight:600;line-height:22px;text-align:center;}',
+      '.wbs-cg-body{flex:1;min-height:0;overflow:auto;padding:12px 16px 4px;background:var(--wbcg-bg);}',
+      '.wbs-cg-alert{padding:8px 10px;margin-bottom:10px;border-left:3px solid var(--wbcg-danger);background:var(--wbcg-soft);color:var(--wbcg-fg);border-radius:0 6px 6px 0;font-size:12px;line-height:1.6;}',
+      '.wbs-cg-error{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:var(--wbcg-danger-soft);color:var(--wbcg-danger);font-size:12px;line-height:1.6;}',
+      '.wbs-cg-item{border:1px solid var(--wbcg-line);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--wbcg-bg);}',
+      '.wbs-cg-item-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;color:var(--wbcg-muted);}',
+      '.wbs-cg-item-head b{color:var(--wbcg-fg);font-size:12px;}',
+      '.wbs-cg-cols{display:grid;grid-template-columns:1fr 1fr;gap:8px;}',
+      '.wbs-cg-col{min-width:0;padding:8px;border-radius:8px;background:var(--wbcg-soft);}',
+      '.wbs-cg-col-title{font-size:12px;font-weight:600;line-height:1.45;color:var(--wbcg-fg);overflow-wrap:anywhere;}',
+      '.wbs-cg-col-meta{margin-top:3px;font-size:11px;color:var(--wbcg-muted);}',
+      '.wbs-cg-tail{margin-top:6px;padding:5px 7px;border-radius:6px;background:var(--wbcg-bg);font-size:11px;line-height:1.5;color:var(--wbcg-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;}',
+      '.wbs-cg-tail b{margin-right:5px;color:var(--wbcg-fg);font-weight:600;}',
+      '.wbs-cg-tail.is-empty{font-style:italic;}',
+      '.wbs-cg-item-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;}',
+      '.wbs-cg-act{border:1px solid var(--wbcg-line);background:var(--wbcg-bg);color:var(--wbcg-fg);border-radius:7px;padding:5px 9px;font-size:12px;line-height:1.4;cursor:pointer;}',
+      '.wbs-cg-act:hover{background:var(--wbcg-soft);}',
+      '.wbs-cg-act[disabled]{opacity:.5;cursor:default;}',
+      '.wbs-cg-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;border-top:1px solid var(--wbcg-line);background:var(--wbcg-bg);}',
+      '.wbs-cg-progress{font-size:12px;color:var(--wbcg-muted);}',
+      '.wbs-cg-progress b{color:var(--wbcg-danger);font-size:13px;}',
+      '.wbs-cg-foot-actions{display:flex;gap:8px;}',
+      '.wbs-cg-btn{border:1px solid var(--wbcg-line);background:var(--wbcg-bg);color:var(--wbcg-fg);border-radius:8px;padding:7px 15px;font-size:12px;line-height:1.4;cursor:pointer;}',
+      '.wbs-cg-btn:hover{background:var(--wbcg-soft);}',
+      '.wbs-cg-btn.primary{border-color:var(--wbcg-primary);background:var(--wbcg-primary);color:var(--wbcg-primary-fg);font-weight:600;}',
+      '.wbs-cg-btn[disabled]{opacity:.5;cursor:not-allowed;background:var(--wbcg-soft);color:var(--wbcg-muted);border-color:var(--wbcg-line);}',
+      '@media (max-width:560px){.wbs-cg-cols{grid-template-columns:1fr;}}',
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function conflictGateText(value) {
+    var text = String(value == null ? '' : value);
+    try { return wbsTranslateString(text, WBS_LANGUAGE); } catch (_) { return text; }
+  }
+
+  function conflictGateRender(gate) {
+    if (!gate || !gate.mask) return;
+    var total = gate.list.length;
+    var done = total === 0;
+    var beforeSwitch = gate.mode !== 'after-sync';
+    var headTitle = beforeSwitch ? '已暂停切换：先处理会话冲突' : '同步发现会话冲突：请先处理';
+    var headSub = beforeSwitch
+      ? '这些会话在两个账号里各自继续过。直接切换会覆盖其中一侧，因此切换已暂停；处理完成后两边会重新完全一致。'
+      : '本次同步保留了双方内容，没有覆盖任何一方。处理完才能继续切换账号或再次同步。';
+    var alertText = beforeSwitch
+      ? '请逐条选择处理方式；全部处理完，「继续切换」才会变为可点。'
+      : '请逐条选择处理方式；也可以稍后处理，但切换与自动同步会一直被拦住。';
+    var itemsHtml = gate.list.map(function (item, index) {
+      var source = (item && item.source) || {};
+      var target = (item && item.target) || {};
+      var lineage = String((item && item.lineageId) || '');
+      return '<div class="wbs-cg-item" data-cg-lineage="' + escAttr(lineage) + '">' +
+        '<div class="wbs-cg-item-head"><b>冲突 ' + (index + 1) + ' / ' + total + '</b><span>' + esc(conflictGateText('两个账号各自继续过，内容已分叉')) + '</span></div>' +
+        '<div class="wbs-cg-cols">' + conflictGateSideHtml(source) + conflictGateSideHtml(target) + '</div>' +
+        '<div class="wbs-cg-item-actions">' +
+        '<button type="button" class="wbs-cg-act" data-cg-act="keep" data-cg-uid="' + escAttr(String(source.uid || '')) + '" data-cg-lineage="' + escAttr(lineage) + '"' + (gate.busy ? ' disabled' : '') + '>' + esc(conflictGateText('保留「')) + esc(String(source.nickname || '这一侧')) + '」</button>' +
+        '<button type="button" class="wbs-cg-act" data-cg-act="keep" data-cg-uid="' + escAttr(String(target.uid || '')) + '" data-cg-lineage="' + escAttr(lineage) + '"' + (gate.busy ? ' disabled' : '') + '>' + esc(conflictGateText('保留「')) + esc(String(target.nickname || '这一侧')) + '」</button>' +
+        '<button type="button" class="wbs-cg-act" data-cg-act="merge" data-cg-lineage="' + escAttr(lineage) + '"' + (gate.busy ? ' disabled' : '') + '>' + esc(conflictGateText('融合成一条')) + '</button>' +
+        '<button type="button" class="wbs-cg-act" data-cg-act="both" data-cg-lineage="' + escAttr(lineage) + '"' + (gate.busy ? ' disabled' : '') + '>' + esc(conflictGateText('都保留并改名')) + '</button>' +
+        '</div></div>';
+    }).join('');
+    var continueText = beforeSwitch
+      ? (done ? '继续切换到「' + (gate.targetName || '目标账号') + '」' : '全部处理后可继续切换')
+      : '完成';
+    gate.mask.innerHTML = '<div class="wbs-cg-card">' +
+      '<div class="wbs-cg-head"><span class="wbs-cg-warn" aria-hidden="true">!</span>' +
+      '<div class="wbs-cg-headline"><div class="wbs-cg-title">' + esc(conflictGateText(headTitle)) + '</div><div class="wbs-cg-sub">' + esc(conflictGateText(headSub)) + '</div></div>' +
+      '<span class="wbs-cg-badge">' + total + '</span></div>' +
+      '<div class="wbs-cg-body">' +
+      '<div class="wbs-cg-alert">' + esc(conflictGateText(alertText)) + '</div>' +
+      (gate.error ? '<div class="wbs-cg-error">' + esc(gate.error) + '</div>' : '') +
+      (done ? '<div class="wbs-cg-item" style="text-align:center;color:var(--wbcg-muted);font-size:12px;">' + esc(conflictGateText('冲突已全部处理，两边内容已重新一致。')) + '</div>' : itemsHtml) +
+      '</div>' +
+      '<div class="wbs-cg-foot"><div class="wbs-cg-progress">' + (done ? esc(conflictGateText('已全部处理')) : '剩余 <b>' + total + '</b> 条待处理') + '</div>' +
+      '<div class="wbs-cg-foot-actions">' +
+      '<button type="button" class="wbs-cg-btn" data-cg-cancel>' + esc(conflictGateText(beforeSwitch ? '取消切换' : '稍后处理')) + '</button>' +
+      '<button type="button" class="wbs-cg-btn primary" data-cg-continue' + (done ? '' : ' disabled') + '>' + esc(continueText) + '</button>' +
+      '</div></div></div>';
+    var cancelButton = gate.mask.querySelector('[data-cg-cancel]');
+    if (cancelButton) cancelButton.addEventListener('click', function () { conflictGateClose(gate, false); });
+    var continueButton = gate.mask.querySelector('[data-cg-continue]');
+    if (continueButton) continueButton.addEventListener('click', function () {
+      if (gate.list.length) return;
+      conflictGateClose(gate, true);
+    });
+    gate.mask.querySelectorAll('[data-cg-act]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        if (gate.busy) return;
+        conflictGateResolve(gate, button.getAttribute('data-cg-lineage'), button.getAttribute('data-cg-act'), button.getAttribute('data-cg-uid'));
+      });
+    });
+  }
+
+  function conflictGateClose(gate, proceed) {
+    if (!gate || gate !== conflictGateState) return;
+    conflictGateState = null;
+    if (gate.keyHandler) document.removeEventListener('keydown', gate.keyHandler, true);
+    if (gate.mask && gate.mask.parentNode) gate.mask.parentNode.removeChild(gate.mask);
+    if (gate.resolve) gate.resolve(!!proceed);
+  }
+
+  function conflictGateRefresh(gate) {
+    var pair = gate.pair || {};
+    var query = pair.sourceUid && pair.targetUid
+      ? '?sourceUid=' + encodeURIComponent(pair.sourceUid) + '&targetUid=' + encodeURIComponent(pair.targetUid)
+      : '';
+    return api('/api/sessions/diverged' + query).then(function (result) {
+      if (gate !== conflictGateState) return;
+      gate.list = (result && result.diverged) || [];
+      if (gate.list.length) gate.pair = conflictGatePair(gate.list) || gate.pair;
+      gate.busy = false;
+      conflictGateRender(gate);
+    }).catch(function (error) {
+      if (gate !== conflictGateState) return;
+      gate.busy = false;
+      gate.error = '读取冲突列表失败：' + ((error && error.message) || '未知错误');
+      conflictGateRender(gate);
+    });
+  }
+
+  function conflictGateResolve(gate, lineageId, strategy, keepUid) {
+    var id = String(lineageId || '').trim();
+    if (!gate || !id || !strategy) return;
+    gate.busy = true;
+    gate.error = '';
+    var payload = { lineageId: id, strategy: strategy };
+    if (keepUid) payload.keepUid = String(keepUid);
+    conflictGateRender(gate);
+    api('/api/sessions/resolve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(function () {
+      if (gate !== conflictGateState) return;
+      // 处理后必须回读后端，不能只按本地删一条：只有后端确认没有剩余分叉，
+      // 才允许放行切换。
+      return conflictGateRefresh(gate);
+    }).catch(function (error) {
+      if (gate !== conflictGateState) return;
+      gate.busy = false;
+      gate.error = '处理失败：' + ((error && error.message) || '未知错误');
+      conflictGateRender(gate);
+    });
+  }
+
+  // 返回 Promise<boolean>：true = 冲突已处理完，可继续下一步；false = 用户取消/稍后处理。
+  function openConflictGate(options) {
+    var opts = options || {};
+    var list = Array.isArray(opts.conflicts) ? opts.conflicts.filter(Boolean) : [];
+    if (conflictGateState) conflictGateClose(conflictGateState, false);
+    conflictGateStyles();
+    if (typeof closeModal === 'function') { try { closeModal(); } catch (_) {} }
+    var mask = document.createElement('div');
+    mask.className = 'wbs-cg-mask';
+    mask.setAttribute('role', 'dialog');
+    mask.setAttribute('aria-modal', 'true');
+    mask.setAttribute('aria-label', '会话冲突待处理');
+    return new Promise(function (resolve) {
+      var gate = {
+        mask: mask,
+        list: list,
+        mode: opts.mode === 'after-sync' ? 'after-sync' : 'before-switch',
+        targetName: String(opts.targetName || ''),
+        pair: opts.pair || conflictGatePair(list),
+        busy: false,
+        error: '',
+        resolve: resolve,
+      };
+      gate.keyHandler = function (event) {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        conflictGateClose(gate, false);
+      };
+      conflictGateState = gate;
+      document.addEventListener('keydown', gate.keyHandler, true);
+      document.body.appendChild(mask);
+      conflictGateRender(gate);
+      var first = mask.querySelector('[data-cg-act]');
+      if (first) { try { first.focus(); } catch (_) {} }
+    });
+  }
+
+  // 所有切换入口统一走这里：命中分叉闸门就先处理，处理完才重放切换请求。
+  function requestAccountSwitch(payload, meta) {
+    var body = payload && typeof payload === 'object' ? payload : {};
+    var targetName = String((meta && meta.targetName) || '');
+    var attempt = 0;
+    function send() {
+      attempt += 1;
+      return api('/api/switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }).catch(function (error) {
+        var conflict = conflictGatePayload(error);
+        // 处理后仍报冲突说明又冒出了新分叉：再给一次处理机会，但绝不无限重试。
+        if (!conflict || attempt > 2) throw error;
+        return openConflictGate({
+          mode: 'before-switch',
+          conflicts: conflict.conflicts || [],
+          targetName: targetName,
+        }).then(function (proceed) {
+          if (!proceed) {
+            var cancelled = new Error('已取消切换：请先处理会话冲突');
+            cancelled.cancelled = true;
+            throw cancelled;
+          }
+          return send();
+        });
+      });
+    }
+    return send();
+  }
+
+  // 导出给自动化与端到端验证使用；cleanup 时会删除（见文件顶部清理块）。
+  window.__wbsConflictGate = {
+    open: openConflictGate,
+    requestSwitch: requestAccountSwitch,
+    listConflicts: function (sourceUid, targetUid) {
+      var query = sourceUid && targetUid
+        ? '?sourceUid=' + encodeURIComponent(sourceUid) + '&targetUid=' + encodeURIComponent(targetUid)
+        : '';
+      return api('/api/sessions/diverged' + query);
+    },
+  };
 
   // 调试：递归收集所有元素（含 shadowRoot 与同域 iframe），用于抓取输入框内容
   function collectAll(root) {
@@ -13848,11 +14158,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                   }
                   var switchingEl = statusEl();
                   if (switchingEl) switchingEl.textContent = '授权成功，正在切换到「' + (p.result.nickname || uid) + '」…';
-                  api('/api/switch', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ uid: uid, reload: true }),
-                  })
+                  requestAccountSwitch({ uid: uid, reload: true }, { targetName: p.result.nickname || uid })
                     .then(function (switched) {
                       if (cancelled) return;
                       closeLoginModal(mask);
@@ -18163,30 +18469,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         node.setAttribute('role', 'status');
         node.setAttribute('aria-live', 'polite');
         node.innerHTML = '<div class="wbs-session-copy-head"><span class="wbs-session-copy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1v1"/></svg></span><strong class="wbs-session-copy-title">正在同步会话</strong><button type="button" class="wbs-session-copy-close" aria-label="关闭" title="关闭">×</button></div>' +
-          '<div class="wbs-session-copy-route"></div><div class="wbs-session-copy-track" role="progressbar" aria-label="会话同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="wbs-session-copy-fill"></span></div><div class="wbs-session-copy-transfer" title="同步数据量"></div><div class="wbs-session-copy-status"></div><div class="wbs-session-copy-summary"></div><div class="wbs-session-copy-actions" hidden><button type="button" class="wbs-session-copy-details-btn" data-session-copy-details>查看明细</button><span class="wbs-session-copy-countdown"></span></div>';
+          '<div class="wbs-session-copy-route"></div><div class="wbs-session-copy-track" role="progressbar" aria-label="会话同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="wbs-session-copy-fill"></span></div><div class="wbs-session-copy-transfer" title="同步数据量"></div><div class="wbs-session-copy-status"></div><div class="wbs-session-copy-summary"></div><div class="wbs-session-copy-actions" hidden><button type="button" class="wbs-session-copy-details-btn" data-session-copy-details>查看明细</button><span class="wbs-session-copy-countdown"></span></div><button type="button" class="wbs-session-copy-resolve" data-session-copy-resolve hidden>立即处理冲突</button>';
         document.body.appendChild(node);
         state.sessionCopyNotice = { node: node, jobId: job.id, job: null, timer: null, countdownTimer: null, closeScheduled: false, place: placeSessionCopyNotice };
         node.querySelector('.wbs-session-copy-close').addEventListener('click', closeSessionCopyNotice);
         node.querySelector('[data-session-copy-details]').addEventListener('click', function () { showSessionCopyDetails(state.sessionCopyNotice && state.sessionCopyNotice.job); });
+        node.querySelector('[data-session-copy-resolve]').addEventListener('click', function () {
+          openSessionCopyConflictGate(state.sessionCopyNotice && state.sessionCopyNotice.job);
+        });
         window.addEventListener('resize', placeSessionCopyNotice);
       }
       var notice = state.sessionCopyNotice;
       var node = notice.node;
       notice.job = job;
       var active = job.status === 'queued' || job.status === 'running';
+      var conflictCount = Math.max(0, Number(job.conflicts) || 0);
       var total = Math.max(0, Number(job.total) || 0);
       var processed = Math.min(total, Math.max(0, Number(job.processed) || 0));
       var percent = total ? Math.round(processed / total * 100) : (active ? 0 : 100);
-      var title = job.status === 'queued' ? '同步等待中' : active ? '正在同步会话' : job.status === 'done' ? '同步完成' : job.status === 'conflict' ? '同步完成，已保留分叉' : job.status === 'partial' ? '同步完成，部分失败' : '同步失败';
+      var title = job.status === 'queued' ? '同步等待中' : active ? '正在同步会话' : job.status === 'done' ? '同步完成' : job.status === 'conflict' ? '同步发现 ' + conflictCount + ' 个会话冲突' : job.status === 'partial' ? '同步完成，部分失败' : '同步失败';
       var sourceLabel = sessionCopyAccountLabel(job.sourceUid, job.sourceName);
       var targetLabel = accountName || sessionCopyAccountLabel(job.targetUid, job.targetName);
       var status = active ? '正在把已标记的会话从「' + sourceLabel + '」同步到「' + targetLabel + '」' :
+        job.status === 'conflict' || conflictCount ? '这些会话在两个账号各自继续过。处理完才能继续切换账号或再次同步。' :
         job.status === 'error' ? (job.error || '同步任务异常中断，请稍后重新同步') : '';
       node.className = 'wbs-session-copy-notice is-' + String(job.status || 'running');
       node.querySelector('.wbs-session-copy-title').textContent = title;
       node.querySelector('.wbs-session-copy-route').textContent = sourceLabel + ' → ' + targetLabel;
       node.querySelector('.wbs-session-copy-status').textContent = status;
-      node.querySelector('.wbs-session-copy-status').hidden = !active && job.status !== 'error';
+      node.querySelector('.wbs-session-copy-status').hidden = !active && job.status !== 'error' && !conflictCount;
+      var resolveButton = node.querySelector('[data-session-copy-resolve]');
+      if (resolveButton) resolveButton.hidden = active || !conflictCount;
       var summary = node.querySelector('.wbs-session-copy-summary');
       var noticeGroups = null;
       if (active) {
@@ -18208,7 +18521,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       node.querySelector('.wbs-session-copy-fill').style.width = percent + '%';
       placeSessionCopyNotice();
       if (job.status === 'error') node.querySelector('.wbs-session-copy-countdown').textContent = '请查看明细';
-      if (!active && job.status !== 'error' && !notice.closeScheduled) {
+      // 有冲突时绝不自动关闭：冲突要一直可见，直到用户处理完。
+      if (!active && job.status !== 'error' && !conflictCount && !notice.closeScheduled) {
         notice.closeScheduled = true;
         var copiedCount = Math.max(0, Number(job && job.copied) || 0);
         var failedCount = sessionCopyFailedItems(job) + (Number(job && job.conflicts) || 0);
@@ -18224,20 +18538,49 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     }
 
+    // 同步任务发现冲突后打开闸门：只列本次切换这对账号的分叉。
+    function openSessionCopyConflictGate(job) {
+      var sourceUid = String((job && job.sourceUid) || '');
+      var targetUid = String((job && job.targetUid) || '');
+      var query = sourceUid && targetUid
+        ? '?sourceUid=' + encodeURIComponent(sourceUid) + '&targetUid=' + encodeURIComponent(targetUid)
+        : '';
+      return api('/api/sessions/diverged' + query).then(function (result) {
+        var list = (result && result.diverged) || [];
+        if (!list.length) {
+          toast('当前没有待处理的会话冲突', false, root);
+          return false;
+        }
+        return openConflictGate({
+          mode: 'after-sync',
+          conflicts: list,
+          pair: { sourceUid: sourceUid, targetUid: targetUid },
+        });
+      }).catch(function (error) {
+        toast('读取冲突失败：' + ((error && error.message) || '未知错误'), true, root);
+        return false;
+      });
+    }
+
     function pollSessionCopyNotice(jobId, accountName) {
       if (state.sessionCopyNoticePollTimer) clearTimeout(state.sessionCopyNoticePollTimer);
       state.sessionCopyNoticePollTimer = null;
       var endpoint = jobId ? '/api/sessions/auto-copy/status?id=' + encodeURIComponent(jobId) : '/api/sessions/auto-copy/active';
       api(endpoint).then(function (result) {
+        var job = result && result.job;
         if (state.open) {
           closeSessionCopyNotice();
           if (state.sessionCopyNoticePollTimer) {
             clearTimeout(state.sessionCopyNoticePollTimer);
             state.sessionCopyNoticePollTimer = null;
           }
+          // 面板打开也不是忽略冲突的理由：冲突提示必须压过面板。
+          if (job && Number(job.conflicts) > 0 && state.sessionCopyConflictJobId !== job.id) {
+            state.sessionCopyConflictJobId = job.id;
+            setBuildTimeout(function () { openSessionCopyConflictGate(job); }, 400);
+          }
           return;
         }
-        var job = result && result.job;
         if (!job) {
           // Account switching reloads the renderer before the daemon enqueues
           // its copy job. Keep a short retry window so the new page can catch
@@ -18264,6 +18607,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (job.status === 'queued' || job.status === 'running') {
           state.sessionCopyNoticePollTimer = setBuildTimeout(function () { pollSessionCopyNotice(job.id, accountName); }, 700);
         } else {
+          // 冲突必须先处理：自动弹出一次阻断提示；之后靠浮层按钮和切换闸门继续拦住。
+          if (Number(job.conflicts) > 0 && state.sessionCopyConflictJobId !== job.id) {
+            state.sessionCopyConflictJobId = job.id;
+            setBuildTimeout(function () { openSessionCopyConflictGate(job); }, 800);
+          }
           // Give the newly switched renderer one turn to finish session
           // hydration before invoking the official navigation handler.
           if (job.openSessionId) setBuildTimeout(function () { openCopiedSession(job.openSessionId); }, 1000);
@@ -18535,15 +18883,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           btn.disabled = true;
           var prevTitle = switchTitle;
           btn.setAttribute('title', '切换中…');
-          api('/api/switch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              uid: btn.dataset.uid,
-              reload: true,
-              currentConversationId: acSwitchConversationId(),
-            }),
-          })
+          requestAccountSwitch({
+            uid: btn.dataset.uid,
+            reload: true,
+            currentConversationId: acSwitchConversationId(),
+          }, { targetName: btn.dataset.name || btn.dataset.uid })
             .then(function (r) {
               var autoCopy = r && r.autoCopy;
               var automationSync = r && r.automationSync;
@@ -18563,7 +18907,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               if (autoCopy && autoCopy.jobId) pollAutoCopyJob(autoCopy.jobId, r.nickname || r.uid);
               setBuildTimeout(refresh, 1500);
             })
-            .catch(function (e) { toast('切换失败: ' + e.message, true, root); })
+            .catch(function (e) {
+              // 用户主动取消（冲突未处理完）不是失败，用普通提示。
+              if (e && e.cancelled) { toast(e.message || '已取消切换', false, root); return; }
+              toast('切换失败: ' + e.message, true, root);
+            })
             .finally(function () { btn.disabled = false; btn.setAttribute('title', prevTitle || '切换'); });
         });
       });
@@ -18850,7 +19198,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         button.textContent = '切换中…';
         var currentConversationId = state.rotationNotice && state.rotationNotice.conversationId;
         if (!currentConversationId) currentConversationId = acSwitchConversationId();
-        api('/api/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: candidate.uid, reload: true, currentConversationId: currentConversationId || '' }) })
+        requestAccountSwitch({ uid: candidate.uid, reload: true, currentConversationId: currentConversationId || '' }, { targetName: candidate.nickname || candidate.uid })
           .then(function (result) {
             closeRotationNotice();
             toast('已切换为「' + (result.nickname || candidate.nickname || candidate.uid) + '」', false, root);
@@ -18859,6 +19207,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           .catch(function (error) {
             button.disabled = false;
             button.textContent = '切换到此账号';
+            // 冲突闸门里点了「取消切换」：这是用户的选择，不当成失败弹红字。
+            if (error && error.cancelled) { closeRotationNotice(); return; }
             toast('切换失败：' + (error.message || error), true, root);
           });
       });
@@ -20589,7 +20939,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-session-copy-detail-empty{padding:28px 14px;text-align:center;color:var(--wb-color-text-secondary,#667085);font-size:11px}',
     '.wbs-session-copy-notice.is-done .wbs-session-copy-icon{background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 15%,transparent);color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-session-copy-notice.is-done .wbs-session-copy-fill{background:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-session-copy-notice.is-partial .wbs-session-copy-icon,.wbs-session-copy-notice.is-error .wbs-session-copy-icon{background:color-mix(in srgb,#c77a17 16%,transparent);color:#a96208}.wbs-session-copy-notice.is-partial .wbs-session-copy-fill{background:#c77a17}',
-    '.wbs-session-copy-notice.is-conflict .wbs-session-copy-icon{background:color-mix(in srgb,#b46a17 17%,transparent);color:#a55f09}.wbs-session-copy-notice.is-conflict .wbs-session-copy-fill{background:#b46a17}.wbs-session-copy-notice.is-conflict .wbs-session-copy-status{color:#96570b}',
+    '.wbs-session-copy-notice.is-conflict{border-color:var(--wb-color-danger,#d4380d);border-left-width:4px}.wbs-session-copy-notice.is-conflict .wbs-session-copy-icon{background:var(--wb-color-danger,#d4380d);color:#fff}.wbs-session-copy-notice.is-conflict .wbs-session-copy-title{color:var(--wb-color-danger,#d4380d)}.wbs-session-copy-notice.is-conflict .wbs-session-copy-fill{background:var(--wb-color-danger,#d4380d)}.wbs-session-copy-notice.is-conflict .wbs-session-copy-status{color:var(--wb-color-danger,#d4380d);font-weight:600}',
+    '.wbs-session-copy-resolve{display:block;width:100%;margin-top:8px;padding:7px 10px;border:0;border-radius:8px;background:var(--wb-color-danger,#d4380d);color:#fff;font-size:12px;font-weight:600;line-height:1.4;cursor:pointer}.wbs-session-copy-resolve:hover{filter:brightness(1.06)}.wbs-session-copy-resolve[hidden]{display:none}',
     '.wbs-session-copy-notice.is-error .wbs-session-copy-fill{background:#c44343}',
     'html.cb-dark .wbs-session-copy-notice,html[data-theme="dark"] .wbs-session-copy-notice,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-notice{border-color:var(--wb-border-default,rgba(255,255,255,.16));background:var(--wb-bg-popover,#25262a);color:var(--wb-color-text-primary,#f2f3f5);box-shadow:0 14px 38px rgba(0,0,0,.42)}html.cb-dark .wbs-session-copy-track,html[data-theme="dark"] .wbs-session-copy-track,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-track{background:var(--wb-bg-tertiary,#34363b)}html.cb-dark .wbs-session-copy-route,html[data-theme="dark"] .wbs-session-copy-route,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-route,html.cb-dark .wbs-session-copy-status,html[data-theme="dark"] .wbs-session-copy-status,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-status{color:var(--wb-color-text-secondary,#b9bdc7)}html.cb-dark .wbs-session-copy-notice.is-conflict .wbs-session-copy-status,html[data-theme="dark"] .wbs-session-copy-notice.is-conflict .wbs-session-copy-status,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-notice.is-conflict .wbs-session-copy-status{color:#e4b36a}',
     'html.cb-dark .wbs-session-copy-summary,html[data-theme="dark"] .wbs-session-copy-summary,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-summary,html.cb-dark .wbs-session-copy-detail-label,html[data-theme="dark"] .wbs-session-copy-detail-label,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-detail-label{color:var(--wb-color-text-primary,#f2f3f5)}html.cb-dark .wbs-session-copy-summary-group.is-copied .wbs-session-copy-summary-label,html[data-theme="dark"] .wbs-session-copy-summary-group.is-copied .wbs-session-copy-summary-label,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-summary-group.is-copied .wbs-session-copy-summary-label{background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 23%,transparent);color:var(--wb-button-primary-bg,#1f1f1f)}html.cb-dark .wbs-session-copy-summary-group.is-failed .wbs-session-copy-summary-label,html[data-theme="dark"] .wbs-session-copy-summary-group.is-failed .wbs-session-copy-summary-label,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-summary-group.is-failed .wbs-session-copy-summary-label{background:color-mix(in srgb,#c77a17 23%,transparent);color:#e4b36a}html.cb-dark .wbs-session-copy-summary-line.is-copied,html[data-theme="dark"] .wbs-session-copy-summary-line.is-copied,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-summary-line.is-copied{color:var(--wb-button-primary-bg,#1f1f1f)}html.cb-dark .wbs-session-copy-summary-line.is-failed,html[data-theme="dark"] .wbs-session-copy-summary-line.is-failed,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-summary-line.is-failed{color:#e4b36a}html.cb-dark .wbs-session-copy-details,html[data-theme="dark"] .wbs-session-copy-details,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-details{background:var(--wb-bg-popover,#25262a);color:var(--wb-color-text-primary,#f2f3f5)}html.cb-dark .wbs-session-copy-detail-list,html[data-theme="dark"] .wbs-session-copy-detail-list,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-detail-list{border-color:var(--wb-border-default,rgba(255,255,255,.16));background:var(--wb-bg-secondary,#202126)}html.cb-dark .wbs-session-copy-detail-row,html[data-theme="dark"] .wbs-session-copy-detail-row,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-detail-row{border-color:var(--wb-border-default,rgba(255,255,255,.12))}',

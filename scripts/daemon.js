@@ -157,7 +157,7 @@ const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usa
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
 const { createCreditUsageStore } = require('./credit-usage-store.js');
 const { createLiveCreditUsage } = require('./credit-live-usage.js');
-const { createDivergenceStore } = require('./session-divergence.js');
+const { createDivergenceStore, pairEntries } = require('./session-divergence.js');
 const { scanTokenStatsCached, tokenStatsCacheReady } = require('./token-stats.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
@@ -1992,6 +1992,9 @@ function syncCodeBuddyAuth() {
   return work;
 }
 async function switchAccountForProfile(uid) {
+  // 硬闸门放在任何写入之前：真分叉未处理时切换会覆盖一侧内容，
+  // 必须先由用户在面板里选定保留方式，处理完才继续下一步。
+  await assertNoAccountSwitchConflict(String((currentAccount() || {}).uid || '').trim(), uid);
   await captureSessionPins();
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
@@ -3955,7 +3958,8 @@ async function assertAccountSwitchIdle() {
 let automationAccountSwitchTail = Promise.resolve();
 function assertAutoCopySucceeded(job) {
   if (job && !isIgnorableAutomationSyncFailure(job) && (job.status !== 'done' || job.processed !== job.total || job.failed || job.failedItems || job.partial || job.conflicts)) {
-    throw new Error('会话同步未成功完成，已停止自动切换（同步任务 ' + job.id + '，状态 ' + job.status + '）');
+    const conflictHint = Number(job.conflicts) > 0 ? '；检测到会话分叉冲突，请先在「会话」页处理完再切换' : '';
+    throw new Error('会话同步未成功完成，已停止自动切换（同步任务 ' + job.id + '，状态 ' + job.status + conflictHint + '）');
   }
 }
 
@@ -10919,18 +10923,41 @@ async function describeDivergence(entry) {
   };
 }
 
-async function listDivergences() {
+async function listDivergences(pair = null) {
   const entries = SESSION_DIVERGENCE.list();
+  const scoped = pair && pair.sourceUid && pair.targetUid
+    ? pairEntries(entries, pair.sourceUid, pair.targetUid)
+    : entries;
   const list = [];
-  for (const entry of entries) {
+  for (const entry of scoped) {
     try {
       const described = await describeDivergence(entry);
       if (described) list.push(described);
+      // 两侧会话都已不在（软删除/被清理）：登记条目永远无法处理，直接摘掉，
+      // 否则切换闸门会一直卡在「有冲突」但列表里看不到任何条目。
+      else SESSION_DIVERGENCE.remove(entry.lineageId);
     } catch (error) {
       log('[sessions-divergence] 读取分叉详情失败: ' + error.message);
     }
   }
   return list;
+}
+
+// 切换账号前的硬闸门：这对账号之间还有未处理的分叉时，拒绝切换。
+// 理由是真分叉的两侧各自继续过，切换会覆盖一侧内容；必须先由用户选择
+// 保留哪一个 / 融合 / 都保留改名，处理完才允许继续。
+async function assertNoAccountSwitchConflict(sourceUid, targetUid) {
+  const source = String(sourceUid || '').trim();
+  const target = String(targetUid || '').trim();
+  if (PROFILE.kind !== 'workbuddy' || !source || !target || source === target) return [];
+  const conflicts = await listDivergences({ sourceUid: source, targetUid: target });
+  if (!conflicts.length) return [];
+  const error = new Error(
+    `检测到 ${conflicts.length} 个会话在「${accountNickname(source)}」与「${accountNickname(target)}」之间内容冲突，请先处理分叉会话再切换账号`
+  );
+  error.code = 'session-conflict';
+  error.conflicts = conflicts;
+  throw error;
 }
 
 async function renameSessionRow(row, title) {
@@ -13235,7 +13262,11 @@ function handleApi(req, res) {
   // 复制会话：POST /api/sessions/copy { ids, targetUid }（保留原会话，复制记录+消息文件到目标账号）
   // 真分叉列表：面板据此展示对比与处理入口
   if (req.method === 'GET' && p === '/api/sessions/diverged') {
-    return listDivergences()
+    // sourceUid + targetUid 用于切换闸门：只返回本次切换这对账号的分叉，
+    // 与本次无关的历史分叉不阻塞切换。
+    const pairSource = String(url.searchParams.get('sourceUid') || '').trim();
+    const pairTarget = String(url.searchParams.get('targetUid') || '').trim();
+    return listDivergences(pairSource && pairTarget ? { sourceUid: pairSource, targetUid: pairTarget } : null)
       .then((list) => json(res, 200, { ok: true, diverged: list }))
       .catch((error) => json(res, 500, { ok: false, error: error.message }));
   }
@@ -14056,6 +14087,15 @@ function handleApi(req, res) {
           hint: reloaded ? '已切换并触发窗口刷新' : hint,
         });
       } catch (e) {
+        // 会话分叉闸门：切换没有执行，前端据此弹出必须先处理的冲突面板。
+        if (e && e.code === 'session-conflict') {
+          return json(res, 409, {
+            ok: false,
+            code: 'session-conflict',
+            error: e.message,
+            conflicts: Array.isArray(e.conflicts) ? e.conflicts : [],
+          });
+        }
         return json(res, 500, { ok: false, error: e.message });
       } finally {
         if (releaseRendererReload) releaseRendererReload();

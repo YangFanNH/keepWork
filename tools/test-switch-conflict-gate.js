@@ -1,0 +1,84 @@
+'use strict';
+// 验证「切换账号遇到会话分叉必须处理完才能继续」的闸门：
+//   1. pairEntries 只挑出本次切换这两个账号之间的分叉（双向都算）
+//   2. 登记簿与 pair 过滤联动正确
+//   3. 源码不变量：后端在写入前拦、返回 409；前端所有切换入口统一走闸门
+//
+// 第 3 组是防回退用的静态断言：官方更新覆盖 scripts/ 后，
+// 只要有人把某个入口改回裸调 /api/switch，这里就会失败。
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createDivergenceStore, pairEntries } = require('../scripts/session-divergence.js');
+
+let pass = 0;
+let fail = 0;
+function check(name, cond, detail) {
+  if (cond) { pass += 1; console.log('  ✅', name); }
+  else { fail += 1; console.log('  ❌', name, detail ? '— ' + detail : ''); }
+}
+
+const entry = (lineageId, sourceUid, targetUid) => ({
+  lineageId, sourceUid, targetUid, sourceId: 'src-' + lineageId, targetId: 'tgt-' + lineageId, detectedAt: 1,
+});
+
+console.log('场景 1：pairEntries 的匹配口径');
+{
+  const list = [
+    entry('L1', 'uid-a', 'uid-b'),
+    entry('L2', 'uid-b', 'uid-a'), // 反向：同样属于这对账号
+    entry('L3', 'uid-a', 'uid-c'), // 与 a<->b 无关
+    entry('L4', 'uid-c', 'uid-d'),
+  ];
+  const ab = pairEntries(list, 'uid-a', 'uid-b');
+  check('同向 + 反向都命中', ab.length === 2 && ab.map((e) => e.lineageId).join(',') === 'L1,L2', ab.map((e) => e.lineageId).join(','));
+  check('反向查询结果一致', pairEntries(list, 'uid-b', 'uid-a').length === 2);
+  check('另一对账号不串入', pairEntries(list, 'uid-a', 'uid-c').length === 1);
+  check('无关账号对为空', pairEntries(list, 'uid-b', 'uid-c').length === 0);
+  check('同一 uid 视为无冲突', pairEntries(list, 'uid-a', 'uid-a').length === 0);
+  check('空 uid 不匹配', pairEntries(list, '', 'uid-b').length === 0 && pairEntries(list, 'uid-a', null).length === 0);
+  check('非数组输入安全', pairEntries(null, 'uid-a', 'uid-b').length === 0);
+  check('脏条目被跳过', pairEntries([null, {}, entry('L5', 'uid-a', 'uid-b')], 'uid-a', 'uid-b').length === 1);
+  check('首尾空格归一', pairEntries([entry('L6', ' uid-a ', 'uid-b ')], 'uid-a', 'uid-b').length === 1);
+}
+
+console.log('场景 2：登记簿 + pair 过滤');
+{
+  const file = path.join(os.tmpdir(), `wd-gate-${process.pid}-${Date.now()}.json`);
+  const store = createDivergenceStore({ file, maxAgeMs: 60 * 1000 });
+  store.record({ lineageId: 'L1', sourceUid: 'uid-a', targetUid: 'uid-b', sourceId: 's1', targetId: 't1' }, 1000);
+  store.record({ lineageId: 'L2', sourceUid: 'uid-c', targetUid: 'uid-d', sourceId: 's2', targetId: 't2' }, 1000);
+  const all = store.list(1000);
+  check('登记两条', all.length === 2, String(all.length));
+  check('切换 a->b 只被 L1 拦住', pairEntries(all, 'uid-a', 'uid-b').length === 1);
+  check('切换 a->d 不被无关分叉拦住', pairEntries(all, 'uid-a', 'uid-d').length === 0);
+  try { fs.unlinkSync(file); } catch (_) {}
+}
+
+console.log('场景 3：源码闸门不变量');
+{
+  const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
+  const inject = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
+
+  const fnAt = daemon.indexOf('async function switchAccountForProfile(uid)');
+  const gateCall = daemon.indexOf('assertNoAccountSwitchConflict', fnAt);
+  const pinsAt = daemon.indexOf('await captureSessionPins()', fnAt);
+  check('切换函数先过闸门', fnAt > 0 && gateCall > fnAt);
+  check('闸门在任何写入之前（早于 captureSessionPins）', gateCall > 0 && gateCall < pinsAt, `gate=${gateCall} pins=${pinsAt}`);
+  check('闸门抛带 code 的错误', /error\.code = 'session-conflict'/.test(daemon));
+  check('/api/switch 回 409 并带冲突详情', /code: 'session-conflict'/.test(daemon) && /conflicts: Array\.isArray\(e\.conflicts\)/.test(daemon));
+  check('分叉接口支持按账号对过滤', daemon.includes("url.searchParams.get('sourceUid')") && daemon.includes("url.searchParams.get('targetUid')"));
+  check('列表会清理两侧都不存在的死条目', /SESSION_DIVERGENCE\.remove\(entry\.lineageId\)/.test(daemon));
+
+  const bareSwitchCalls = (inject.match(/api\('\/api\/switch'/g) || []).length;
+  const gateEntries = (inject.match(/requestAccountSwitch\(/g) || []).length;
+  check('前端只剩闸门内一处裸切换请求', bareSwitchCalls === 1, String(bareSwitchCalls));
+  check('四个切换入口都走闸门', gateEntries >= 5, String(gateEntries));
+  check('闸门有阻断式弹窗与「取消切换」', inject.includes('wbs-cg-mask') && inject.includes("data-cg-continue"));
+  check('同步任务发现冲突时不自动关闭', /!conflictCount && !notice\.closeScheduled/.test(inject));
+}
+
+console.log('');
+console.log(`通过 ${pass} 项，失败 ${fail} 项`);
+process.exit(fail ? 1 : 0);

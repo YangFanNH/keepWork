@@ -45,6 +45,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 产物索引误判内容冲突（时间戳 / 内嵌会话 id 未归一化） | `session-sync.js` `canonicalArtifactIndex` | 已内联 |
 | 会话同步卡在假冲突（锁文件 / 产物索引落后） | `session-sync.js`、`daemon.js` | 已内联 |
 | 真分叉登记与处理（保留其一 / 融合 / 都保留并改名） | `session-divergence.js`、`session-sync.js`、`daemon.js`、`inject.js` | 已内联 |
+| 切换账号遇到分叉：阻断式提示，处理完才放行 | `session-divergence.js`、`daemon.js`、`inject.js` | 已内联 |
 | 列表刷新「假确认」（ensureList 恒返回 undefined） | `daemon.js` `refreshWorkBuddySessionList` | 已内联 |
 | 今日已使用偏低（官方二次结算后 credit 不回写） | `credit-request-usage.js`、`daemon.js` | 已内联 |
 | 非当前账号的今日用量永不同步 | `daemon.js` `/api/credits` | 已内联 |
@@ -58,7 +59,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 cd E:/work/keepWork
 
 # 改动前确认基线
-node tools/verify-sources.js        # 9 项源码不变量
+node tools/verify-sources.js        # 14 项源码不变量
 
 # 直接编辑 scripts/*.js
 
@@ -67,6 +68,7 @@ node --check scripts/lib.js
 node tools/verify-sources.js
 node tools/test-lineage-exclusivity.js    # 21 项回归
 node tools/test-credit-grants.js          # 18 项回归（积分获取曲线）
+node tools/test-switch-conflict-gate.js   # 22 项回归（切号冲突闸门）
 
 # 重启 daemon 生效（watchdog 自动拉起），然后
 git add -A && git commit -m "fix(daemon): …"
@@ -83,11 +85,12 @@ git add -A && git commit -m "fix(daemon): …"
 
 | 工具 | 用途 |
 |------|------|
-| `tools/verify-sources.js` | **源码不变量校验**（9 项）——官方更新后第一时间跑，看丢了哪些修复 |
+| `tools/verify-sources.js` | **源码不变量校验**（14 项）——官方更新后第一时间跑，看丢了哪些修复 |
 | `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
 | `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/test-session-sync-compare.js` | 快照比较回归（15 项）：锁文件排除、产物索引落后/领先/分叉、size 差异 |
 | `tools/test-session-divergence.js` | 真分叉登记与融合回归（17 项）：登记簿增删、超期、融合前缀与重绑定 |
+| `tools/test-switch-conflict-gate.js` | 切号冲突闸门回归（22 项）：账号对筛选、登记簿联动、前后端闸门源码不变量 |
 | `tools/test-credit-usage-reconcile.js` | 额度对账回归（11 项）：官方二次结算的 credit 必须覆盖旧值 |
 | `tools/test-credit-live-usage.js` | 运行中实时额度回归（25 项）：叠加、逐轮结算、phase/topic 过滤、TTL |
 | `tools/test-credit-grants.js` | 积分领取时刻与获取曲线回归（18 项）：CreateTime、用光/过期仍计入、月度周期、日期汇总、去重、请求体 |
@@ -145,6 +148,7 @@ E:\work\keepWork\uninstall-keepwork.cmd -RemoveData  # 连 %APPDATA%\keepWork �
 - `重复会话根因修复-20261205.md` — lineage 成员互斥三层防护
 - `缺陷复查与优化建议-20261205.md` — 全量复查：5 项新缺陷、1 项误判纠正
 - `积分领取时间与获取曲线-20261206.md` — 领取时刻（CreateTime）与每日获取曲线的口径、实现、验证
+- `切换冲突闸门-20261207.md` — 切号遇到会话分叉：阻断式提示 + 处理完才放行
 - `源码维护与版本管理-20261205.md` — 当前维护规范（先读这份）
 
 **已修复**：取钥失败（P0）、日志 token 泄漏（P0）、凭据文件权限（P1）、

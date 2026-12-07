@@ -24,6 +24,22 @@ function normalizeEntry(raw) {
   };
 }
 
+// 切换账号的冲突闸门只关心「本次要切换的这两个账号」之间的分叉：
+// 与当前切换无关的历史分叉（例如另外两个账号之间）不应挡住这次切换。
+// 登记条目是「复制方向」，同一对账号的先后方向可能相反，因此双向都算。
+function pairEntries(entries, uidA, uidB) {
+  const left = String(uidA || '').trim();
+  const right = String(uidB || '').trim();
+  if (!left || !right || left === right) return [];
+  const list = Array.isArray(entries) ? entries : [];
+  return list.filter((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const source = String(entry.sourceUid || '').trim();
+    const target = String(entry.targetUid || '').trim();
+    return (source === left && target === right) || (source === right && target === left);
+  });
+}
+
 function createDivergenceStore(options = {}) {
   const file = options.file;
   const maxAgeMs = Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0 ? options.maxAgeMs : 30 * 24 * 60 * 60 * 1000;
@@ -87,4 +103,4 @@ function createDivergenceStore(options = {}) {
   };
 }
 
-module.exports = { createDivergenceStore, VERSION };
+module.exports = { createDivergenceStore, pairEntries, VERSION };

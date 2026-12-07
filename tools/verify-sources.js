@@ -115,6 +115,22 @@ const RULES = [
     title: '获取/消耗双曲线叠加',
     why: '用量统计只画消耗，看不到差额（剩余）来源',
   },
+  {
+    id: 'daemon-switch-conflict-gate',
+    file: 'daemon.js',
+    needle: 'assertNoAccountSwitchConflict',
+    min: 2,
+    title: '切换账号的会话分叉硬闸门',
+    why: '带分叉切号会覆盖一侧内容，且没有任何提示',
+  },
+  {
+    id: 'inject-switch-conflict-gate',
+    file: 'inject.js',
+    needle: 'requestAccountSwitch(',
+    min: 5,
+    title: '切换入口统一走冲突闸门（前端）',
+    why: '某个入口绕开闸门后，冲突仍会被静默忽略',
+  },
 ];
 
 function readSource(file) {
