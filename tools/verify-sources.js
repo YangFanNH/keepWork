@@ -263,6 +263,38 @@ const RULES = [
     title: '删除备份在会话面板可见、可搜索、可恢复',
     why: '备份此前只有 CLI 入口，用户在面板里看不到删过什么、还能不能救回',
   },
+  {
+    id: 'inject-session-search',
+    file: 'inject.js',
+    needle: 'wbs-sess-search',
+    min: 8,
+    title: '会话面板有搜索（标题 + 工作目录）',
+    why: '95+ 条会话没有搜索只能肉眼翻，是「不方便」的首要来源',
+  },
+  {
+    id: 'inject-session-account-dot',
+    file: 'inject.js',
+    needle: 'accountDotHtml',
+    min: 2,
+    title: '每行显示账号标记（跨账号可辨认）',
+    why: '跨账号查看时行内看不出属于哪个账号，两侧差异无法定位',
+  },
+  {
+    id: 'inject-session-groupby',
+    file: 'inject.js',
+    needle: 'data-groupby',
+    min: 3,
+    title: '会话列表支持按空间/时间/账号分组',
+    why: '只有「空间」一种分组，无法按「最近在做什么」或「哪个账号」组织',
+  },
+  {
+    id: 'inject-conflict-sticky-alert',
+    file: 'inject.js',
+    needle: 'wbs-sess-alert',
+    min: 6,
+    title: '冲突待办 sticky 常驻列表顶部',
+    why: '冲突只藏在工具栏小按钮里，容易被忽略而卡住切换',
+  },
 ];
 
 function readSource(file) {

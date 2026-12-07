@@ -10839,6 +10839,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       sessionsPane.dataset.built = '1';
       sessionsPane.innerHTML =
         '<div class="wbs-pcard">' +
+        // 搜索框放在最显眼处：95+ 条会话没有搜索只能肉眼翻，这是「不方便」的首要来源。
+        '<div class="wbs-sess-searchbar">' +
+        '<svg class="wbs-sess-search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+        '<input type="search" class="wbs-sess-search" id="wbs-sess-search" placeholder="搜索会话标题或工作目录…" aria-label="搜索会话" autocomplete="off">' +
+        '<button class="wbs-sess-search-clear" type="button" id="wbs-sess-search-clear" hidden aria-label="清除搜索">×</button>' +
+        '</div>' +
         '<div class="wbs-sess-filters">' +
         '<div class="wbs-sess-filter-row wbs-sess-account-filter"><span class="wbs-sess-flabel">账号</span><select class="wbs-sess-select" id="wbs-sess-account-select" title="选择要查看的账号"><option value="">加载中…</option></select></div>' +
         '<div class="wbs-sess-filter-row wbs-sess-size-filter"><span class="wbs-sess-flabel">大小</span><div class="wbs-usage-segment wbs-sess-seg" id="wbs-sess-size-seg" role="group" aria-label="筛选会话大小">' +
@@ -10851,6 +10857,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-range="today">今天</button>' +
         '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-range="7d">近 7 天</button>' +
         '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-range="30d">近 30 天</button>' +
+        '</div></div>' +
+        '<div class="wbs-sess-filter-row wbs-sess-groupby-filter"><span class="wbs-sess-flabel">分组</span><div class="wbs-usage-segment wbs-sess-seg" id="wbs-sess-groupby-seg" role="group" aria-label="列表分组方式">' +
+        '<button class="wbs-sess-seg-btn active" type="button" aria-pressed="true" data-groupby="space">按空间</button>' +
+        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-groupby="time">按时间</button>' +
+        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-groupby="account">按账号</button>' +
         '</div></div>' +
         '</div>' +
         '<div class="wbs-sess-toolbar">' +
@@ -10904,6 +10915,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-body wbs-bk-body" id="wbs-bk-body"></div>' +
         '<div class="wbs-modal-actions"><button type="button" class="wbs-modal-btn" id="wbs-bk-close">关闭</button></div>' +
         '</div></div>' +
+        '<div class="wbs-sess-alert" id="wbs-sess-alert" hidden>' +
+        '<span class="wbs-sess-alert-ico" aria-hidden="true">!</span>' +
+        '<span class="wbs-sess-alert-text" id="wbs-sess-alert-text"></span>' +
+        '<button class="wbs-sess-bbtn wbs-sess-alert-btn" type="button" id="wbs-sess-alert-btn">立即处理</button>' +
+        '</div>' +
         '<div class="wbs-sess-list" id="wbs-sess-list"></div>' +
         '</div>' +
         '<div class="wbs-modal-mask" id="wbs-sess-modal" style="display:none">' +
@@ -11104,10 +11120,69 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function filteredSessions() {
       var minBytes = Number(sessionsState.minBytes) || 0;
+      var keyword = String(sessionsState.keyword || '').trim().toLowerCase();
       return sessionsState.list.filter(function (session) {
-        return !minBytes || (typeof session.totalBytes === 'number' && isFinite(session.totalBytes) && session.totalBytes > minBytes);
+        if (minBytes && !(typeof session.totalBytes === 'number' && isFinite(session.totalBytes) && session.totalBytes > minBytes)) return false;
+        if (!keyword) return true;
+        // 搜标题与工作目录：用户记得「上次聊 JWT 的那个」或「剪辑那个目录」都能找到。
+        var haystack = [
+          String(session.custom_title || ''), String(session.title || ''),
+          String(session.cwd || ''), String(session.id || ''),
+        ].join(' ').toLowerCase();
+        return haystack.indexOf(keyword) >= 0;
       });
     }
+
+    // 账号色点 + 首字母：每行都必须能看出属于哪个账号。
+    // 跨账号查看时这是唯一线索（ChatGPT 账号切换的教训：只把当前账号放在菜单里，用户分不清）。
+    var ACCOUNT_COLORS = ['#3b82f6', '#f59e0b', '#10b981', '#ec4899', '#8b5cf6', '#ef4444', '#06b6d4', '#84cc16'];
+    function accountVisual(uid) {
+      var key = String(uid || '');
+      var accounts = (sessionsState && sessionsState.accounts) || [];
+      var index = accounts.findIndex(function (account) { return String(account && account.uid) === key; });
+      if (index < 0) index = 0;
+      var hit = accounts[index];
+      var name = String((hit && (hit.nickname || hit.name)) || key.slice(0, 8) || '?');
+      // 同一账号始终同一颜色：按 uid 稳定散列，避免账号顺序变化导致颜色跳变。
+      var hash = 0;
+      for (var i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+      return {
+        name: name,
+        initial: name.trim().charAt(0).toUpperCase() || '?',
+        color: ACCOUNT_COLORS[hash % ACCOUNT_COLORS.length],
+      };
+    }
+    function accountDotHtml(uid) {
+      var visual = accountVisual(uid);
+      return '<span class="wbs-sess-acct" style="--wbs-acct:' + escAttr(visual.color) + '" title="' + escAttr(visual.name) + '">' +
+        '<span class="wbs-sess-acct-dot" aria-hidden="true"></span>' +
+        '<span class="wbs-sess-acct-initial">' + esc(visual.initial) + '</span></span>';
+    }
+    // 会话运行态：生成中的会话要一眼可见（OpenCode 用 spinner 标运行中）。
+    function sessionStatusHtml(s) {
+      var status = String((s && s.status) || '').toLowerCase();
+      if (status === 'working' || status === 'running' || status === 'planning') {
+        return '<span class="wbs-sess-status is-busy" title="该会话正在生成内容"><span class="wbs-sess-status-dot" aria-hidden="true"></span>运行中</span>';
+      }
+      if (status === 'error' || status === 'failed') {
+        return '<span class="wbs-sess-status is-error" title="该会话上次运行出错">出错</span>';
+      }
+      return '';
+    }
+    function sessionTimeBucket(s) {
+      var ts = Number(s.last_activity_at || s.updated_at || s.created_at || 0);
+      if (!ts) return '更早';
+      var now = new Date();
+      var today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      var dayMs = 24 * 60 * 60 * 1000;
+      if (ts >= today) return '今天';
+      if (ts >= today - dayMs) return '昨天';
+      if (ts >= today - 6 * dayMs) return '近 7 天';
+      if (ts >= today - 29 * dayMs) return '近 30 天';
+      return '更早';
+    }
+    var TIME_BUCKET_ORDER = ['今天', '昨天', '近 7 天', '近 30 天', '更早'];
+    var GROUPBY_LABEL = { space: '空间', time: '时间', account: '账号' };
 
     // 按空间分组渲染：每个空间默认显示 INIT 条，可一次展开全部。
     function renderSessions() {
@@ -11117,7 +11192,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       updateAutoCopyAllButton();
       if (typeof updateAutomationSyncButton === 'function') updateAutomationSyncButton();
       if (!filteredSessions().length) {
-        listEl.innerHTML = '<div class="wbs-empty">当前筛选下没有会话</div>';
+        // 空状态必须说清「为什么空」和「下一步做什么」（Gemini CLI 的做法：直接给下一步命令）。
+        var keyword = String(sessionsState.keyword || '').trim();
+        if (keyword) {
+          listEl.innerHTML = '<div class="wbs-empty"><strong>没有匹配「' + esc(keyword) + '」的会话</strong>' +
+            '<span>当前筛选：' + esc(sessionsState.range === 'all' ? '全部时间' : '时间已筛选') +
+            (Number(sessionsState.minBytes) ? ' · 只看大文件' : '') + '</span>' +
+            '<button class="wbs-sess-bbtn" type="button" data-action="clear-filters">清除搜索与筛选</button></div>';
+        } else {
+          listEl.innerHTML = '<div class="wbs-empty"><strong>当前筛选下没有会话</strong>' +
+            '<span>试试放宽时间范围，或切换到「全部账号」查看。</span>' +
+            '<button class="wbs-sess-bbtn" type="button" data-action="clear-filters">重置筛选条件</button></div>';
+        }
         updateSessionSummary(countEl);
         return;
       }
@@ -11137,15 +11223,60 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var tasks = [];
       var groups = {};
       var wsOrder = [];
+      var groupBy = sessionsState.groupBy === 'time' || sessionsState.groupBy === 'account' ? sessionsState.groupBy : 'space';
       filteredSessions().forEach(function (s) {
         if (isTaskSessionRecordUI(s)) { tasks.push(s); return; }
         var cwd = s.cwd || '(未指定空间)';
         var owner = String(s.user_id || sessionsState.uid || '');
         // 同一目录的正/反斜杠写法必须归到同一个空间，否则两侧看起来不一致。
-        var groupKey = sessionWsKey(s);
-        if (!groups[groupKey]) { groups[groupKey] = { cwd: cwd, uid: owner, items: [] }; wsOrder.push(groupKey); }
+        var groupKey;
+        var label;
+        var type;
+        if (groupBy === 'time') {
+          label = sessionTimeBucket(s);
+          type = '时间';
+          groupKey = owner + '::T::' + label;
+        } else if (groupBy === 'account') {
+          label = accountVisual(owner).name;
+          type = '账号';
+          groupKey = owner + '::A::' + owner;
+        } else {
+          label = shortWs(cwd);
+          type = '空间';
+          groupKey = sessionWsKey(s);
+        }
+        if (!groups[groupKey]) { groups[groupKey] = { cwd: cwd, uid: owner, label: label, type: type, items: [] }; wsOrder.push(groupKey); }
         groups[groupKey].items.push(s);
       });
+      // 按时间分组时固定为「今天 → 昨天 → 近 7 天 → 近 30 天 → 更早」，
+      // 不能按首次出现顺序，否则列表顺序会随数据变化而跳。
+      if (groupBy === 'time') {
+        var rank = function (key) {
+          var label = (groups[key] && groups[key].label) || '';
+          var index = TIME_BUCKET_ORDER.indexOf(label);
+          return index < 0 ? TIME_BUCKET_ORDER.length : index;
+        };
+        wsOrder.sort(function (a, b) { return rank(a) - rank(b); });
+      }
+      // 统一的行渲染：账号色点 + 标题 + 状态 + 时间 + 大小，避免三处分组各写一遍。
+      var renderRow = function (s) {
+        var title = s.custom_title || s.title || '(无标题)';
+        var sel = sessionsState.selected[s.id] ? ' checked' : '';
+        var inherited = !!s.autoCopyWorkspace;
+        var marked = !!s.autoCopySession || inherited;
+        var owner = String(s.user_id || sessionsState.uid || '');
+        return '<div class="wbs-sess-row" data-sess-id="' + escAttr(String(s.id || '')) + '">' +
+          (batch ? '<input type="checkbox" class="wbs-sess-check" data-id="' + escAttr(s.id) + '"' + sel + '>' : '') +
+          accountDotHtml(owner) +
+          '<span class="wbs-sess-main"><span class="wbs-sess-title">' + esc(title) + '</span>' +
+          '<span class="wbs-sess-meta">' + sessionStatusHtml(s) +
+          '<span class="wbs-sess-time">' + esc(fmtHumanTime(s.last_activity_at || s.updated_at || s.created_at)) + '</span>' +
+          (groupBy === 'space' ? '' : '<span class="wbs-sess-cwd" title="' + escAttr(String(s.cwd || '')) + '">' + esc(shortWs(s.cwd || '(未指定空间)')) + '</span>') +
+          '</span></span>' +
+          (batch ? '' : sessSyncButton(s) + autoCopyButton('session', s.id, s.user_id, marked, inherited)) +
+          '<span class="wbs-sess-size" title="会话大小（消息和附件）">' + sessionCopySizeText(s.totalBytes) + '</span>' +
+          '</div>';
+      };
       var html = '';
       var batch = sessionsState.batchMode;
       if (tasks.length) {
@@ -11160,19 +11291,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           '<span class="wbs-sess-group-name" title="未选择项目的一次性任务/临时会话"><span class="wbs-sess-group-type">任务</span></span>' +
           '<span class="wbs-sess-group-count">' + tasks.length + '</span>' +
           '</div>';
-        taskVis.forEach(function (s) {
-          var title = s.custom_title || s.title || '(无标题)';
-          var sel = sessionsState.selected[s.id] ? ' checked' : '';
-          var inherited = !!s.autoCopyWorkspace;
-          var marked = !!s.autoCopySession || inherited;
-          html += '<div class="wbs-sess-row">' +
-            (batch ? '<input type="checkbox" class="wbs-sess-check" data-id="' + escAttr(s.id) + '"' + sel + '>' : '') +
-            '<span class="wbs-sess-main"><span class="wbs-sess-title">' + esc(title) + '</span>' +
-            '<span class="wbs-sess-meta">' + esc(fmtHumanTime(s.last_activity_at || s.updated_at || s.created_at)) + '</span></span>' +
-            (batch ? '' : sessSyncButton(s) + autoCopyButton('session', s.id, s.user_id, marked, inherited)) +
-            '<span class="wbs-sess-size" title="会话大小（消息和附件）">' + sessionCopySizeText(s.totalBytes) + '</span>' +
-            '</div>';
-        });
+        taskVis.forEach(function (s) { html += renderRow(s); });
         if (taskMore > 0) html += '<button class="wbs-sess-more" type="button" data-action="expand" data-ws="__TASKS__">展开</button>';
         if (taskShown >= tasks.length && tasks.length > SESS_WS_INIT) html += '<button class="wbs-sess-more" type="button" data-action="collapse" data-ws="__TASKS__">收起</button>';
         html += '</div>';
@@ -11185,27 +11304,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var more = arr.length - vis.length;
         var checkedAll = arr.every(function (s) { return sessionsState.selected[s.id]; });
         var workspaceMarked = arr.some(function (s) { return !!s.autoCopyWorkspace; });
-        var autoWorkspace = group.cwd === '(未指定空间)' ? '' : autoCopyButton('workspace', group.cwd, group.uid, workspaceMarked, false);
+        // 只有「按空间」分组才提供空间级自动同步开关：其余分组方式下
+        // 组内会话来自不同目录，开关语义不成立。
+        var autoWorkspace = (groupBy !== 'space' || group.cwd === '(未指定空间)') ? '' : autoCopyButton('workspace', group.cwd, group.uid, workspaceMarked, false);
         html += '<div class="wbs-sess-group">' +
           '<div class="wbs-sess-group-head">' +
           (batch ? '<input type="checkbox" class="wbs-ws-check" data-ws="' + escAttr(groupKey) + '"' + (checkedAll ? ' checked' : '') + '>' : '') +
-          '<span class="wbs-sess-group-name" title="' + escAttr(group.cwd) + '"><span class="wbs-sess-group-type">空间</span>' + esc(shortWs(group.cwd)) + '</span>' +
+          '<span class="wbs-sess-group-name" title="' + escAttr(group.cwd) + '"><span class="wbs-sess-group-type">' + esc(group.type) + '</span>' + esc(group.label) + '</span>' +
           (batch ? '' : autoWorkspace) +
           '<span class="wbs-sess-group-count">' + arr.length + '</span>' +
           '</div>';
-        vis.forEach(function (s) {
-          var title = s.custom_title || s.title || '(无标题)';
-          var sel = sessionsState.selected[s.id] ? ' checked' : '';
-          var inherited = !!s.autoCopyWorkspace;
-          var marked = !!s.autoCopySession || inherited;
-          html += '<div class="wbs-sess-row">' +
-            (batch ? '<input type="checkbox" class="wbs-sess-check" data-id="' + escAttr(s.id) + '"' + sel + '>' : '') +
-            '<span class="wbs-sess-main"><span class="wbs-sess-title">' + esc(title) + '</span>' +
-            '<span class="wbs-sess-meta">' + esc(fmtHumanTime(s.last_activity_at || s.updated_at || s.created_at)) + '</span></span>' +
-            (batch ? '' : sessSyncButton(s) + autoCopyButton('session', s.id, s.user_id, marked, inherited)) +
-            '<span class="wbs-sess-size" title="会话大小（消息和附件）">' + sessionCopySizeText(s.totalBytes) + '</span>' +
-            '</div>';
-        });
+        vis.forEach(function (s) { html += renderRow(s); });
         if (more > 0) html += '<button class="wbs-sess-more" type="button" data-action="expand" data-ws="' + escAttr(groupKey) + '">展开</button>';
         if (shown >= arr.length && arr.length > SESS_WS_INIT) html += '<button class="wbs-sess-more" type="button" data-action="collapse" data-ws="' + escAttr(groupKey) + '">收起</button>';
         html += '</div>';
@@ -11490,10 +11599,44 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function divergedBadgeUpdate(list) {
       var button = sessionsPane && sessionsPane.querySelector('#wbs-sess-diverged');
       var count = sessionsPane && sessionsPane.querySelector('#wbs-sess-diverged-count');
-      if (!button) return;
-      var total = Array.isArray(list) ? list.length : 0;
-      if (count) count.textContent = String(total);
-      button.style.display = total > 0 ? '' : 'none';
+      if (button) {
+        var total = Array.isArray(list) ? list.length : 0;
+        if (count) count.textContent = String(total);
+        button.style.display = total > 0 ? '' : 'none';
+      }
+      // sticky 待办区与徽章同源：冲突必须在用户视线内，不能只靠工具栏小按钮。
+      var alert = sessionsPane && sessionsPane.querySelector('#wbs-sess-alert');
+      var alertText = sessionsPane && sessionsPane.querySelector('#wbs-sess-alert-text');
+      if (alert) {
+        var total2 = Array.isArray(list) ? list.length : 0;
+        alert.hidden = total2 === 0;
+        if (alertText && total2 > 0) {
+          alertText.textContent = total2 + ' 个会话在两个账号间内容不一致，切换账号前需要先处理';
+        }
+      }
+    }
+
+    // 一键回到默认视图：清搜索词、放宽大小与时间筛选。
+    function resetSessionFilters() {
+      sessionsState.keyword = '';
+      sessionsState.minBytes = 0;
+      sessionsState.range = 'all';
+      sessionsState.selected = {};
+      sessionsState.wsExpanded = {};
+      var searchInput = sessionsPane && sessionsPane.querySelector('#wbs-sess-search');
+      var searchClear = sessionsPane && sessionsPane.querySelector('#wbs-sess-search-clear');
+      if (searchInput) searchInput.value = '';
+      if (searchClear) searchClear.hidden = true;
+      ['#wbs-sess-size-seg', '#wbs-sess-range-seg'].forEach(function (selector) {
+        var seg = sessionsPane && sessionsPane.querySelector(selector);
+        if (!seg) return;
+        seg.querySelectorAll('.wbs-sess-seg-btn').forEach(function (item) {
+          var isDefault = item.hasAttribute('data-min-bytes') ? Number(item.getAttribute('data-min-bytes')) === 0 : item.getAttribute('data-range') === 'all';
+          item.classList.toggle('active', isDefault);
+          item.setAttribute('aria-pressed', String(isDefault));
+        });
+      });
+      loadSessions();
     }
 
     function refreshDivergedBadge() {
@@ -11745,6 +11888,48 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             .catch(function (error) { toast(error.message, true, root); });
         });
       }
+      // 搜索：输入即筛（不必回车），清空按钮只在有内容时出现。
+      var searchInput = sessionsPane.querySelector('#wbs-sess-search');
+      var searchClear = sessionsPane.querySelector('#wbs-sess-search-clear');
+      if (searchInput) {
+        searchInput.addEventListener('input', function () {
+          sessionsState.keyword = String(searchInput.value || '');
+          if (searchClear) searchClear.hidden = !sessionsState.keyword;
+          sessionsState.selected = {};
+          renderSessions();
+          updateSessCount();
+        });
+      }
+      if (searchClear) {
+        searchClear.addEventListener('click', function () {
+          if (searchInput) searchInput.value = '';
+          sessionsState.keyword = '';
+          searchClear.hidden = true;
+          sessionsState.selected = {};
+          renderSessions();
+          updateSessCount();
+          if (searchInput) { try { searchInput.focus(); } catch (_) {} }
+        });
+      }
+      // 分组方式切换：空间 / 时间 / 账号。切换只改渲染，不重新拉数据。
+      var groupBySeg = sessionsPane.querySelector('#wbs-sess-groupby-seg');
+      if (groupBySeg) {
+        groupBySeg.addEventListener('click', function (e) {
+          var b = e.target.closest ? e.target.closest('.wbs-sess-seg-btn') : null;
+          if (!b || b.disabled || sessionsState.batchMode) return;
+          groupBySeg.querySelectorAll('.wbs-sess-seg-btn').forEach(function (x) {
+            var active = x === b;
+            x.classList.toggle('active', active);
+            x.setAttribute('aria-pressed', String(active));
+          });
+          sessionsState.groupBy = b.getAttribute('data-groupby') || 'space';
+          // 换分组方式后旧展开状态无意义，清掉避免「展开」按钮错位。
+          sessionsState.wsExpanded = {};
+          sessionsState.selected = {};
+          renderSessions();
+          updateSessCount();
+        });
+      }
       var sizeSeg = sessionsPane.querySelector('#wbs-sess-size-seg');
       if (sizeSeg) sizeSeg.addEventListener('click', function (e) {
         var button = e.target.closest ? e.target.closest('.wbs-sess-seg-btn') : null;
@@ -11859,6 +12044,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       }
       refreshDivergedBadge();
+      // 冲突待办区：与工具栏徽章同源，点「立即处理」直接进冲突弹窗。
+      var alertBtn = sessionsPane.querySelector('#wbs-sess-alert-btn');
+      if (alertBtn) alertBtn.addEventListener('click', openDivergedModal);
+      // 空状态里的「清除搜索与筛选」：一键回到能看见东西的视图。
+      var listContainer = sessionsPane.querySelector('#wbs-sess-list');
+      if (listContainer) {
+        listContainer.addEventListener('click', function (event) {
+          var target = event.target && event.target.closest ? event.target.closest('[data-action="clear-filters"]') : null;
+          if (!target) return;
+          resetSessionFilters();
+        });
+      }
       // 删除备份入口：列表 / 搜索 / 恢复
       var backupsBtn = sessionsPane.querySelector('#wbs-sess-backups');
       if (backupsBtn) backupsBtn.addEventListener('click', openBackupsModal);
@@ -20633,7 +20830,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-nd-hint{font-size:11px;color:var(--wb-icon-tertiary,#999);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     /* 会话页：筛选 + 批量 + 列表 + 迁移/删除弹窗 */
     /* 筛选栏不能参与纵向压缩；切回全部时只让会话列表滚动。 */
-    '.wbs-sess-filters{display:flex;flex-shrink:0;flex-wrap:nowrap;align-items:center;gap:8px;margin-bottom:10px;min-width:0;overflow-x:auto;scrollbar-width:thin}',
+    // 筛选行允许换行：加了「分组」后一行放不下，nowrap + overflow-x 会让
+    // 后面的按钮被挤到看不见（实测出现横向滚动条、分组按钮被截断）。
+    '.wbs-sess-filters{display:flex;flex-shrink:0;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:10px;min-width:0}',
     '.wbs-sess-account-filter{flex:0 1 150px;min-width:120px}',
     '.wbs-sess-size-filter{flex:1.1 1 230px;min-width:220px}',
     '.wbs-sess-time-filter{flex:1 1 250px;min-width:240px}',
@@ -20682,7 +20881,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-auto-all.active .wbs-sess-auto-all-box{color:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-all-check{opacity:1}',
     '.wbs-sess-auto-all-label{white-space:nowrap}',
-    '.wbs-sess-account-filter .wbs-sess-select{width:100%;max-width:none}',
+    // 账号下拉要能显示完整昵称：原来 width:100% 在窄面板里被压到只剩 4 个字。
+    '.wbs-sess-account-filter{flex:1 1 190px;min-width:170px}',
+    '.wbs-sess-account-filter .wbs-sess-select{width:100%;max-width:none;min-width:130px}',
     '.wbs-sess-batchbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:0;padding:0;border:none;background:transparent}',
     '#wbs-sess-batchbar{flex-basis:100%}',
     '.wbs-sess-filters button:disabled,.wbs-sess-filters select:disabled,#wbs-sess-batch:disabled,#wbs-sess-import:disabled{opacity:.45;cursor:not-allowed;pointer-events:none}',
@@ -20795,6 +20996,34 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-model-edit-field small{font-size:10px;color:var(--wb-icon-tertiary,#999)}',
     '.wbs-sess-list{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px;scrollbar-width:thin;scrollbar-color:transparent transparent}',
     '.wbs-sess-diverged b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:var(--wb-color-danger,rgba(220,38,38,.14));color:var(--wb-color-danger-text,#b91c1c);font-size:11px;line-height:16px;text-align:center}',
+    // 搜索栏：放在筛选器之上，是「找得到」的第一入口。
+    '.wbs-sess-searchbar{position:relative;display:flex;align-items:center;margin-bottom:8px}',
+    '.wbs-sess-search-ico{position:absolute;left:10px;flex:0 0 auto;color:var(--wb-icon-tertiary,#999);pointer-events:none}',
+    '.wbs-sess-search{box-sizing:border-box;width:100%;height:32px;padding:0 30px 0 32px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:9px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:12px;outline:none}',
+    '.wbs-sess-search:focus{border-color:var(--wb-button-primary-bg,#1f1f1f);box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 16%,transparent)}',
+    '.wbs-sess-search::-webkit-search-cancel-button{display:none}',
+    '.wbs-sess-search-clear{position:absolute;right:6px;width:20px;height:20px;padding:0;border:none;border-radius:50%;background:transparent;color:var(--wb-icon-tertiary,#999);font-size:15px;line-height:20px;cursor:pointer}',
+    '.wbs-sess-search-clear:hover{background:var(--wb-bg-tertiary,#f0f0f0);color:var(--wb-icon-secondary,#555)}',
+    // 账号色点：每行都看得出属于哪个账号，颜色按 uid 稳定散列。
+    '.wbs-sess-acct{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;padding:1px 6px 1px 4px;border-radius:999px;background:color-mix(in srgb,var(--wbs-acct,#3b82f6) 12%,transparent);font-size:10px;font-weight:650;color:var(--wbs-acct,#3b82f6)}',
+    '.wbs-sess-acct-dot{width:6px;height:6px;border-radius:50%;background:var(--wbs-acct,#3b82f6)}',
+    '.wbs-sess-acct-initial{line-height:1}',
+    // 运行中 / 出错状态：生成中的会话要一眼可见。
+    '.wbs-sess-status{display:inline-flex;align-items:center;gap:4px;margin-right:8px;font-size:10px;font-weight:600}',
+    '.wbs-sess-status.is-busy{color:var(--wb-color-info,#2563eb)}',
+    '.wbs-sess-status.is-error{color:var(--wb-color-danger-text,#b91c1c)}',
+    '.wbs-sess-status-dot{width:6px;height:6px;border-radius:50%;background:currentColor;animation:wbs-sess-pulse 1.4s ease-in-out infinite}',
+    '@keyframes wbs-sess-pulse{0%,100%{opacity:1}50%{opacity:.3}}',
+    '.wbs-sess-cwd{margin-left:8px;color:var(--wb-icon-tertiary,#999)}',
+    // 冲突待办区：sticky 常驻列表顶部，琥珀色语义 = 需要你处理。
+    '.wbs-sess-alert{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--wb-color-warning,#d97706) 38%,transparent);border-radius:10px;background:color-mix(in srgb,var(--wb-color-warning,#d97706) 12%,var(--wb-bg-secondary,#fff));box-shadow:0 1px 3px rgba(0,0,0,.06)}',
+    '.wbs-sess-alert[hidden]{display:none}',
+    '.wbs-sess-alert-ico{flex:0 0 auto;width:18px;height:18px;border-radius:50%;background:var(--wb-color-warning,#d97706);color:#fff;font-size:12px;font-weight:700;line-height:18px;text-align:center}',
+    '.wbs-sess-alert-text{flex:1 1 auto;min-width:0;font-size:12px;line-height:1.5;color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-sess-alert-btn{flex:0 0 auto}',
+    // 空状态：标题 + 原因 + 下一步按钮，三段式。
+    '.wbs-empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 12px;text-align:center;font-size:12px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-empty strong{font-size:13px;color:var(--wb-color-text-secondary,#555);font-weight:650}',
     '.wbs-div-dialog{width:min(760px,92vw);max-height:82vh;display:flex;flex-direction:column}',
     '.wbs-div-dialog .wbs-modal-body{overflow-y:auto;max-height:62vh}',
     // 删除备份面板：入口常驻工具栏，列表按「剩余天数」提示，临近清理变色提醒。
