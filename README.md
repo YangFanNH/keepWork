@@ -60,6 +60,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 同一目录正/反斜杠被拆成两个「空间」 | `inject.js`（`normalizeWsKey` / `sessionWsKey`） | 已内联（与后端 `canonicalPath` 同口径） |
 | 删除备份在面板不可见（只有 CLI） | `inject.js`（备份面板） | 已内联（列表 / 搜索 / 剩余天数 / 一键恢复） |
 | 会话栏目不方便不直观不易操作 | `inject.js` | 已内联（搜索 / 账号色点 / 三种分组 / 冲突置顶 / 状态标记） |
+| 面板「点放大后黏在鼠标上、点哪儿都没反应」 | `inject.js`（手势收尾改捕获阶段 + `resetPanelGesture`） | 已内联（pointerup 不再被 root 隔离层吞掉 / `buttons===0` 兜底 / 几何记录 v2 校验） |
 
 ## 修改与提交
 
@@ -97,7 +98,7 @@ git add -A && git commit -m "fix(daemon): …"
 
 | 工具 | 用途 |
 |------|------|
-| `tools/verify-sources.js` | **源码不变量校验**（35 项）——官方更新后第一时间跑，看丢了哪些修复 |
+| `tools/verify-sources.js` | **源码不变量校验**（46 项）——官方更新后第一时间跑，看丢了哪些修复 |
 | `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
 | `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/test-session-sync-compare.js` | 快照比较回归（15 项）：锁文件排除、产物索引落后/领先/分叉、size 差异 |
@@ -115,6 +116,9 @@ git add -A && git commit -m "fix(daemon): …"
 | `tools/diagnose-conflicts.js` | 只读诊断：冲突血缘两侧行对比、两侧会话集合统计、分组对比 |
 | `tools/diagnose-sets.js` | 只读诊断：按 lineage 配对找单边血缘、孤儿会话、分组差异 |
 | `tools/diagnose-cwd-normalize.js` | 只读诊断：证明正/反斜杠写法造成的分组差异 |
+| `tools/test-panel-window.js` | 面板窗口管理回归（52 项）：fixed 定位、拖拽/拉伸收尾、最大化还原、尺寸记忆校验、跨注入不叠监听 |
+| `tools/verify-panel-window.js` | CDP **真实鼠标事件**实测拖拽/拉伸/最大化/几何落盘（合成事件会绕过隔离层，测不出黏鼠标） |
+| `tools/test-event-isolation.js` | 事件隔离与悬浮球拖拽回归（33 项）：stopPropagation 覆盖范围、拖拽类增删、位置夹紧 |
 | `tools/verify-session-ui.js` | CDP 打开面板检查元素并截图（需 WorkBuddy 运行中） |
 | `tools/verify-session-interaction.js` | CDP 实测搜索、分组切换、清除筛选 |
 | `tools/prune-session-sync-cache.js` | 手动压缩 `session-sync-cache.json`（默认 dry-run，`--apply` 写回） |

@@ -14415,10 +14415,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // file:// 页面无法直接 <img src="http://...">（Electron 拦截），改为 fetch → blob → objectURL 预览
     // 面板高度固定为主题页高度：防止切 tab 时高度忽高忽低（首次主题页壁纸渲染后锁定一次）
     function lockPanelHeight() {
-      if (!panel || panel.dataset.hLocked) return;
-      panel.style.height = '650px';
-      panel.style.maxHeight = '650px';
-      panel.dataset.hLocked = '1';
+      // 面板高度现在由窗口几何（applyPanelGeometry）独占管理。
+      // 早期这里把 inline height 锁成 650px，一旦用户最大化过，下一次主题页渲染
+      // 就会把高度打回 650，「铺满窗口」直接失效。这里只负责内容区滚动。
+      if (!panel) return;
       var bodyEl = panel.querySelector('.wbs-body');
       if (bodyEl) bodyEl.style.overflowY = 'auto';
     }
@@ -14593,6 +14593,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       state.open = open;
       panel.classList.toggle('show', open);
       fab.classList.toggle('hidden', open); // 打开时隐藏按钮
+      if (open) {
+        // 关闭期间窗口可能被缩放/移动过，重新打开时按当前视口夹紧一次。
+        if (panelGeometry) applyPanelGeometry();
+      } else {
+        // 关面板时顺手收掉手势：否则 body 上的 user-select:none 会残留在宿主页面上。
+        resetPanelGesture();
+      }
       if (typeof automationStop !== 'undefined' && automationStop && typeof automationStopState !== 'undefined') {
         automationStop.hidden = open || !automationStopState.runId;
         if (!automationStop.hidden) syncAutomationStopPosition();
@@ -14719,7 +14726,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // ===== 面板窗口管理：拖拽移动 / 边缘拉伸 / 最大化 / 记住尺寸与位置 =====
     // 此前面板写死 right:0;bottom:0;width:720px;height:650px，只能钉在右下角，
     // 既不能移动也不能拉伸；子弹窗又以面板为容器，尺寸被进一步压小。
-    var PANEL_GEOMETRY_KEY = 'wbs.panel.geometry.v1';
+    // v1 的几何是被「拖拽卡死」bug 写坏的（实测存到 left:-40 / height:1106 这种越界值），
+    // 升版本直接丢弃，避免逻辑修好后仍从一个半屏外的尺寸还魂。
+    var PANEL_GEOMETRY_KEY = 'wbs.panel.geometry.v2';
+    var PANEL_GEOMETRY_KEY_LEGACY = 'wbs.panel.geometry.v1';
     var PANEL_MIN_WIDTH = 520;
     var PANEL_MIN_HEIGHT = 420;
     var PANEL_DEFAULT_WIDTH = 960;
@@ -14728,24 +14738,43 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var panelResizeState = null;
     var panelDragState = null;
 
+    // localStorage 里的几何可能来自旧版本、被手势卡死时写坏、或分辨率变小后越界。
+    // 一律先校验再落进内存：哪怕只混进一个 NaN，面板也会直接消失（左上都算不出来）。
+    function finiteOr(value, fallback) {
+      // 注意 Number(null) === 0：null/空串必须显式当「没存过」，
+      // 否则一个缺字段的旧记录会把面板钉到左上角。
+      if (value === null || value === undefined || value === '') return fallback;
+      var num = Number(value);
+      return Number.isFinite(num) ? num : fallback;
+    }
+
     function readPanelGeometry() {
+      try { window.localStorage.removeItem(PANEL_GEOMETRY_KEY_LEGACY); } catch (_) {}
       try {
         var raw = window.localStorage.getItem(PANEL_GEOMETRY_KEY);
         if (!raw) return;
         var saved = JSON.parse(raw);
         if (!saved || typeof saved !== 'object') return;
-        if (Number.isFinite(Number(saved.width))) panelGeometry.width = Math.max(PANEL_MIN_WIDTH, Number(saved.width));
-        if (Number.isFinite(Number(saved.height))) panelGeometry.height = Math.max(PANEL_MIN_HEIGHT, Number(saved.height));
-        if (Number.isFinite(Number(saved.left))) panelGeometry.left = Number(saved.left);
-        if (Number.isFinite(Number(saved.top))) panelGeometry.top = Number(saved.top);
+        panelGeometry.width = Math.max(PANEL_MIN_WIDTH, finiteOr(saved.width, panelGeometry.width));
+        panelGeometry.height = Math.max(PANEL_MIN_HEIGHT, finiteOr(saved.height, panelGeometry.height));
+        // 位置非法就当没存过，走「首次打开靠右下角」的分支。
+        panelGeometry.left = finiteOr(saved.left, null);
+        panelGeometry.top = finiteOr(saved.top, null);
         panelGeometry.maximized = saved.maximized === true;
-        // 最大化态下存的 width/height 是整屏尺寸，还原时必须用 restore 里的原尺寸。
-        if (saved.restore && typeof saved.restore === 'object') {
-          panelGeometry.restore = {
-            left: Number(saved.restore.left), top: Number(saved.restore.top),
-            width: Number(saved.restore.width), height: Number(saved.restore.height),
-          };
-          if (panelGeometry.maximized) {
+        var restore = saved.restore;
+        if (restore && typeof restore === 'object') {
+          var restoreWidth = finiteOr(restore.width, 0);
+          var restoreHeight = finiteOr(restore.height, 0);
+          panelGeometry.restore = restoreWidth >= PANEL_MIN_WIDTH && restoreHeight >= PANEL_MIN_HEIGHT
+            ? {
+              left: finiteOr(restore.left, null),
+              top: finiteOr(restore.top, null),
+              width: restoreWidth,
+              height: restoreHeight,
+            }
+            : null;
+          // 最大化态下存的 width/height 是整屏尺寸，还原时必须用 restore 里的原尺寸。
+          if (panelGeometry.maximized && panelGeometry.restore) {
             panelGeometry.left = panelGeometry.restore.left;
             panelGeometry.top = panelGeometry.restore.top;
             panelGeometry.width = panelGeometry.restore.width;
@@ -14757,11 +14786,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function savePanelGeometry() {
       try {
+        var restore = panelGeometry.restore;
         window.localStorage.setItem(PANEL_GEOMETRY_KEY, JSON.stringify({
-          left: panelGeometry.left, top: panelGeometry.top,
-          width: panelGeometry.width, height: panelGeometry.height,
+          left: Math.round(finiteOr(panelGeometry.left, 0)),
+          top: Math.round(finiteOr(panelGeometry.top, 0)),
+          width: Math.round(finiteOr(panelGeometry.width, PANEL_DEFAULT_WIDTH)),
+          height: Math.round(finiteOr(panelGeometry.height, PANEL_DEFAULT_HEIGHT)),
           maximized: panelGeometry.maximized,
-          restore: panelGeometry.restore || null,
+          restore: restore ? {
+            left: Math.round(finiteOr(restore.left, 0)),
+            top: Math.round(finiteOr(restore.top, 0)),
+            width: Math.round(finiteOr(restore.width, PANEL_DEFAULT_WIDTH)),
+            height: Math.round(finiteOr(restore.height, PANEL_DEFAULT_HEIGHT)),
+          } : null,
         }));
       } catch (_) {}
     }
@@ -14790,6 +14827,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 至少保留 80px 在屏幕内，保证标题栏永远抓得到。
       panelGeometry.left = Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80));
       panelGeometry.top = Math.max(0, Math.min(panelGeometry.top, vh - 44));
+      // 还原目标也一并夹紧：存的时候窗口可能更大，直接照搬会把面板「还原」到屏幕外。
+      var restore = panelGeometry.restore;
+      if (restore) {
+        restore.width = Math.max(PANEL_MIN_WIDTH, Math.min(finiteOr(restore.width, width), vw));
+        restore.height = Math.max(PANEL_MIN_HEIGHT, Math.min(finiteOr(restore.height, height), vh));
+        restore.left = Math.max(-(restore.width - 80), Math.min(finiteOr(restore.left, 0), vw - 80));
+        restore.top = Math.max(0, Math.min(finiteOr(restore.top, 0), vh - 44));
+      }
     }
 
     function applyPanelGeometry() {
@@ -14812,6 +14857,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function togglePanelMaximize(force) {
+      // 切换前先把手势状态收干净：残留的 wbs-dragging 会让面板内所有元素
+      // pointer-events:none，连最大化按钮自己都点不动。
+      resetPanelGesture();
       var next = typeof force === 'boolean' ? force : !panelGeometry.maximized;
       if (next && !panelGeometry.maximized) {
         // 最大化前记下原尺寸，还原时恢复 —— 否则还原后尺寸会变成整屏，
@@ -14834,6 +14882,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       try { window.dispatchEvent(new Event('resize')); } catch (_) {}
     }
 
+    // 手势（拖拽/拉伸）的统一收尾。必须存在的原因：拖拽期间 .wbs-dragging 会把面板内
+    // 所有子元素设成 pointer-events:none，一旦 pointerup 丢失，用户看到的就是
+    // 「窗口黏在鼠标上 + 面板里点哪儿都没反应」，而且没有任何自救入口（连最大化按钮都点不动）。
+    function resetPanelGesture() {
+      panelDragState = null;
+      panelResizeState = null;
+      document.body.classList.remove('wbs-window-dragging');
+      var panel = root.querySelector('.wbs-panel');
+      if (panel) panel.classList.remove('wbs-dragging', 'wbs-resizing');
+    }
+
     function startPanelDrag(event) {
       if (panelGeometry.maximized) return;
       if (event.button !== undefined && event.button !== 0) return;
@@ -14842,6 +14901,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (target && target.closest && target.closest('button,input,select,textarea,a,[data-no-drag]')) return;
       var panel = root.querySelector('.wbs-panel');
       if (!panel) return;
+      // 上一轮手势没收尾时先清干净再开新的，避免两套状态互相覆盖。
+      if (panelResizeState) resetPanelGesture();
       var rect = panel.getBoundingClientRect();
       panelDragState = {
         pointerId: event.pointerId,
@@ -14862,6 +14923,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function movePanelDrag(event) {
       var drag = panelDragState;
       if (!drag || event.pointerId !== drag.pointerId) return;
+      // buttons === 0 说明鼠标其实早就松开了（pointerup 被吞、窗口失焦、拖出应用窗口），
+      // 这时候再跟手就表现为「窗口黏在鼠标上」，必须立刻收尾。
+      if (event.buttons === 0) { endPanelDrag(event); return; }
       var dx = event.clientX - drag.startX;
       var dy = event.clientY - drag.startY;
       if (!drag.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
@@ -14873,14 +14937,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function endPanelDrag(event) {
       var drag = panelDragState;
-      if (!drag || (event && event.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
+      if (!drag) return;
+      if (event && event.pointerId !== undefined && event.pointerId !== drag.pointerId) return;
       panelDragState = null;
-      document.body.classList.remove('wbs-window-dragging');
       var panel = root.querySelector('.wbs-panel');
       if (panel) {
         panel.classList.remove('wbs-dragging');
         try { panel.releasePointerCapture(drag.pointerId); } catch (_) {}
       }
+      // 拉伸还在进行时不要提前松开 user-select 保护。
+      if (!panelResizeState) document.body.classList.remove('wbs-window-dragging');
       if (drag.moved) savePanelGeometry();
     }
 
@@ -14892,10 +14958,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!direction) return;
       var panel = root.querySelector('.wbs-panel');
       if (!panel) return;
+      if (panelDragState) resetPanelGesture();
       var rect = panel.getBoundingClientRect();
       panelResizeState = {
         pointerId: event.pointerId,
         direction: direction,
+        handle: handle,
         startX: event.clientX,
         startY: event.clientY,
         originLeft: rect.left,
@@ -14913,6 +14981,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function movePanelResize(event) {
       var state = panelResizeState;
       if (!state || event.pointerId !== state.pointerId) return;
+      // 与拖拽同理：鼠标已松开还在收 pointermove 时立刻收尾，别让面板跟着鼠标变形。
+      if (event.buttons === 0) { endPanelResize(event); return; }
       var dx = event.clientX - state.startX;
       var dy = event.clientY - state.startY;
       var direction = state.direction;
@@ -14949,60 +15019,100 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function endPanelResize(event) {
       var state = panelResizeState;
-      if (!state || (event && event.pointerId !== undefined && event.pointerId !== state.pointerId)) return;
+      if (!state) return;
+      if (event && event.pointerId !== undefined && event.pointerId !== state.pointerId) return;
       panelResizeState = null;
-      document.body.classList.remove('wbs-window-dragging');
       var panel = root.querySelector('.wbs-panel');
       if (panel) panel.classList.remove('wbs-resizing');
+      if (state.handle) { try { state.handle.releasePointerCapture(state.pointerId); } catch (_) {} }
+      if (!panelDragState) document.body.classList.remove('wbs-window-dragging');
       savePanelGeometry();
     }
 
     function bindPanelWindowControls() {
       var panel = root.querySelector('.wbs-panel');
-      if (!panel || panel.dataset.windowBound === '1') return;
-      panel.dataset.windowBound = '1';
+      if (!panel) return;
+      // 面板 DOM 跨注入保留：上一轮注册的监听必须显式解绑。否则旧闭包（握着上一份
+      // panelGeometry）会和新闭包叠加，表现为「拖一下窗口就跳到别处」。
+      if (panel.__wbsWindowAbort) {
+        try { panel.__wbsWindowAbort.abort(); } catch (_) {}
+        panel.__wbsWindowAbort = null;
+      }
+      var controller = typeof AbortController === 'function' ? new AbortController() : null;
+      if (controller) {
+        panel.__wbsWindowAbort = controller;
+        registerDisposer(function () { try { controller.abort(); } catch (_) {} });
+      }
+      var signal = controller ? controller.signal : undefined;
+      var onElement = signal ? { signal: signal } : false;
+      // window 上的手势监听必须用捕获阶段，原因见下面 pointermove 处的注释。
+      var onWindow = signal ? { capture: true, signal: signal } : true;
+
       readPanelGeometry();
       applyPanelGeometry();
+      resetPanelGesture();
 
       var head = panel.querySelector('.wbs-head');
       if (head) {
-        head.addEventListener('pointerdown', startPanelDrag);
+        head.addEventListener('pointerdown', startPanelDrag, onElement);
         head.addEventListener('dblclick', function (event) {
           if (event.target && event.target.closest && event.target.closest('button,input,select,textarea,a')) return;
           togglePanelMaximize();
-        });
+        }, onElement);
       }
+      // 重新注入时旧手柄会残留在面板上（面板本身不重建），先清掉再建，避免叠成两套。
+      Array.prototype.slice.call(panel.querySelectorAll('.wbs-resize-handle')).forEach(function (node) {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      });
       ['e', 'w', 'n', 's', 'ne', 'nw', 'se', 'sw'].forEach(function (direction) {
         var handle = document.createElement('div');
         handle.className = 'wbs-resize-handle wbs-resize-' + direction;
         handle.setAttribute('data-resize', direction);
         handle.setAttribute('aria-hidden', 'true');
-        handle.addEventListener('pointerdown', startPanelResize);
+        handle.addEventListener('pointerdown', startPanelResize, onElement);
+        // 指针捕获到手柄后事件会重定向到这里，收尾挂在本元素上最可靠。
+        handle.addEventListener('pointerup', endPanelResize, onElement);
+        handle.addEventListener('pointercancel', endPanelResize, onElement);
+        handle.addEventListener('lostpointercapture', function (event) { endPanelResize(event); }, onElement);
         panel.appendChild(handle);
       });
-      listen(window, 'pointermove', function (event) {
+      // 拖拽时 setPointerCapture(panel)，收尾同样挂在捕获目标上。
+      panel.addEventListener('pointerup', endPanelDrag, onElement);
+      panel.addEventListener('pointercancel', endPanelDrag, onElement);
+      panel.addEventListener('lostpointercapture', function (event) { endPanelDrag(event); }, onElement);
+
+      // 关键：window 上的手势监听必须走「捕获阶段」。
+      // isolateHostEvents() 为了防点击穿透，在 .wbs-root 的冒泡阶段对 pointerup 做了
+      // stopPropagation —— 冒泡到 window 的 pointerup 根本不存在（实测事件流只有
+      // root-capture）。这三条原先挂在冒泡阶段，于是每次拖拽/拉伸都收不了尾：
+      // 面板跟着鼠标跑、面板内全部 pointer-events:none，用户看到的就是
+      // 「点放大后窗口黏在鼠标上、点哪儿都没反应」。
+      window.addEventListener('pointermove', function (event) {
         movePanelDrag(event);
         movePanelResize(event);
-      });
-      listen(window, 'pointerup', function (event) {
+      }, onWindow);
+      window.addEventListener('pointerup', function (event) {
         endPanelDrag(event);
         endPanelResize(event);
-      });
-      listen(window, 'pointercancel', function (event) {
+      }, onWindow);
+      window.addEventListener('pointercancel', function (event) {
         endPanelDrag(event);
         endPanelResize(event);
-      });
+      }, onWindow);
+      // 切到别的应用 / 窗口失焦时 pointerup 会彻底丢失，这里直接收尾兜底。
+      window.addEventListener('blur', resetPanelGesture, onWindow);
+
       // 窗口尺寸变化后重新夹紧，避免面板跑到屏幕外。
-      listen(window, 'resize', function () {
+      window.addEventListener('resize', function () {
         if (!state.open) return;
         applyPanelGeometry();
-      });
+      }, onElement);
       var maximizeBtn = panel.querySelector('[data-act="maximize"]');
       if (maximizeBtn) {
         maximizeBtn.addEventListener('click', function (event) {
           event.stopPropagation();
           togglePanelMaximize();
-        });
+        }, onElement);
       }
     }
     bindPanelWindowControls();

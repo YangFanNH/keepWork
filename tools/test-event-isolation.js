@@ -40,9 +40,11 @@ console.log('场景 1b：拖拽时不会选中宿主文本');
 {
   check('拖拽开始给 body 加类', /document\.body\.classList\.add\('wbs-window-dragging'\)/.test(inject));
   check('拖拽结束移除类', /document\.body\.classList\.remove\('wbs-window-dragging'\)/.test(inject));
-  check('拉伸也加/移除（两处 set 两处 remove）',
+  check('拉伸也加/移除（两处 set，收尾全部 remove）',
     (inject.match(/document\.body\.classList\.add\('wbs-window-dragging'\)/g) || []).length === 2
-    && (inject.match(/document\.body\.classList\.remove\('wbs-window-dragging'\)/g) || []).length === 2);
+    && (inject.match(/document\.body\.classList\.remove\('wbs-window-dragging'\)/g) || []).length >= 2
+    // 统一收尾也必须摘掉，否则手势异常结束时整个宿主页面都选不中文字
+    && /function resetPanelGesture[\s\S]{0,400}?classList\.remove\('wbs-window-dragging'\)/.test(inject));
   check('有对应样式禁用整页选中', /body\.wbs-window-dragging,body\.wbs-window-dragging \*\{user-select:none!important/.test(inject));
   check('setPointerCapture 失败不阻断', /try \{ panel\.setPointerCapture\(event\.pointerId\); \} catch \(_\) \{\}/.test(inject));
 }

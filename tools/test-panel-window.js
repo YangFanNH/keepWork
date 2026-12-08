@@ -1,6 +1,9 @@
 'use strict';
 // 验证面板窗口管理：拖拽移动 / 边缘拉伸 / 最大化 / 尺寸记忆，以及子弹窗不再被压小。
-// 用户反馈：面板只能钉在右下角、不能拉伸，子弹窗更小，完全不方便使用。
+// 用户反馈 1：面板只能钉在右下角、不能拉伸，子弹窗更小，完全不方便使用。
+// 用户反馈 2：点放大后窗口「黏在鼠标上」跟随移动，且点面板里任何地方都没反应 ——
+//   根因是 isolateHostEvents() 在 .wbs-root 冒泡阶段 stopPropagation(pointerup)，
+//   而收尾逻辑挂在 window 冒泡阶段，pointerup 永远到不了，手势状态永久残留。
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -31,13 +34,45 @@ console.log('场景 1：面板定位基准（fixed 相对视口）');
 
 console.log('场景 2：拖拽移动');
 {
-  check('标题栏绑定 pointerdown 拖拽', /head\.addEventListener\('pointerdown', startPanelDrag\)/.test(inject));
+  check('标题栏绑定 pointerdown 拖拽', /head\.addEventListener\('pointerdown', startPanelDrag/.test(inject));
   check('拖拽有 3px 阈值（避免点击被当成拖拽）', /Math\.abs\(dx\) < 3 && Math\.abs\(dy\) < 3/.test(inject));
   check('标题栏上的按钮不触发拖拽',
     /target\.closest\('button,input,select,textarea,a,\[data-no-drag\]'\)/.test(inject));
   check('最大化时禁止拖拽', /function startPanelDrag[\s\S]{0,200}?if \(panelGeometry\.maximized\) return;/.test(inject));
   check('拖拽结束保存几何', /if \(drag\.moved\) savePanelGeometry\(\)/.test(inject));
   check('标题栏光标为 move', /'\.wbs-panel \.wbs-head\{cursor:move/.test(inject));
+}
+
+console.log('场景 2b：手势必须能收尾（黏鼠标 / 面板点不动的根因）');
+{
+  // isolateHostEvents() 为了防点击穿透，在 .wbs-root 冒泡阶段对 pointerup 做了
+  // stopPropagation —— 冒泡到 window 的 pointerup 根本不存在。收尾挂冒泡阶段就
+  // 永远不执行：面板跟着鼠标跑，且 .wbs-dragging 让面板内全部 pointer-events:none。
+  check('window 上的手势监听走捕获阶段',
+    /var onWindow = signal \? \{ capture: true, signal: signal \} : true;/.test(inject)
+    && /window\.addEventListener\('pointerup', function \(event\) \{[\s\S]{0,200}?endPanelResize\(event\);[\s\S]{0,60}?\}, onWindow\)/.test(inject));
+  check('捕获目标（面板 / 手柄）上也收尾',
+    /panel\.addEventListener\('pointerup', endPanelDrag/.test(inject)
+    && /handle\.addEventListener\('pointerup', endPanelResize/.test(inject));
+  check('丢捕获时靠 lostpointercapture 收尾',
+    /lostpointercapture[\s\S]{0,120}?endPanelDrag\(event\)/.test(inject)
+    && /lostpointercapture[\s\S]{0,120}?endPanelResize\(event\)/.test(inject));
+  check('buttons===0 立即结束拖拽（鼠标其实早已松开）',
+    /if \(event\.buttons === 0\) \{ endPanelDrag\(event\); return; \}/.test(inject));
+  check('buttons===0 立即结束拉伸',
+    /if \(event\.buttons === 0\) \{ endPanelResize\(event\); return; \}/.test(inject));
+  check('窗口失焦兜底收尾', /window\.addEventListener\('blur', resetPanelGesture/.test(inject));
+  check('统一收尾会摘掉 wbs-dragging（指针事件不被锁死）',
+    /function resetPanelGesture[\s\S]{0,420}?classList\.remove\('wbs-dragging', 'wbs-resizing'\)/.test(inject));
+  check('最大化前清手势（否则最大化按钮自己都点不动）',
+    /function togglePanelMaximize[\s\S]{0,240}?resetPanelGesture\(\)/.test(inject));
+  check('关面板时清手势（body 的 user-select:none 不残留）',
+    /\} else \{[\s\S]{0,200}?resetPanelGesture\(\);/.test(inject));
+  check('重新注入不叠监听 / 不叠手柄',
+    /__wbsWindowAbort[\s\S]{0,260}?controller\.abort\(\)/.test(inject)
+    && /querySelectorAll\('\.wbs-resize-handle'\)/.test(inject));
+  check('不再用 dataset 做「已绑定」守卫（跨注入残留会静默失效）',
+    !/panel\.dataset\.windowBound/.test(inject));
 }
 
 console.log('场景 3：边缘与角落拉伸');
@@ -65,11 +100,22 @@ console.log('场景 4：最大化与还原');
 
 console.log('场景 5：尺寸记忆与越界保护');
 {
-  check('几何写入 localStorage', /PANEL_GEOMETRY_KEY = 'wbs\.panel\.geometry\.v1'/.test(inject) && /window\.localStorage\.setItem\(PANEL_GEOMETRY_KEY/.test(inject));
-  check('restore 一并持久化（重启后仍能还原）', /restore: panelGeometry\.restore \|\| null/.test(inject));
+  check('几何写入 localStorage', /PANEL_GEOMETRY_KEY = 'wbs\.panel\.geometry\.v2'/.test(inject) && /window\.localStorage\.setItem\(PANEL_GEOMETRY_KEY/.test(inject));
+  check('旧版脏几何直接丢弃（v1 → v2）',
+    /PANEL_GEOMETRY_KEY_LEGACY = 'wbs\.panel\.geometry\.v1'/.test(inject)
+    && /removeItem\(PANEL_GEOMETRY_KEY_LEGACY\)/.test(inject));
+  check('读盘先做 finite 校验（一个 NaN 就能让面板消失）',
+    /function finiteOr[\s\S]{0,320}?Number\.isFinite/.test(inject)
+    // null/'' 不能当 0：Number(null) === 0 会把面板钉到左上角
+    && /if \(value === null \|\| value === undefined \|\| value === ''\) return fallback;/.test(inject));
+  check('restore 一并持久化（重启后仍能还原）',
+    /restore: restore \? \{/.test(inject) && /maximized: panelGeometry\.maximized/.test(inject));
   check('读取时用 restore 覆盖整屏尺寸',
-    /if \(panelGeometry\.maximized\) \{[\s\S]{0,240}?panelGeometry\.width = panelGeometry\.restore\.width/.test(inject));
-  check('窗口缩小时重新夹紧', /listen\(window, 'resize'[\s\S]{0,160}?applyPanelGeometry\(\)/.test(inject));
+    /if \(panelGeometry\.maximized && panelGeometry\.restore\) \{[\s\S]{0,240}?panelGeometry\.width = panelGeometry\.restore\.width/.test(inject));
+  check('restore 也按当前视口夹紧（还原不会落到屏外）',
+    /var restore = panelGeometry\.restore;[\s\S]{0,400}?restore\.width = Math\.max\(PANEL_MIN_WIDTH/.test(inject));
+  check('窗口缩小时重新夹紧', /window\.addEventListener\('resize'[\s\S]{0,160}?applyPanelGeometry\(\)/.test(inject));
+  check('打开面板时按当前视口夹紧一次', /if \(panelGeometry\) applyPanelGeometry\(\)/.test(inject));
   check('至少保留 80px 在屏内（标题栏抓得到）',
     inject.includes('Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80))'));
   check('顶部不会拖出屏幕', inject.includes('Math.max(0, Math.min(panelGeometry.top, vh - 44))'));
