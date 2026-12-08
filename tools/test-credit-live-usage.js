@@ -20,7 +20,7 @@ function check(name, cond, detail) {
 
 let clock = 1796466000000;
 const live = createLiveCreditUsage({ ttlMs: 20 * 60 * 1000, now: () => clock });
-const UID = '4b5ee200-8b82-432d-95ea-bcceb6d95cb0';
+const UID = 'aaaaaaaa-0000-4000-8000-000000000001';
 const ledger = { date: '2026-12-05', used: 463.7, count: 15, synced: true };
 const conv = (requestTime, credit = 10) => ({ requestTime, credit, agentPurpose: 'conversation' });
 const topic = (requestTime) => ({ requestTime, credit: 0, agentPurpose: 'conversation_topic' });

@@ -23,7 +23,7 @@ function check(name, cond, detail) {
   else { fail += 1; console.log('  ❌', name, detail ? '— ' + detail : ''); }
 }
 
-const UID = 'a3ced5a1-1a2b-47ac-a52a-d086224adee7';
+const UID = 'aaaaaaaa-0000-4000-8000-000000000002';
 const HOST = 'https://usage.test';
 const DAY = '2026-12-07';
 const T_CONV = new Date(2026, 11, 7, 17, 18, 0).getTime();

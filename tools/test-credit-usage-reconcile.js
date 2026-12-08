@@ -83,7 +83,7 @@ function fakeFetch(list) {
   {
     const dbPath = path.join(os.tmpdir(), `wd-credit-usage-${process.pid}-${Date.now()}.db`);
     const store = createCreditUsageStore({ dbPath, profileId: 'workbuddy-cn' });
-    const uid = '4b5ee200-8b82-432d-95ea-bcceb6d95cb0';
+    const uid = 'aaaaaaaa-0000-4000-8000-000000000001';
     const record = {
       requestId: 'req-settle', requestTime: new Date(2026, 11, 5, 9, 27, 0).getTime(),
       usageDate: '2026-12-05', credit: 28.51, model: 'deepseek-v4.1-flash', client: 'WorkBuddy', agentPurpose: 'conversation',
