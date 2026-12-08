@@ -52,8 +52,8 @@ console.log('场景 3：前端探针只认「在写」，不认「在加载」')
   check('探针导出为 __wbsBusySessionIds', /window\.__wbsBusySessionIds = busySessionIdsProbe/.test(inject));
   check('只把 busy/blocked 记为在写', /cached\.writing = !!\(snapshot && \(snapshot\.busy \|\| snapshot\.blocked\)\)/.test(fn));
   check('hydrating 不计入 writing', /cached\.writing[^\n]*hydrating/.test(fn) === false);
-  check('虚拟化后台会话 15 秒内有记忆', /now - cached\.lastSeen < 15000/.test(fn));
-  check('多会话资源活跃也算在跑', /session\.resourceActive/.test(fn));
+  check('虚拟化后台会话有短暂记忆（5 秒）', /now - cached\.lastSeen < 5000/.test(fn));
+  check('不用 resourceActive 判在跑（句柄滞后会把已结束的会话当成在跑）', /session\.resourceActive/.test(fn) === false && /刻意不看 resourceActive/.test(fn));
   check('卸载时清理全局探针', /delete window\.__wbsBusySessionIds/.test(inject));
 }
 
@@ -83,6 +83,27 @@ console.log('场景 5：切换入口接上闸门');
   check('取消标记 cancelled，不当失败弹红字', /已取消切换：会话仍在运行/.test(send) && /busyCancelled\.cancelled = true/.test(send));
   check('重放有次数上限，不会无限循环', /if \(attempt > 6\) throw error;/.test(send));
   check('有英文文案', /'All sessions stopped\. You can switch now'/.test(inject));
+}
+
+console.log('场景 6：探针不再被「标题里带停止」的元素骗到');
+{
+  check('不再使用包含式 aria 匹配', /\[aria-label\*="停止"\]/.test(inject) === false);
+  check('只认精确的停止文案', /\[aria-label="停止"\],\[aria-label="停止生成"\]/.test(inject));
+  check('要求按钮在输入区内', /stopNode\.closest\('\.cr-input-toolbar'\)/.test(inject));
+  check('排除面板与文档卡节点', /stopNode\.closest\('#wbs-root, \.wbs-panel, \[id\^="wbs-"\]'\)/.test(inject));
+  check('后端做交叉校验：残留信号要有库里 working 或 90 秒内更新才作数',
+    /忽略界面残留的“在写”信号/.test(daemon) && /if \(status === 'working' \|\| fresh\) continue;/.test(daemon));
+  check('残留信号被丢弃时写日志', /\[switch\] 忽略界面残留的/.test(daemon));
+}
+
+console.log('场景 7：有兜底出口，误报不会把人锁死');
+{
+  const gate2 = inject.slice(inject.indexOf('function busyGateRender'), inject.indexOf('function busyGateRender') + 6000);
+  check('有「已全部停止但仍被拦住」按钮', /data-bg-force/.test(gate2) && /已全部停止但仍被拦住/.test(gate2));
+  check('两击确认，第一击只警告', /if \(!gate\.forceArmed\)/.test(gate2) && /再点一次确认/.test(inject));
+  check('4 秒不点自动撤销', /\}, 4000\);/.test(gate2));
+  check('强制放行有痕迹（console 警告）', /用户强制切换，已忽略界面信号/.test(gate2));
+  check('关闭闸门清理 force 定时器', /clearTimeout\(gate\.forceTimer\)/.test(inject));
 }
 
 console.log('');

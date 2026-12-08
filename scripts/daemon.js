@@ -4072,6 +4072,20 @@ async function listRunningSessions(uid) {
     if (now - at > recentMs) continue;
     ids.add(sessionId);
   }
+  // 交叉校验：界面说在写、但库里状态已经不是 working 且 90 秒内没有任何更新，
+  // 只可能是界面信号残留——例如 aria-label 里含「停止」的文档卡被旧选择器命中
+  // （2026-12-08 14:13 实测：标题带「停止」的文档卡让切号永久被拦）。
+  // 真实正在生成的会话至少刚写过用户消息，updated_at 必然是新的，且 status=working。
+  for (const sessionId of Array.from(ids)) {
+    const row = rowById.get(sessionId);
+    if (!row) continue; // 库里还没落行的新会话：保留，宁可拦也不误放
+    const status = String(row.status || '');
+    const at = Number(row.updated_at) || 0;
+    const fresh = !!at && now - at <= RUNNING_SESSION_RECENT_MS;
+    if (status === 'working' || fresh) continue;
+    ids.delete(sessionId);
+    log(`[switch] 忽略界面残留的“在写”信号 session=${sessionId} status=${status || 'unknown'} age=${at ? Math.round((now - at) / 1000) + 's' : 'unknown'}`);
+  }
   // 3) 探针报上来、库里状态已回声的会话：补一次标题查询，闸门要能显示名字。
   const missing = Array.from(ids).filter((sessionId) => !rowById.has(sessionId));
   if (missing.length) {
