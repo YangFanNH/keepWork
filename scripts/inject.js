@@ -2707,6 +2707,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '已检查': 'Checked', '实际写入': 'Written',
     '会话同步完成': 'Session sync complete', '会话同步完成，已保留分叉': 'Session sync complete with conflicts', '会话同步完成，部分项目失败': 'Session sync complete with some failures', '会话同步等待中': 'Session sync waiting', '正在同步会话': 'Syncing session', '会话同步失败': 'Session sync failed', '同步等待中': 'Sync waiting', '同步失败': 'Sync failed', '同步': 'Sync', '已同步': 'Synced', ' · 新同步': ' · Newly synced ', ' · 有': ' · ', ' 项需要留意': ' item(s) need attention', ' · 请稍后重试': ' · Try again later', '会话同步进度': 'Session sync progress', ' 个会话已分叉，已保留双方内容': ' session(s) were changed on both sides; neither side was overwritten', '其他账号': 'Other account', '同步完成': 'Sync complete', '同步完成，已保留分叉': 'Sync complete with conflicts', '同步完成，部分失败': 'Sync complete with some failures', '正在把已标记的会话同步到「': 'Syncing marked sessions to “', ' 个未变化会话': ' unchanged session(s)', '同步任务未完成，请稍后重试': 'Sync did not finish. Try again later',
     ' · 跳过': ' · Skipped', ' · 分叉': ' · Conflicts', '成功': 'Succeeded', '跳过': 'Skipped', '已跳过': 'Skipped', '部分失败': 'Partial failure', '分叉': 'Conflict', '处理中': 'Processing', '会话已分叉，已保留双方内容': 'Changed on both sides; neither side was overwritten', '部分文件失败': 'Some files failed', '当前任务未记录逐项明细。': 'No per-session details were recorded for this task.', '会话同步明细': 'Session sync details', '会话同步结果筛选': 'Filter session sync results', '当前分类没有会话。': 'No sessions in this category.', '正在把已标记的会话从「': 'Syncing marked sessions from “', '」同步到「': '” to “', '查看明细': 'View details', ' 个候选会话': ' candidate session(s)', ' 秒后自动关闭': ' seconds until automatic close',
+    '重试失败项': 'Retry failed items', '正在重试…': 'Retrying…', '窗口保持打开': 'Window stays open', '失败原因：': 'Reason: ', '处理建议：': 'What to do: ', '另有 ': ' (', ' 条不同原因）': ' other different reason(s))', '涉及 ': 'Affects ', ' 个会话：': ' session(s): ', ' 个会话失败': ' session(s) failed', ' 个会话没有同步成功，窗口不会自动关闭。': ' session(s) did not sync. This window will stay open.',
     '收录 GitHub 和 Gitee 公开仓库。参考 ': 'Public GitHub and Gitee repositories are indexed. See ', '。': '.', '克隆示例仓库：': 'Clone the example repository: ', '删除 ': 'Delete ', ' 目录中不需要的示例任务。': ' directory tasks you do not need.', '把你的自动化任务 JSON 放进 ': 'Put your automation task JSON in ', ' 目录。': ' directory.', '提交改动并推送到 GitHub 或 Gitee。': 'Commit and push changes to GitHub or Gitee.', '在仓库简介中加入关键词 ': 'Add the keyword ',
     '导出账号': 'Export accounts', '导入账号': 'Import accounts', '导出会话': 'Export sessions', '导入会话': 'Import sessions', '导出快捷短语': 'Export quick phrases', '导入快捷短语': 'Import quick phrases', '同步选中到其他账号': 'Sync selected to another account', '删除选中': 'Delete selected', '操作会话': 'Session actions', '连通测试': 'Test connection', '编辑模型': 'Edit model', '模型已保存': 'Model saved', '模型已启用': 'Model enabled', '模型已复制': 'Model copied', '模型配置已共用': 'Model configuration shared', '与 {name} 共用模型配置': 'Model configuration shared with {name}', '当前模型': 'Current model', '备选模型': 'Backup models', '模型加载失败：': 'Failed to load models: ', '保存模型失败：': 'Failed to save model: ', '删除当前模型失败：': 'Failed to delete current model: ', '启用模型失败：': 'Failed to enable model: ', '连通测试失败：': 'Connection test failed: ',
     '请选择壁纸文件夹': 'Choose a wallpaper folder', '壁纸模式': 'Wallpaper mode', '手动应用': 'Manual', '文件夹随机': 'Shuffle folder', '壁纸文件夹': 'Wallpaper folder', '选择或填写文件夹路径': 'Choose or enter a folder path', '选择文件夹': 'Choose folder', '切换间隔': 'Change every', '1 分钟': '1 minute', '3 分钟': '3 minutes', '5 分钟': '5 minutes', '10 分钟': '10 minutes', '30 分钟': '30 minutes', '1 小时': '1 hour', '自定义': 'Custom', '分钟': 'minutes', '自定义切换间隔（分钟）': 'Custom interval (minutes)', '立即换一张': 'Next wallpaper', '已暂停，恢复毛玻璃主题后继续': 'Paused until the frosted theme resumes', '当前：': 'Current: ', '等待应用壁纸': 'Waiting to apply wallpaper', '壁纸设置保存失败': 'Could not save wallpaper settings', '仅读取此文件夹内的 PNG / JPG / WebP，不复制或修改原文件；自动跳过超过 20MB 或 1600 万像素的图片。': 'Reads PNG / JPG / WebP from this folder without copying or modifying originals. Images over 20MB or 16 megapixels are skipped.',
@@ -19538,9 +19539,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         items.slice(0, 3).forEach(function (item) {
           var line = document.createElement('div');
           var label = String(item && item.label || '未命名会话');
+          // 失败行直接带原因：不用点开明细也能知道是哪条、为什么失败。
+          var reason = definition.key === 'failed' ? String(item && (item.error || item.warning) || '').trim() : '';
           line.className = 'wbs-session-copy-summary-line ' + definition.className;
-          line.textContent = label;
-          line.title = label;
+          line.textContent = reason ? label + ' · ' + reason : label;
+          line.title = reason ? label + '：' + reason : label;
           group.appendChild(line);
         });
         node.appendChild(group);
@@ -19703,6 +19706,115 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       node.style.top = Math.max(12, Math.min(window.innerHeight - node.offsetHeight - 12, anchorTop - node.offsetHeight - 12)) + 'px';
     }
 
+    // 失败要摊在浮层上，而不是「同步失败」四个字 + 5 秒后自动消失。
+    // 实测：一条会话因为「会话文件正在变化」失败，浮层只写「同步失败」，
+    // 5 秒后自己关掉，用户既不知道是哪条、也不知道为什么、更不知道怎么办。
+    // 这里把失败明细、首个原因、处理建议和重试入口都放进浮层。
+    function sessionCopyFailureGroups(job) {
+      return sessionCopyNoticeGroups(job).failed.filter(function (item) {
+        // 冲突有独立的「立即处理冲突」入口，不算同步失败。
+        return String(item && item.status || '') !== 'conflict';
+      });
+    }
+
+    function sessionCopyFailureReasons(list) {
+      var seen = {};
+      var reasons = [];
+      (list || []).forEach(function (item) {
+        var reason = String(item && (item.error || item.warning) || '').trim();
+        if (!reason || seen[reason]) return;
+        seen[reason] = true;
+        reasons.push(reason);
+      });
+      return reasons;
+    }
+
+    function sessionCopyFailureHint(reason) {
+      var text = String(reason || '');
+      if (/正在变化|正在写入|正在保存/.test(text)) {
+        return '该会话还在写入（WorkBuddy 正在保存或生成回复）。等几秒再点「重试失败项」；仍失败就先停掉这个会话再同步。';
+      }
+      if (/EBUSY|EPERM|EACCES|占用|权限|无法读取|无法写入/.test(text)) {
+        return '文件被占用或没有权限。关掉正在打开该会话的窗口后重试；若持续出现，检查杀毒软件或同步盘是否锁住了会话目录。';
+      }
+      if (/ENOSPC|空间不足|磁盘已满/.test(text)) {
+        return '磁盘空间不足。清理源账号或目标账号所在的磁盘后再重试。';
+      }
+      if (/ENOENT|不存在|缺失|已被删除/.test(text)) {
+        return '源会话文件已经不在了（可能已被删除或还没落盘）。确已删除可忽略；否则先打开一次该会话再重试。';
+      }
+      if (/分叉|冲突/.test(text)) {
+        return '这条会话两边都改过。先点「立即处理冲突」选定保留哪一份，再重试同步。';
+      }
+      return '点「重试失败项」再同步一次；仍失败就点「查看明细」看完整错误，把这段原因连同 daemon.log 一起反馈。';
+    }
+
+    function renderSessionCopyFailure(node, failures) {
+      var block = node.querySelector('.wbs-session-copy-reason');
+      if (!block) return;
+      block.textContent = '';
+      if (!failures.length) {
+        block.hidden = true;
+        return;
+      }
+      var reasons = sessionCopyFailureReasons(failures);
+      var primary = reasons[0] || '同步任务异常中断';
+      var reasonLine = document.createElement('div');
+      reasonLine.className = 'wbs-session-copy-reason-line';
+      reasonLine.textContent = '失败原因：' + primary + (reasons.length > 1 ? '（另有 ' + (reasons.length - 1) + ' 条不同原因）' : '');
+      block.appendChild(reasonLine);
+      var hintLine = document.createElement('div');
+      hintLine.className = 'wbs-session-copy-reason-line is-hint';
+      hintLine.textContent = '处理建议：' + sessionCopyFailureHint(primary);
+      block.appendChild(hintLine);
+      if (failures.length > 1) {
+        var names = failures.slice(0, 3).map(function (item) {
+          return String(item && item.label || '未命名会话');
+        }).join('、');
+        var scopeLine = document.createElement('div');
+        scopeLine.className = 'wbs-session-copy-reason-line is-hint';
+        scopeLine.textContent = '涉及 ' + failures.length + ' 个会话：' + names + (failures.length > 3 ? ' 等' : '');
+        block.appendChild(scopeLine);
+      }
+      block.hidden = false;
+    }
+
+    // 浮层上直接重试失败项：只重跑失败明细里的会话，不用再切一次账号。
+    function retrySessionCopyFailures() {
+      var notice = state.sessionCopyNotice;
+      if (!notice || !notice.job || notice.retryPending) return;
+      var job = notice.job;
+      var targetLabel = notice.targetLabel;
+      notice.retryPending = true;
+      var button = notice.node.querySelector('[data-session-copy-retry]');
+      if (button) {
+        button.disabled = true;
+        button.textContent = '正在重试…';
+      }
+      api('/api/sessions/auto-copy/retry', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: job.id }),
+      }).then(function (result) {
+        var next = result && result.job;
+        if (!next || !next.id) throw new Error('没有返回重试任务');
+        closeSessionCopyNotice();
+        renderSessionCopyNotice(next, targetLabel);
+        pollSessionCopyNotice(next.id, targetLabel);
+      }).catch(function (error) {
+        var current = state.sessionCopyNotice;
+        if (current) {
+          current.retryPending = false;
+          var again = current.node.querySelector('[data-session-copy-retry]');
+          if (again) {
+            again.disabled = false;
+            again.textContent = '重试失败项';
+          }
+        }
+        toast('重试失败: ' + ((error && error.message) || '未知错误'), true, root);
+      });
+    }
+
     function renderSessionCopyNotice(job, accountName) {
       if (!job) return;
       if (!state.sessionCopyNotice || state.sessionCopyNotice.jobId !== job.id) {
@@ -19712,11 +19824,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         node.setAttribute('role', 'status');
         node.setAttribute('aria-live', 'polite');
         node.innerHTML = '<div class="wbs-session-copy-head"><span class="wbs-session-copy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1v1"/></svg></span><strong class="wbs-session-copy-title">正在同步会话</strong><button type="button" class="wbs-session-copy-close" aria-label="关闭" title="关闭">×</button></div>' +
-          '<div class="wbs-session-copy-route"></div><div class="wbs-session-copy-track" role="progressbar" aria-label="会话同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="wbs-session-copy-fill"></span></div><div class="wbs-session-copy-transfer" title="同步数据量"></div><div class="wbs-session-copy-status"></div><div class="wbs-session-copy-summary"></div><div class="wbs-session-copy-actions" hidden><button type="button" class="wbs-session-copy-details-btn" data-session-copy-details>查看明细</button><span class="wbs-session-copy-countdown"></span></div><button type="button" class="wbs-session-copy-resolve" data-session-copy-resolve hidden>立即处理冲突</button>';
+          '<div class="wbs-session-copy-route"></div><div class="wbs-session-copy-track" role="progressbar" aria-label="会话同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="wbs-session-copy-fill"></span></div><div class="wbs-session-copy-transfer" title="同步数据量"></div><div class="wbs-session-copy-status"></div><div class="wbs-session-copy-reason" hidden></div><div class="wbs-session-copy-summary"></div><div class="wbs-session-copy-actions" hidden><button type="button" class="wbs-session-copy-details-btn" data-session-copy-details>查看明细</button><button type="button" class="wbs-session-copy-retry-btn" data-session-copy-retry hidden>重试失败项</button><span class="wbs-session-copy-countdown"></span></div><button type="button" class="wbs-session-copy-resolve" data-session-copy-resolve hidden>立即处理冲突</button>';
         document.body.appendChild(node);
-        state.sessionCopyNotice = { node: node, jobId: job.id, job: null, timer: null, countdownTimer: null, conflictTimer: null, conflictResolved: false, closeScheduled: false, place: placeSessionCopyNotice };
+        state.sessionCopyNotice = { node: node, jobId: job.id, job: null, timer: null, countdownTimer: null, conflictTimer: null, conflictResolved: false, closeScheduled: false, retryPending: false, place: placeSessionCopyNotice };
         node.querySelector('.wbs-session-copy-close').addEventListener('click', closeSessionCopyNotice);
         node.querySelector('[data-session-copy-details]').addEventListener('click', function () { showSessionCopyDetails(state.sessionCopyNotice && state.sessionCopyNotice.job); });
+        node.querySelector('[data-session-copy-retry]').addEventListener('click', retrySessionCopyFailures);
         node.querySelector('[data-session-copy-resolve]').addEventListener('click', function () {
           openSessionCopyConflictGate(state.sessionCopyNotice && state.sessionCopyNotice.job);
         });
@@ -19729,26 +19842,42 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var conflictCount = Math.max(0, Number(job.conflicts) || 0);
       // 冲突已处理：任务仍是冲突终态，但浮层要按「无冲突」收尾，不能永久挂着。
       if (notice.conflictResolved) conflictCount = 0;
+      // 失败项要一直留在浮层上：标题、原因、处理建议、重试入口都看它。
+      var failures = active ? [] : sessionCopyFailureGroups(job);
+      var failureCount = failures.length;
       var total = Math.max(0, Number(job.total) || 0);
       var processed = Math.min(total, Math.max(0, Number(job.processed) || 0));
       var percent = total ? Math.round(processed / total * 100) : (active ? 0 : 100);
       var title = job.status === 'queued' ? '同步等待中' : active ? '正在同步会话' :
         notice.conflictResolved ? '会话冲突已处理' :
-        job.status === 'done' ? '同步完成' : job.status === 'conflict' ? '同步发现 ' + conflictCount + ' 个会话冲突' : job.status === 'partial' ? '同步完成，部分失败' : '同步失败';
+        job.status === 'done' ? '同步完成' : job.status === 'conflict' ? '同步发现 ' + conflictCount + ' 个会话冲突' :
+        job.status === 'partial' ? (failureCount ? '同步完成，' + failureCount + ' 个会话失败' : '同步完成，部分失败') :
+        '同步失败';
       var sourceLabel = sessionCopyAccountLabel(job.sourceUid, job.sourceName);
       var targetLabel = accountName || sessionCopyAccountLabel(job.targetUid, job.targetName);
       notice.targetLabel = targetLabel;
       var status = active ? '正在把已标记的会话从「' + sourceLabel + '」同步到「' + targetLabel + '」' :
         notice.conflictResolved ? '两边内容已重新一致，窗口即将自动关闭。' :
         job.status === 'conflict' || conflictCount ? '这些会话在两个账号各自继续过。处理完才能继续切换账号或再次同步。' :
-        job.status === 'error' ? (job.error || '同步任务异常中断，请稍后重新同步') : '';
+        job.status === 'error' ? (job.error || '同步任务异常中断，请稍后重新同步') :
+        failureCount ? failureCount + ' 个会话没有同步成功，窗口不会自动关闭。' : '';
       node.className = 'wbs-session-copy-notice is-' + (notice.conflictResolved ? 'done' : String(job.status || 'running'));
       node.querySelector('.wbs-session-copy-title').textContent = title;
       node.querySelector('.wbs-session-copy-route').textContent = sourceLabel + ' → ' + targetLabel;
       node.querySelector('.wbs-session-copy-status').textContent = status;
-      node.querySelector('.wbs-session-copy-status').hidden = !active && job.status !== 'error' && !conflictCount && !notice.conflictResolved;
+      node.querySelector('.wbs-session-copy-status').hidden = !active && job.status !== 'error' && !conflictCount && !failureCount && !notice.conflictResolved;
+      renderSessionCopyFailure(node, failures);
       var resolveButton = node.querySelector('[data-session-copy-resolve]');
       if (resolveButton) resolveButton.hidden = active || !conflictCount;
+      var retryButton = node.querySelector('[data-session-copy-retry]');
+      if (retryButton) {
+        // 任务级失败没有具体失败会话，重试会被后端直接拒绝，改用文字指路。
+        retryButton.hidden = active || !failureCount || job.status === 'error' || !!notice.conflictResolved || !!notice.retryPending;
+        if (!retryButton.hidden && !notice.retryPending) {
+          retryButton.disabled = false;
+          retryButton.textContent = '重试失败项';
+        }
+      }
       var summary = node.querySelector('.wbs-session-copy-summary');
       var noticeGroups = null;
       if (active) {
@@ -19769,17 +19898,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       track.setAttribute('aria-valuetext', title + '，' + processed + '/' + total);
       node.querySelector('.wbs-session-copy-fill').style.width = percent + '%';
       placeSessionCopyNotice();
-      if (job.status === 'error') node.querySelector('.wbs-session-copy-countdown').textContent = '请查看明细';
+      var countdown = node.querySelector('.wbs-session-copy-countdown');
+      if (!active && (job.status === 'error' || failureCount) && !conflictCount && !notice.conflictResolved) {
+        // 失败绝不自动关闭：用户得有时间读完原因和处理建议。
+        countdown.textContent = '窗口保持打开';
+      }
       // 终态仍有冲突：每 4 秒回读后端一次，处理完自动收尾（见 markSessionCopyConflictResolved）。
       if (!active && conflictCount > 0) watchSessionCopyNoticeConflicts(notice);
-      // 有冲突时绝不自动关闭：冲突要一直可见，直到用户处理完。
-      if (!active && job.status !== 'error' && !conflictCount && !notice.closeScheduled) {
+      // 有冲突或有失败时绝不自动关闭：必须一直可见，直到用户处理完。
+      if (!active && job.status !== 'error' && !conflictCount && !failureCount && !notice.closeScheduled) {
         notice.closeScheduled = true;
         var copiedCount = Math.max(0, Number(job && job.copied) || 0);
         var failedCount = sessionCopyFailedItems(job) + (Number(job && job.conflicts) || 0);
         var countdownSeconds = notice.conflictResolved ? 3 : (copiedCount || failedCount ? 5 : 3);
         var remaining = countdownSeconds;
-        var countdown = node.querySelector('.wbs-session-copy-countdown');
         countdown.textContent = remaining + ' 秒后自动关闭';
         notice.countdownTimer = setInterval(function () {
           remaining--;
@@ -22325,6 +22457,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-session-copy-track{height:6px;overflow:hidden;border-radius:999px;background:var(--wb-bg-tertiary,#edf0f3);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wb-border-subtle,#dfe3e8) 65%,transparent)}',
     '.wbs-session-copy-fill{display:block;width:0;height:100%;border-radius:inherit;background:var(--wb-button-primary-bg,#1f1f1f);transition:width .25s ease}',
     '.wbs-session-copy-status{min-height:16px;margin-top:7px;color:var(--wb-color-text-secondary,#667085);font-size:10.5px;line-height:1.45;overflow-wrap:anywhere}',
+    '.wbs-session-copy-reason{margin-top:6px;padding:6px 8px;border-radius:8px;background:color-mix(in srgb,#c77a17 10%,transparent);color:#8a4b0c;font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}',
+    '.wbs-session-copy-reason[hidden]{display:none}',
+    '.wbs-session-copy-reason-line+.wbs-session-copy-reason-line{margin-top:3px}',
+    '.wbs-session-copy-reason-line.is-hint{color:var(--wb-color-text-secondary,#6b5440)}',
+    '.wbs-session-copy-retry-btn{min-height:26px;padding:4px 10px;border:1px solid color-mix(in srgb,#c77a17 45%,transparent);border-radius:7px;background:color-mix(in srgb,#c77a17 12%,transparent);color:#8a4b0c;font:inherit;font-size:10.5px;font-weight:600;cursor:pointer}',
+    '.wbs-session-copy-retry-btn:hover{background:color-mix(in srgb,#c77a17 20%,transparent)}',
+    '.wbs-session-copy-retry-btn:disabled{opacity:.6;cursor:wait}',
+    'html.cb-dark .wbs-session-copy-reason,html[data-theme="dark"] .wbs-session-copy-reason,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-reason{background:color-mix(in srgb,#c77a17 18%,transparent);color:#e4b36a}',
+    'html.cb-dark .wbs-session-copy-reason-line.is-hint,html[data-theme="dark"] .wbs-session-copy-reason-line.is-hint,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-reason-line.is-hint{color:#cdb08a}',
+    'html.cb-dark .wbs-session-copy-retry-btn,html[data-theme="dark"] .wbs-session-copy-retry-btn,body[data-vscode-theme-name*="dark" i] .wbs-session-copy-retry-btn{background:color-mix(in srgb,#c77a17 22%,transparent);border-color:color-mix(in srgb,#c77a17 50%,transparent);color:#e4b36a}',
     '.wbs-session-copy-transfer{margin-top:4px;color:var(--wb-color-text-secondary);font-size:9.5px;line-height:1.35;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}',
     '.wbs-session-copy-summary{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%;margin-top:3px;color:var(--wb-color-text-primary,#1f1f1f);font-size:10.5px;line-height:1.45}',
     '.wbs-session-copy-summary-group{display:flex;flex-direction:column;gap:1px;min-width:0}.wbs-session-copy-summary-label{align-self:flex-start;display:inline-flex;align-items:center;margin:3px 0 2px;padding:4px 9px;border-radius:999px;font-size:11px;font-weight:700;line-height:1.3}.wbs-session-copy-summary-group.is-copied .wbs-session-copy-summary-label{background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 14%,transparent);color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-session-copy-summary-group.is-failed .wbs-session-copy-summary-label{background:color-mix(in srgb,#c77a17 15%,transparent);color:#b05d18}.wbs-session-copy-summary-line{min-width:0;padding-left:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-session-copy-summary-line.is-copied{color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-session-copy-summary-line.is-failed{color:#b05d18}',

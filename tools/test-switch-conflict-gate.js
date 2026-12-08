@@ -76,7 +76,7 @@ console.log('场景 3：源码闸门不变量');
   check('前端只剩闸门内一处裸切换请求', bareSwitchCalls === 1, String(bareSwitchCalls));
   check('四个切换入口都走闸门', gateEntries >= 5, String(gateEntries));
   check('闸门有阻断式弹窗与「取消切换」', inject.includes('wbs-cg-mask') && inject.includes("data-cg-continue"));
-  check('同步任务发现冲突时不自动关闭', /!conflictCount && !notice\.closeScheduled/.test(inject));
+  check('同步任务发现冲突时不自动关闭', /!conflictCount && !failureCount && !notice\.closeScheduled/.test(inject));
 }
 
 console.log('场景 4：处理后不再自我复现（抑制机制）');

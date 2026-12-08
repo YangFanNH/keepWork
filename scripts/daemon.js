@@ -7248,9 +7248,14 @@ function runAutoCopyQueue() {
     });
 }
 
-function startAutoCopyJob(sourceUid, targetUid, plan, labels) {
+function startAutoCopyJob(sourceUid, targetUid, plan, labels, options) {
   const id = crypto.randomUUID();
   const accountLabels = labels && typeof labels === 'object' ? labels : {};
+  // 失败重试只跑指定会话：浮层上的「重试失败项」传回失败明细里的会话 id，
+  // 规划阶段把它们并入 requested 集合，即可跳过规则/脏标记的筛除。
+  const requestedIds = (options && Array.isArray(options.requestedIds) ? options.requestedIds : [])
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
   const job = {
     id,
     status: 'queued',
@@ -7278,6 +7283,7 @@ function startAutoCopyJob(sourceUid, targetUid, plan, labels) {
     copyStartedAt: null,
     startedAt: Date.now(),
     finishedAt: null,
+    retryOf: String((options && options.retryOf) || ''),
   };
   autoCopyJobs.set(id, job);
   const run = async () => {
@@ -7290,7 +7296,9 @@ function startAutoCopyJob(sourceUid, targetUid, plan, labels) {
     // A rapid switch chain may enqueue this job before the previous copy has
     // created the target rows. Re-plan after the queue reaches this job.
     job.copyStartedAt = Date.now();
-    job.plan = await buildAutoCopyPlan(sourceUid, targetUid, job.openSessionId ? [job.openSessionId] : []);
+    // 重试任务只重跑失败项；普通任务仍以「当前会话」为唯一聚焦项。
+    const planFocus = requestedIds.length ? requestedIds : (job.openSessionId ? [job.openSessionId] : []);
+    job.plan = await buildAutoCopyPlan(sourceUid, targetUid, planFocus);
     job.total = job.plan.length;
     if (job.openSessionId && !job.plan.some((row) => String(row && row.id || '') === job.openSessionId)) {
       job.openSessionTargetId = resolveAutoCopyTargetId(sourceUid, targetUid, job.openSessionId);
@@ -13917,6 +13925,36 @@ function handleApi(req, res) {
   if (req.method === 'GET' && p === '/api/sessions/auto-copy/status') {
     const job = autoCopyJobs.get(url.searchParams.get('id') || '');
     return job ? json(res, 200, { ok: true, job: publicAutoCopyJob(job) }) : json(res, 404, { ok: false, error: '自动复制任务不存在' });
+  }
+  // 重试失败项：POST /api/sessions/auto-copy/retry { id }
+  // 失败浮层不再自动关闭，用户看清原因后就在浮层上重试，不必重新切一次账号。
+  // 只重跑失败明细里的会话，已成功/已跳过的不会因为重试再写一遍。
+  if (req.method === 'POST' && p === '/api/sessions/auto-copy/retry') {
+    return readBody(req).then((body) => {
+      try {
+        const id = String((body && body.id) || '').trim();
+        const previous = autoCopyJobs.get(id);
+        if (!previous) return json(res, 404, { ok: false, error: '同步任务已过期，请到「会话」页重新同步' });
+        if (previous.status === 'queued' || previous.status === 'running') {
+          return json(res, 409, { ok: false, error: '同步仍在进行，请等当前任务结束' });
+        }
+        if (accountSwitchInProgress) return json(res, 409, { ok: false, error: '账号正在切换，请稍后重试' });
+        const failedIds = [];
+        for (const detail of Array.isArray(previous.details) ? previous.details : []) {
+          const status = String((detail && detail.status) || '');
+          const sessionId = String((detail && detail.id) || '');
+          if (sessionId && (status === 'failed' || status === 'partial')) failedIds.push(sessionId);
+        }
+        if (!failedIds.length) return json(res, 400, { ok: false, error: '这次任务没有可重试的失败项' });
+        const next = startAutoCopyJob(previous.sourceUid, previous.targetUid, [], {
+          sourceName: previous.sourceName, targetName: previous.targetName,
+        }, { requestedIds: failedIds, retryOf: previous.id });
+        log(`[sessions-auto-copy] 重试失败项 job=${next.id} 来源=${previous.id} 会话数=${failedIds.length}`);
+        return json(res, 200, { ok: true, job: publicAutoCopyJob(next) });
+      } catch (e) {
+        return json(res, 400, { ok: false, error: e.message });
+      }
+    });
   }
   // Old injected panels may still call this route. Never restore the former
   // baseline-clearing overwrite behavior, even with a stale UI.
