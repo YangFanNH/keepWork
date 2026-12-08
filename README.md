@@ -54,7 +54,8 @@ WorkBuddy 启动
 
 - 只连本机回环端口，不经过任何中转服务器
 - 账号凭据只在本机文件系统与内存中流转
-- 面板通过 `postMessage` + 本地 HTTP 与 daemon 通信，宿主侧不注册任何全局钩子
+- 面板通过 `postMessage` + 本地 HTTP 与 daemon 通信；注入侧只挂 `window.__wbs*` 命名空间的对象，
+  不改写宿主原生 API（不 patch `fetch` / `XMLHttpRequest` / DOM 原型）
 
 ---
 
