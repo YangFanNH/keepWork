@@ -14837,10 +14837,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var vw = Math.max(320, window.innerWidth || 1280);
       var vh = Math.max(320, window.innerHeight || 800);
       if (panelGeometry.maximized) {
+        // 最大化 = 铺满「宿主窗口栏以下的整个工作区」，而不是整个视口。
+        // 铺到 0 会把 WorkBuddy 的菜单 / 搜索 / 分享 / 最小化·最大化·关闭 全盖掉：
+        // 用户既点不到窗口按钮，也完全看不到宿主界面（实测反馈「最大化后看不到 WorkBuddy 一点」）。
+        var chromeBottom = Math.min(hostTopChromeBottom(), Math.max(0, vh - PANEL_MIN_HEIGHT));
         panelGeometry.left = 0;
-        panelGeometry.top = 0;
+        panelGeometry.top = chromeBottom;
         panelGeometry.width = vw;
-        panelGeometry.height = vh;
+        panelGeometry.height = Math.max(PANEL_MIN_HEIGHT, vh - chromeBottom);
         return;
       }
       panelGeometry.width = Math.max(PANEL_MIN_WIDTH, Math.min(panelGeometry.width, vw));
@@ -21315,7 +21319,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-panel .wbs-head{cursor:move;user-select:none;-webkit-user-select:none;touch-action:none}',
     '.wbs-panel.wbs-dragging,.wbs-panel.wbs-resizing{transition:none!important;user-select:none;-webkit-user-select:none}',
     '.wbs-panel.wbs-dragging *,.wbs-panel.wbs-resizing *{pointer-events:none}',
-    '.wbs-panel.wbs-maximized{border-radius:0;border:none;box-shadow:none}',
+    '.wbs-panel.wbs-maximized{border-radius:0;border:none;border-top:1px solid var(--wb-border-subtle,#e5e5e5);box-shadow:none}',
     '.wbs-panel.wbs-maximized .wbs-resize-handle{display:none}',
     '.wbs-head-actions{display:flex;align-items:center;gap:2px;flex:0 0 auto}',
     '.wbs-btn-icon{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;border:none;background:none;color:var(--wb-icon-tertiary,#999);cursor:pointer;padding:5px 6px;border-radius:6px;line-height:1}',
@@ -21361,7 +21365,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-pick-btn:hover{background:color-mix(in srgb,var(--wb-accent-blue,#4f86ff) 24%,transparent)}',
     '.wbs-btn-close{position:relative;z-index:1;border:none;background:none;color:var(--wb-icon-tertiary,#999);font-size:16px;cursor:pointer;padding:4px 6px;border-radius:6px;line-height:1}',
     '.wbs-btn-close:hover{color:var(--wb-color-text-primary,#1f1f1f);background:var(--wb-bg-hover,#f5f5f5)}',
-    '.wbs-body{overflow-y:auto;padding:10px 10px 6px;flex:1;min-height:0;height:calc(650px - 170px);max-height:none}',
+    // 面板高度由窗口几何独占管理（可拖拽/拉伸/最大化），body 只负责吃掉剩余空间。
+    // 这里早期写死过 height:calc(650px - 170px)，面板一旦拉高/最大化，
+    // 下方就会空出一大块（实测最大化后 body 只有 542px 高，下面 700px 全是空白）。
+    '.wbs-body{overflow-y:auto;padding:10px 10px 6px;flex:1;min-height:0;max-height:none}',
     /* 账号卡片：头像 + 信息 + 右侧操作 */
     '.wbs-card{display:block;position:relative;padding:10px 12px;border-radius:12px;margin-bottom:4px;transition:background .12s}',
     '.wbs-card:hover{background:var(--wb-bg-hover,#f7f8fa)}',
@@ -22367,8 +22374,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 主操作的交互色使用 WorkBuddy 正式 token；禁用态放在悬浮态之后，避免鼠标覆盖禁用颜色。
     ':is(.wbs-modal-btn.wbs-modal-ok,.wbs-account-note-footer .primary,.wbs-sess-bbtn.active,.wbs-sess-done,.wbs-acc-switch.armed,.wbs-token-stats-search,.wbs-growth-task-action,.wbs-auto-normal-actions .wbs-auto-pick-btn,.wbs-update-btn,.wbs-credit-rotation-switch,.wbs-auto-discovery-head-actions [data-auto-discovery-guide]):hover:not(:disabled){background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#2a2a2e));border-color:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#2a2a2e));color:var(--wb-button-primary-fg,#fff);opacity:1}',
     ':is(.wbs-modal-btn.wbs-modal-ok,.wbs-account-note-footer .primary,.wbs-sess-bbtn.active,.wbs-sess-done,.wbs-acc-switch.armed,.wbs-token-stats-search,.wbs-growth-task-action,.wbs-auto-normal-actions .wbs-auto-pick-btn,.wbs-update-btn,.wbs-credit-rotation-switch,.wbs-auto-discovery-head-actions [data-auto-discovery-guide]):disabled{background:var(--wb-button-primary-bg-disabled,color-mix(in srgb,var(--wb-button-primary-bg,#141416) 25%,transparent));border-color:var(--wb-button-primary-bg-disabled,color-mix(in srgb,var(--wb-button-primary-bg,#141416) 25%,transparent));color:var(--wb-button-primary-fg-disabled,var(--wb-button-primary-fg,#fff));opacity:1}',
-    /* body 高度：无底部功能区后最大化 */
-    '.wbs-body{max-height:calc(min(78vh,660px) - 118px)}',
+    /* body 高度交给 flex：面板可拉伸/最大化，不能再按 660px 封顶 */
+    '.wbs-body{max-height:none}',
     // 账号页填满面板剩余空间：少量账号时登录按钮靠底部，长列表仍在列表内滚动。
     '.wbs-body:has(>[data-pane="account"].active){max-height:none;overflow:hidden}',
   ].join('');

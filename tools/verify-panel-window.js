@@ -229,8 +229,17 @@ async function main() {
   await wait(500);
   const maximized = await snap();
   console.log(JSON.stringify(maximized));
-  check('最大化铺满窗口', maximized.maximized && maximized.left === 0 && maximized.top === 0
-    && maximized.width === maximized.vw && maximized.height === maximized.vh);
+  check('最大化铺满工作区（顶栏仍露出）', maximized.maximized && maximized.left === 0
+    && maximized.top === chromeBottom && maximized.width === maximized.vw
+    && maximized.height === maximized.vh - chromeBottom,
+    JSON.stringify({ l: maximized.left, t: maximized.top, w: maximized.width, h: maximized.height, chromeBottom: chromeBottom }));
+  check('最大化时窗口按钮仍命中宿主', (await evaluate(`(function () {
+    var box = document.querySelector('.workbuddy-window-controls');
+    if (!box) return true;
+    var r = box.getBoundingClientRect();
+    var el = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+    return !!(el && !el.closest('.wbs-root'));
+  })()`)) === true);
   check('最大化状态干净（没有 dragging 残留）', !maximized.dragging && !maximized.bodyLocked);
 
   console.log('\n--- 最大化后移动鼠标（不能再跟手）---');
@@ -239,8 +248,8 @@ async function main() {
     await wait(120);
   }
   const stillMax = await snap();
-  check('最大化后悬停不动', stillMax.left === 0 && stillMax.top === 0
-    && stillMax.width === stillMax.vw && stillMax.height === stillMax.vh,
+  check('最大化后悬停不动', stillMax.left === 0 && stillMax.top === chromeBottom
+    && stillMax.width === stillMax.vw && stillMax.height === stillMax.vh - chromeBottom,
     JSON.stringify({ l: stillMax.left, t: stillMax.top, w: stillMax.width, h: stillMax.height }));
 
   console.log('\n--- 还原 ---');

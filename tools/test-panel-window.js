@@ -96,6 +96,15 @@ console.log('场景 4：最大化与还原');
   check('还原时恢复原尺寸（不会变成整屏）',
     /if \(!next && panelGeometry\.restore\)[\s\S]{0,240}?panelGeometry\.width = panelGeometry\.restore\.width/.test(inject));
   check('还原时恢复原位置', /panelGeometry\.left = panelGeometry\.restore\.left/.test(inject));
+  // 最大化只铺满「窗口栏以下的工作区」：铺到 0 会把工作区外的宿主顶栏一起盖掉，
+  // 用户既点不到窗口按钮，也看不到 WorkBuddy 任何界面（实测反馈）。
+  check('最大化铺满工作区而不是整个视口（顶栏留出来）',
+    /if \(panelGeometry\.maximized\) \{[\s\S]{0,520}?panelGeometry\.top = chromeBottom;/.test(inject)
+    && /panelGeometry\.height = Math\.max\(PANEL_MIN_HEIGHT, vh - chromeBottom\)/.test(inject));
+  check('窗口太矮时最大化仍留出最小高度',
+    /Math\.min\(hostTopChromeBottom\(\), Math\.max\(0, vh - PANEL_MIN_HEIGHT\)\)/.test(inject));
+  check('最大化时有一条分隔线（贴住顶栏不糊在一起）',
+    /\.wbs-panel\.wbs-maximized\{border-radius:0;border:none;border-top:1px solid/.test(inject));
 }
 
 console.log('场景 5：尺寸记忆与越界保护');
@@ -157,6 +166,16 @@ console.log('场景 6：子弹窗不再被压小');
   check('具体弹窗宽度改为跟随面板（不再用 vw 超出面板）',
     !/'\.wbs-bk-dialog\{width:min\(820px,94vw\)/.test(inject)
     && /'\.wbs-bk-dialog\{width:min\(820px,100%\)/.test(inject));
+}
+
+console.log('场景 7：面板拉高时内容区要跟着铺满');
+{
+  // 面板高度由窗口几何独占管理，body 只负责吃掉剩余空间。
+  // 早期写死 height:calc(650px - 170px) + max-height:calc(min(78vh,660px)-118px)，
+  // 面板一拉高/最大化，下面就会空出一大块（实测最大化后 body 只有 542px，下面 700px 全空白）。
+  check('body 不再写死高度', !/\.wbs-body\{[^']*height:calc\(650px - 170px\)/.test(inject));
+  check('body 不再按 660px 封顶', !/\.wbs-body\{[^']*max-height:calc\(min\(78vh,660px\)/.test(inject));
+  check('body 用 flex 吃掉剩余高度', /\.wbs-body\{[^']*flex:1;min-height:0;max-height:none/.test(inject));
 }
 
 console.log('');
