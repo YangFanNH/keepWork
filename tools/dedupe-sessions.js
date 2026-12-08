@@ -6,9 +6,10 @@
 const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
+const local = require('./lib/local');
 
-const DATA = 'C:/Users/<user>/AppData/Roaming/keepWork';
-const DB = 'C:/Users/<user>/.workbuddy/workbuddy.db';
+const DATA = local.dataDir();
+const DB = local.dbPath();
 const APPLY = process.argv.includes('--apply');
 
 const metaFile = path.join(DATA, 'meta.json');
@@ -17,7 +18,7 @@ const ac = meta.autoCopy || {};
 const sessions = ac.sessions || {};
 
 function findTranscript(id) {
-  const root = 'C:/Users/<user>/.workbuddy/projects';
+  const root = local.projectsDir();
   try {
     for (const dir of fs.readdirSync(root)) {
       const p = path.join(root, dir, id + '.jsonl');

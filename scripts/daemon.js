@@ -12904,7 +12904,7 @@ function handleApi(req, res) {
         if (!tk) return json(res, 400, { ok: false, error: '备份中无 accessToken' });
         // 每个账号都能用自己的 accessToken 读自己的用量（实测非当前账号同样可查）。
         // 以前只同步当前账号，其它账号卡片会一直停在切走时的旧值：
-        // 2026-12-05 实测 a3ced5a1 卡片 83.35，官方实际 197.46。
+        // 2026-12-05 实测非当前账号卡片 83.35，官方实际 197.46。
         const usagePromise = syncCurrentCreditUsage(uid, tk, { force: true })
           .then((value) => ({ synced: true, value }))
           .catch((error) => {

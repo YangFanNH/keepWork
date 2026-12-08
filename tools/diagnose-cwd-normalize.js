@@ -2,9 +2,10 @@
 'use strict';
 // 只读诊断：路径写法（正/反斜杠）是否造成「分组看起来不一致」。
 const { DatabaseSync } = require('node:sqlite');
-const db = new DatabaseSync('C:/Users/<user>/.workbuddy/workbuddy.db', { readOnly: true });
-const A = '4b5ee200-8b82-432d-95ea-bcceb6d95cb0';
-const B = 'a3ced5a1-1a2b-47ac-a52a-d086224adee7';
+const local = require('./lib/local');
+
+const db = new DatabaseSync(local.dbPath(), { readOnly: true });
+const { a: A, b: B } = local.pickAccounts();
 
 const norm = (cwd) => String(cwd || '').replace(/\\/g, '/').replace(/\/+$/, '').trim().toLowerCase() || '(未指定空间)';
 

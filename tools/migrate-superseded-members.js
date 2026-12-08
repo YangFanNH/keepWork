@@ -4,8 +4,9 @@
 // 默认 dry-run；--apply 才写盘。备份原 meta.json。
 const fs = require('fs');
 const path = require('path');
+const local = require('./lib/local');
 
-const DATA = 'C:/Users/<user>/AppData/Roaming/keepWork';
+const DATA = local.dataDir();
 const APPLY = process.argv.includes('--apply');
 const metaFile = path.join(DATA, 'meta.json');
 

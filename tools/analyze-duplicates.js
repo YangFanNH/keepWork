@@ -2,9 +2,9 @@
 // 分析 meta.json 中同一 lineage+uid 下的重复物理会话，判定保留哪一个更完整。
 const fs = require('fs');
 const path = require('path');
+const local = require('./lib/local');
 
-const DATA = 'C:/Users/<user>/AppData/Roaming/keepWork';
-const WB = 'C:/Users/<user>/.workbuddy';
+const DATA = local.dataDir();
 
 const meta = JSON.parse(fs.readFileSync(path.join(DATA, 'meta.json'), 'utf8'));
 const ac = meta.autoCopy || {};
@@ -27,7 +27,7 @@ for (const [lineageId, lineage] of Object.entries(sessions)) {
 
 // 定位 transcript 文件
 function findTranscript(id) {
-  const root = path.join(WB, 'projects');
+  const root = local.projectsDir();
   let found = null;
   try {
     for (const dir of fs.readdirSync(root)) {

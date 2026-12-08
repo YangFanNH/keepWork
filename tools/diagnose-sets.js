@@ -4,17 +4,16 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
+const local = require('./lib/local');
 
-const DB = 'C:/Users/<user>/.workbuddy/workbuddy.db';
-const META = 'C:/Users/<user>/AppData/Roaming/keepWork/meta.json';
+const DB = local.dbPath();
+const META = local.metaPath();
 const db = new DatabaseSync(DB, { readOnly: true });
 const q = (sql, ...a) => db.prepare(sql).all(...a);
 
-const A = '4b5ee200-8b82-432d-95ea-bcceb6d95cb0';
-const B = 'a3ced5a1-1a2b-47ac-a52a-d086224adee7';
-
 const meta = JSON.parse(fs.readFileSync(META, 'utf8'));
 const ac = meta.autoCopy;
+const { a: A, b: B } = local.pickAccounts(meta);
 
 // 建立 sessionId -> lineage 映射
 const idToLineage = new Map();
