@@ -558,8 +558,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.81：在共享目标分支加入视频壁纸及失败重试、主题路径边界修复。
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
 // 1.2.86：积分段显示领取时间（资源接口 CreateTime），用量统计新增「获取」曲线与差额对照。
-const DAEMON_VERSION = '1.2.23';
-const DAEMON_BUILD_ID = 'release-1.2.23-sidebar-indexed-sessions';
+// 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
+const DAEMON_VERSION = '1.3.0';
+const DAEMON_BUILD_ID = 'release-1.3.0-repo-ready';
 const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({

@@ -1,0 +1,70 @@
+# AGENTS.md — 给 AI 协作者的项目速览
+
+> 面向在本仓库里改代码的 AI / 新同学。人类开发规范见 `CONTRIBUTING.md`，
+> 工程现场记录见 `docs/README.md`。**改动前先读这一页，能避开九成返工。**
+
+## 一句话
+
+keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本机回环 CDP 端口，
+把面板注入宿主渲染进程，做多账号、会话同步、额度看板。**不改官方安装包。**
+
+## 不可破坏的三条硬约束
+
+1. **`scripts/inject.js` 必须是 CRLF**，且是压缩过的单行代码。它是按字节校验后注入的，
+   行尾被改成 LF 会导致注入内容校验失败。`.gitattributes` 已设 `-text`，编辑器也要保持 CRLF。
+2. **改任何东西都要升版本号**（`node tools/bump-version.js x.y.z`）。
+   `scripts/daemon.js` 的 `DAEMON_VERSION` 是唯一真源，六个平台构建脚本都从它 grep。
+3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
+   `node tools/verify-sources.js`（49 项不变量）、`node tools/run-tests.js`（20 套回归）。
+
+## 常用命令
+
+```bash
+npm run check      # 语法 + 版本号 + 源码不变量
+npm test           # 20 套回归（约 3 秒）
+npm run ci         # 上面两个都跑
+
+node tools/bump-version.js 1.3.1        # 升版本（同步 4 个文件）
+node tools/check-version.js             # 校验版本一致
+
+node --experimental-sqlite tools/diagnose-account-diff.js   # 两账号差异（只读）
+node --experimental-sqlite tools/diagnose-conflicts.js      # 冲突血缘两侧（只读）
+node tools/verify-sources.js --json                         # 机器可读的不变量结果
+```
+
+## 代码地图（按「要改什么」找）
+
+| 想改 | 去哪 | 注意 |
+|------|------|------|
+| 面板 UI / 交互 | `scripts/inject.js` | 1.5 MB 压缩代码，CRLF；改完跑 `test-session-panel-ux` / `test-panel-window` |
+| HTTP API | `scripts/daemon.js` 里的 `req.url` 分发 | API 契约在 `inject.js` 与 `tools/test-*.js` 里都有断言 |
+| 会话内容同步 | `session-sync.js` + `session-sync-cache.js` | 指纹比较的语义见 `test-artifact-index-semantics` |
+| 分组 | `session-space-sync.js` | 三向合并，缺 base 时的规则要守住 |
+| 删除/归档/未读 | `session-lifecycle-sync.js` + `session-delete-backup.js` | 真删除前必须备份 |
+| 分叉 | `session-divergence.js` + `daemon.js` 的抑制表 | 处理完必须落抑制，否则「处理完还显示冲突」 |
+| 额度/积分 | `credit-*.js` + `credit-usage-store.js` | 账本按天全量结算，别改成增量叠加 |
+| 账号/凭据 | `lib.js` | 版本化布局、ACL、lineage 互斥都在这 |
+| 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
+
+## 数据在哪（不在仓库里）
+
+- 应用数据：Windows `%APPDATA%\keepWork`（`meta.json`、日志、分叉登记簿 `session-diverged.json`）
+- 宿主数据：`%USERPROFILE%\.workbuddy`（`workbuddy.db`、`projects/`）
+- 诊断工具统一用 `tools/lib/local.js` 解析，支持 `--data` / `--wb` / `--db` 覆盖，
+  **不要把绝对路径写回代码**。
+
+## 改动的思维模型
+
+- **同步是双向的**：任何「某字段不同步」的修复，都要问「反方向会不会被覆盖」。
+  现有做法是三向基线（base/ours/theirs），没有基线时选保守值（如 `is_playground` 按非任务）。
+- **冲突 ≠ 差异**：时间戳、内嵌会话 id、锁文件、路径正反斜杠都会造成假冲突，
+  比较前必须归一化（`canonicalArtifactIndex`、`normalizeWsKey`）。
+- **前端判定不要用 `aria-label` 包含匹配**：文档标题里出现「停止」就会让「生成中」永久为真。
+- **官方更新会整包覆盖 `scripts/`**：修完顺手往 `tools/verify-sources.js` 的 `RULES` 里加一条特征，
+  否则下次更新静默丢掉这处修复。
+
+
+## 提交
+
+约定式提交 + 中文正文，正文写「为什么」。一次提交只做一件事。
+改完结构顺手更新 `docs/`（新建 `主题-YYYYMMDD.md` 并挂到索引），架构变了再同步本文件。

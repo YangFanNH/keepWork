@@ -1,9 +1,11 @@
 #!/bin/sh
 # keepWork pre-commit 钩子
 #
-# 提交前自动做两件事：
+# 提交前自动做四件事：
 #   1. node --check 所有本次暂存的 scripts/*.js（语法）
-#   2. node tools/verify-sources.js（9 条源码不变量）
+#   2. node tools/check-version.js（版本号四处一致）
+#   3. node tools/verify-sources.js（49 条源码不变量）
+#   4. 两套核心回归（同步缓存淘汰、lineage 互斥）
 #
 # 由 `git config core.hooksPath tools/hooks` 启用，钩子随仓库分发。
 # 临时跳过：git commit --no-verify
@@ -14,6 +16,7 @@ ROOT=$(git rev-parse --show-toplevel) || exit 1
 cd "$ROOT" || exit 1
 
 fail=0
+tmp=$(mktemp 2>/dev/null || echo /tmp/wd-precommit-$$)
 
 # ---------- 1. 语法检查 ----------
 staged_js=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^scripts/.*\.js$')
@@ -22,18 +25,27 @@ if [ -n "$staged_js" ]; then
   echo "[pre-commit] node --check"
   for f in $staged_js; do
     [ -f "$f" ] || continue
-    if node --check "$f" 2>/tmp/wd-precommit-$$.err; then
+    if node --check "$f" 2>"$tmp.err"; then
       echo "  ok    $f"
     else
       echo "  FAIL  $f"
-      sed 's/^/        /' /tmp/wd-precommit-$$.err
+      sed 's/^/        /' "$tmp.err"
       fail=1
     fi
   done
-  rm -f /tmp/wd-precommit-$$.err
+  rm -f "$tmp.err"
 fi
 
-# ---------- 2. 源码不变量 ----------
+# ---------- 2. 版本号一致性 ----------
+if [ "$fail" -eq 0 ]; then
+  echo "[pre-commit] check-version"
+  if ! node tools/check-version.js; then
+    echo "[pre-commit] 版本号不一致 —— 用 node tools/bump-version.js <x.y.z> 统一升级"
+    fail=1
+  fi
+fi
+
+# ---------- 3. 源码不变量 ----------
 if [ "$fail" -eq 0 ]; then
   echo "[pre-commit] verify-sources"
   if ! node tools/verify-sources.js; then
@@ -42,21 +54,33 @@ if [ "$fail" -eq 0 ]; then
   fi
 fi
 
-# ---------- 3. 回归测试 ----------
+# ---------- 4. 回归测试 ----------
 if [ "$fail" -eq 0 ]; then
   echo "[pre-commit] 回归测试"
   for t in tools/test-session-sync-cache.js tools/test-lineage-exclusivity.js; do
     [ -f "$t" ] || continue
-    if node "$t" > /tmp/wd-precommit-$$.test 2>&1; then
-      tail -1 /tmp/wd-precommit-$$.test | sed 's/^/  /'
+    if node "$t" > "$tmp.test" 2>&1; then
+      tail -1 "$tmp.test" | sed 's/^/  /'
     else
-      sed 's/^/  /' /tmp/wd-precommit-$$.test
+      sed 's/^/  /' "$tmp.test"
       echo "  FAIL  $t"
       fail=1
     fi
   done
-  rm -f /tmp/wd-precommit-$$.test
+  rm -f "$tmp.test"
 fi
+
+# ---------- 提醒：改了本体代码却没升版本号 ----------
+if [ "$fail" -eq 0 ] && [ -n "$staged_js" ]; then
+  current=$(sed -n "s/^const DAEMON_VERSION = '\([^']*\)';/\1/p" scripts/daemon.js | head -1)
+  committed=$(git show HEAD:scripts/daemon.js 2>/dev/null | sed -n "s/^const DAEMON_VERSION = '\([^']*\)';/\1/p" | head -1)
+  if [ -n "$current" ] && [ "$current" = "$committed" ]; then
+    echo "[pre-commit] 提醒：本次改了 scripts/ 但版本号仍是 $current"
+    echo "             发布前记得 node tools/bump-version.js <x.y.z> 并补 CHANGELOG"
+  fi
+fi
+
+rm -f "$tmp"
 
 if [ "$fail" -ne 0 ]; then
   echo "[pre-commit] 提交已阻止"

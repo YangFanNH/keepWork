@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+# 只读权限：CI 不发布、不改仓库
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 校验 + 回归
+    # 测试与源码不变量基于 Windows 路径语义（大小写、反斜杠、ACL），
+    # 在 Windows runner 上跑才和开发机一致。
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: 报表环境
+        run: |
+          node -v
+          npm -v
+
+      - name: 语法检查
+        run: node tools/check-syntax.js
+
+      - name: 版本号一致性
+        run: node tools/check-version.js
+
+      - name: 源码不变量
+        run: node tools/verify-sources.js
+
+      - name: 回归测试
+        run: node tools/run-tests.js
+
+      - name: 仓库卫生（禁止入库的二进制与超大文件）
+        shell: bash
+        run: |
+          set -e
+          bad=$(git ls-files | grep -Ei '\.(exe|dat|ico|log|pid|dmg|deb|zip)$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::这些文件不应入库（二进制/构建产物）："
+            echo "$bad"
+            exit 1
+          fi
+          too_big=$(git ls-files | while read -r f; do
+            [ -f "$f" ] || continue
+            size=$(wc -c < "$f")
+            if [ "$size" -gt 3145728 ]; then echo "$size $f"; fi
+          done)
+          if [ -n "$too_big" ]; then
+            echo "::error::单个文件超过 3 MB，请用发行包或 LFS："
+            echo "$too_big"
+            exit 1
+          fi
+          echo "仓库卫生检查通过"

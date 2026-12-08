@@ -1,0 +1,27 @@
+# 统一编辑器行为，避免「谁保存谁改行尾」把 diff 搅乱
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+# 中文文档里行尾双空格是硬换行，保留
+trim_trailing_whitespace = false
+
+# 面板 UI 是 CRLF 的压缩代码，改了行尾宿主注入就会按字节校验失败
+[scripts/inject.js]
+end_of_line = crlf
+
+[*.{ps1,psm1,cmd,bat}]
+end_of_line = crlf
+
+[*.go]
+indent_style = tab
+
+[*.{yml,yaml,json}]
+indent_size = 2

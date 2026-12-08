@@ -1,0 +1,39 @@
+name: 功能建议
+description: 想要面板、同步或自动化支持某个能力
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的问题是
+      description: 先说场景，再说方案
+      placeholder: 我经常要在三个账号之间对齐同一个会话，现在每次都要手动点…
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想怎么解决
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      multiple: true
+      options:
+        - 面板 UI
+        - 会话同步
+        - 分组 / 最近
+        - 额度 / 积分
+        - 账号切换
+        - 自动化
+        - 安装 / 更新
+        - 其他
+
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 考虑过的替代方案（可选）
