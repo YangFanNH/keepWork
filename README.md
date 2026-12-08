@@ -46,6 +46,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 会话同步卡在假冲突（锁文件 / 产物索引落后） | `session-sync.js`、`daemon.js` | 已内联 |
 | 真分叉登记与处理（保留其一 / 融合 / 都保留并改名） | `session-divergence.js`、`session-sync.js`、`daemon.js`、`inject.js` | 已内联 |
 | 切换账号遇到分叉：阻断式提示，处理完才放行 | `session-divergence.js`、`daemon.js`、`inject.js` | 已内联 |
+| 冲突处理完同步浮层不关闭（`conflicts` 是同步瞬间快照） | `inject.js`（回读后端 + 收尾倒计时）、`daemon.js`（历史任务冲突归零） | 已内联（处理完 3 秒自动关闭，不再挡住自动化切换） |
 | 列表刷新「假确认」（ensureList 恒返回 undefined） | `daemon.js` `refreshWorkBuddySessionList` | 已内联 |
 | 今日已使用偏低（官方二次结算后 credit 不回写） | `credit-request-usage.js`、`daemon.js` | 已内联 |
 | 非当前账号的今日用量永不同步 | `daemon.js` `/api/credits` | 已内联 |
@@ -79,7 +80,7 @@ node --check scripts/lib.js
 node tools/verify-sources.js
 node tools/test-lineage-exclusivity.js    # 21 项回归
 node tools/test-credit-grants.js          # 18 项回归（积分获取曲线）
-node tools/test-switch-conflict-gate.js   # 31 项回归（切号冲突闸门 + 处理后抑制）
+node tools/test-switch-conflict-gate.js   # 38 项回归（切号冲突闸门 + 处理后抑制 + 浮层收尾）
 node tools/test-space-merge.js            # 32 项回归（分组三向合并 + 面板分组键归一化）
 node tools/test-session-lifecycle.js      # 30 项回归（删除/归档/未读 + 删除备份）
 node tools/test-delete-backup-panel.js    # 26 项回归（删除备份面板）

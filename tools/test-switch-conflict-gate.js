@@ -110,6 +110,30 @@ console.log('场景 4：处理后不再自我复现（抑制机制）');
     /无法处理：这两个会话中有一个正在生成内容/.test(daemon));
 }
 
+console.log('场景 5：冲突处理完后同步浮层自动收尾');
+{
+  const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
+  const inject = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
+
+  // 根因：浮层上的 conflicts 是同步完成那一刻的快照。冲突处理完之后没有任何回调，
+  // 浮层就一直挂着「同步发现 N 个会话冲突」不关闭（实测：闸门里处理完仍常驻）。
+  check('有冲突收尾函数（标题改「已处理」并倒计时关闭）',
+    /function markSessionCopyConflictResolved\(jobId\)/.test(inject));
+  check('闸门全部处理完会通知浮层收尾',
+    /if \(proceed\) markSessionCopyConflictResolved\(job && job\.id\)/.test(inject));
+  check('浮层定期回读后端，分叉清空即收尾',
+    /function watchSessionCopyNoticeConflicts\(notice\)[\s\S]{0,1200}?\/api\/sessions\/diverged/.test(inject));
+  check('收尾后按「无冲突」走自动关闭（3 秒）',
+    /notice\.conflictResolved \? 3 : \(copiedCount \|\| failedCount \? 5 : 3\)/.test(inject));
+  check('后端处理分叉后回填历史任务冲突数',
+    /async function reconcileAutoCopyJobConflicts\(\)/.test(daemon) &&
+    /await reconcileAutoCopyJobConflicts\(\);/.test(daemon));
+  check('历史任务冲突归零时回退 status，避免继续挡住切换',
+    /if \(job\.status === 'conflict'\) job\.status = \(job\.failed \|\| job\.partial\) \? 'partial' : 'done';/.test(daemon));
+  check('归零后刷新自动化切换的失败屏障',
+    /冲突已处理，历史任务不再计入冲突[\s\S]{0,300}?recordAccountSyncResult\(job\);/.test(daemon));
+}
+
 console.log('');
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);

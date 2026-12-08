@@ -19463,6 +19463,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!notice) return;
       if (notice.timer) clearTimeout(notice.timer);
       if (notice.countdownTimer) clearInterval(notice.countdownTimer);
+      if (notice.conflictTimer) clearInterval(notice.conflictTimer);
       if (notice.place) window.removeEventListener('resize', notice.place);
       if (notice.node && notice.node.parentNode) notice.node.remove();
       state.sessionCopyNotice = null;
@@ -19638,6 +19639,51 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return fallbackName || (key ? '账号 ' + key.slice(0, 6) : '账号');
     }
 
+    // 浮层上的冲突数是「同步完成那一刻」的快照。冲突被处理掉之后没有人回调
+    // 这里，于是浮层会一直挂着红色冲突态不关闭（实测：闸门里处理完仍常驻）。
+    // 收尾时统一走这个函数：标题改成「已处理」，3 秒倒计时后自动关闭。
+    function markSessionCopyConflictResolved(jobId) {
+      var notice = state.sessionCopyNotice;
+      if (!notice || notice.conflictResolved) return;
+      if (jobId && String(notice.jobId) !== String(jobId)) return;
+      notice.conflictResolved = true;
+      if (notice.conflictTimer) {
+        clearInterval(notice.conflictTimer);
+        notice.conflictTimer = null;
+      }
+      var job = notice.job;
+      if (!job) return;
+      notice.job = Object.assign({}, job, { conflicts: 0 });
+      renderSessionCopyNotice(notice.job, notice.targetLabel);
+    }
+
+    // 轮询核对这对账号的后端分叉列表：用户在会话页/闸门里处理完后，
+    // 浮层不需要用户再点一次 ×，自己收起来。
+    function watchSessionCopyNoticeConflicts(notice) {
+      if (!notice || notice.conflictResolved || notice.conflictTimer) return;
+      notice.conflictTimer = setInterval(function () {
+        if (state.sessionCopyNotice !== notice || notice.conflictResolved) {
+          if (notice.conflictTimer) {
+            clearInterval(notice.conflictTimer);
+            notice.conflictTimer = null;
+          }
+          return;
+        }
+        var job = notice.job;
+        if (!job) return;
+        var sourceUid = String(job.sourceUid || '');
+        var targetUid = String(job.targetUid || '');
+        var query = sourceUid && targetUid
+          ? '?sourceUid=' + encodeURIComponent(sourceUid) + '&targetUid=' + encodeURIComponent(targetUid)
+          : '';
+        api('/api/sessions/diverged' + query).then(function (result) {
+          if (state.sessionCopyNotice !== notice || notice.conflictResolved) return;
+          var remaining = (result && Array.isArray(result.diverged)) ? result.diverged.length : 0;
+          if (!remaining) markSessionCopyConflictResolved(notice.jobId);
+        }).catch(function () {});
+      }, 4000);
+    }
+
     function placeSessionCopyNotice() {
       var notice = state.sessionCopyNotice;
       if (!notice || !notice.node) return;
@@ -19668,7 +19714,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         node.innerHTML = '<div class="wbs-session-copy-head"><span class="wbs-session-copy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1v1"/></svg></span><strong class="wbs-session-copy-title">正在同步会话</strong><button type="button" class="wbs-session-copy-close" aria-label="关闭" title="关闭">×</button></div>' +
           '<div class="wbs-session-copy-route"></div><div class="wbs-session-copy-track" role="progressbar" aria-label="会话同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="wbs-session-copy-fill"></span></div><div class="wbs-session-copy-transfer" title="同步数据量"></div><div class="wbs-session-copy-status"></div><div class="wbs-session-copy-summary"></div><div class="wbs-session-copy-actions" hidden><button type="button" class="wbs-session-copy-details-btn" data-session-copy-details>查看明细</button><span class="wbs-session-copy-countdown"></span></div><button type="button" class="wbs-session-copy-resolve" data-session-copy-resolve hidden>立即处理冲突</button>';
         document.body.appendChild(node);
-        state.sessionCopyNotice = { node: node, jobId: job.id, job: null, timer: null, countdownTimer: null, closeScheduled: false, place: placeSessionCopyNotice };
+        state.sessionCopyNotice = { node: node, jobId: job.id, job: null, timer: null, countdownTimer: null, conflictTimer: null, conflictResolved: false, closeScheduled: false, place: placeSessionCopyNotice };
         node.querySelector('.wbs-session-copy-close').addEventListener('click', closeSessionCopyNotice);
         node.querySelector('[data-session-copy-details]').addEventListener('click', function () { showSessionCopyDetails(state.sessionCopyNotice && state.sessionCopyNotice.job); });
         node.querySelector('[data-session-copy-resolve]').addEventListener('click', function () {
@@ -19681,20 +19727,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       notice.job = job;
       var active = job.status === 'queued' || job.status === 'running';
       var conflictCount = Math.max(0, Number(job.conflicts) || 0);
+      // 冲突已处理：任务仍是冲突终态，但浮层要按「无冲突」收尾，不能永久挂着。
+      if (notice.conflictResolved) conflictCount = 0;
       var total = Math.max(0, Number(job.total) || 0);
       var processed = Math.min(total, Math.max(0, Number(job.processed) || 0));
       var percent = total ? Math.round(processed / total * 100) : (active ? 0 : 100);
-      var title = job.status === 'queued' ? '同步等待中' : active ? '正在同步会话' : job.status === 'done' ? '同步完成' : job.status === 'conflict' ? '同步发现 ' + conflictCount + ' 个会话冲突' : job.status === 'partial' ? '同步完成，部分失败' : '同步失败';
+      var title = job.status === 'queued' ? '同步等待中' : active ? '正在同步会话' :
+        notice.conflictResolved ? '会话冲突已处理' :
+        job.status === 'done' ? '同步完成' : job.status === 'conflict' ? '同步发现 ' + conflictCount + ' 个会话冲突' : job.status === 'partial' ? '同步完成，部分失败' : '同步失败';
       var sourceLabel = sessionCopyAccountLabel(job.sourceUid, job.sourceName);
       var targetLabel = accountName || sessionCopyAccountLabel(job.targetUid, job.targetName);
+      notice.targetLabel = targetLabel;
       var status = active ? '正在把已标记的会话从「' + sourceLabel + '」同步到「' + targetLabel + '」' :
+        notice.conflictResolved ? '两边内容已重新一致，窗口即将自动关闭。' :
         job.status === 'conflict' || conflictCount ? '这些会话在两个账号各自继续过。处理完才能继续切换账号或再次同步。' :
         job.status === 'error' ? (job.error || '同步任务异常中断，请稍后重新同步') : '';
-      node.className = 'wbs-session-copy-notice is-' + String(job.status || 'running');
+      node.className = 'wbs-session-copy-notice is-' + (notice.conflictResolved ? 'done' : String(job.status || 'running'));
       node.querySelector('.wbs-session-copy-title').textContent = title;
       node.querySelector('.wbs-session-copy-route').textContent = sourceLabel + ' → ' + targetLabel;
       node.querySelector('.wbs-session-copy-status').textContent = status;
-      node.querySelector('.wbs-session-copy-status').hidden = !active && job.status !== 'error' && !conflictCount;
+      node.querySelector('.wbs-session-copy-status').hidden = !active && job.status !== 'error' && !conflictCount && !notice.conflictResolved;
       var resolveButton = node.querySelector('[data-session-copy-resolve]');
       if (resolveButton) resolveButton.hidden = active || !conflictCount;
       var summary = node.querySelector('.wbs-session-copy-summary');
@@ -19718,12 +19770,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       node.querySelector('.wbs-session-copy-fill').style.width = percent + '%';
       placeSessionCopyNotice();
       if (job.status === 'error') node.querySelector('.wbs-session-copy-countdown').textContent = '请查看明细';
+      // 终态仍有冲突：每 4 秒回读后端一次，处理完自动收尾（见 markSessionCopyConflictResolved）。
+      if (!active && conflictCount > 0) watchSessionCopyNoticeConflicts(notice);
       // 有冲突时绝不自动关闭：冲突要一直可见，直到用户处理完。
       if (!active && job.status !== 'error' && !conflictCount && !notice.closeScheduled) {
         notice.closeScheduled = true;
         var copiedCount = Math.max(0, Number(job && job.copied) || 0);
         var failedCount = sessionCopyFailedItems(job) + (Number(job && job.conflicts) || 0);
-        var countdownSeconds = copiedCount || failedCount ? 5 : 3;
+        var countdownSeconds = notice.conflictResolved ? 3 : (copiedCount || failedCount ? 5 : 3);
         var remaining = countdownSeconds;
         var countdown = node.querySelector('.wbs-session-copy-countdown');
         countdown.textContent = remaining + ' 秒后自动关闭';
@@ -19746,12 +19800,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var list = (result && result.diverged) || [];
         if (!list.length) {
           toast('当前没有待处理的会话冲突', false, root);
+          // 后端已经没有分叉：浮层上是旧快照，直接收尾，别让用户再点一次 ×。
+          markSessionCopyConflictResolved(job && job.id);
           return false;
         }
         return openConflictGate({
           mode: 'after-sync',
           conflicts: list,
           pair: { sourceUid: sourceUid, targetUid: targetUid },
+        }).then(function (proceed) {
+          // 闸门里全部处理完（点「完成」）：浮层同步收尾并自动关闭。
+          if (proceed) markSessionCopyConflictResolved(job && job.id);
+          return proceed;
         });
       }).catch(function (error) {
         toast('读取冲突失败：' + ((error && error.message) || '未知错误'), true, root);

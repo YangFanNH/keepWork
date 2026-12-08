@@ -11483,6 +11483,39 @@ async function listDivergences(pair = null) {
   return list;
 }
 
+// 分叉处理后，把历史同步任务里已解决的冲突计数归零。
+// 不这么做的话：job.conflicts 是同步完成那一刻的快照，用户处理完之后旧任务
+// 仍以 conflict 状态存在——前端浮层据此永远不自动关闭，自动化切换也会被
+// assertAutoCopySucceeded 一直拦住。
+async function reconcileAutoCopyJobConflicts() {
+  for (const job of Array.from(autoCopyJobs.values())) {
+    if (Number(job.conflicts) <= 0) continue;
+    const sourceUid = String(job.sourceUid || '').trim();
+    const targetUid = String(job.targetUid || '').trim();
+    if (!sourceUid || !targetUid) continue;
+    let remaining;
+    try { remaining = (await listDivergences({ sourceUid, targetUid })).length; }
+    catch (_) { continue; }
+    if (remaining) { job.conflicts = remaining; continue; }
+    job.conflicts = 0;
+    // status 也要跟着回退：否则 status !== 'done' 同样会挡住切换。
+    if (job.status === 'conflict') job.status = (job.failed || job.partial) ? 'partial' : 'done';
+    // 已处理的冲突不再算「同步失败」明细：两边已经重新一致。
+    if (Array.isArray(job.details)) {
+      job.details.forEach((detail) => {
+        if (detail && detail.status === 'conflict') {
+          detail.status = 'skipped';
+          detail.warning = '冲突已处理，两边内容已一致';
+        }
+      });
+    }
+    log(`[sessions-auto-copy] 冲突已处理，历史任务不再计入冲突 job=${job.id.slice(0, 8)}`);
+    // 同步刷新自动化切换的失败屏障：否则 accountSyncFailures 里的旧快照
+    // 仍带着 conflicts，自动化任务还是会被拦住。
+    recordAccountSyncResult(job);
+  }
+}
+
 // 切换账号前的硬闸门：这对账号之间还有未处理的分叉时，拒绝切换。
 // 理由是真分叉的两侧各自继续过，切换会覆盖一侧内容；必须先由用户选择
 // 保留哪一个 / 融合 / 都保留改名，处理完才允许继续。
@@ -14035,6 +14068,8 @@ function handleApi(req, res) {
       sessionCopyLocks.set(copyOperation, true);
       try {
         const result = await resolveSessionDivergence(body || {});
+        // 处理完必须让「当时的同步任务」也认账：否则浮层与自动化切换仍卡在冲突。
+        await reconcileAutoCopyJobConflicts();
         await refreshWorkBuddySessionList(String((currentAccount() || {}).uid || '').trim(), 'sessions-resolve');
         return json(res, 200, Object.assign({ ok: true }, result));
       } catch (error) {
