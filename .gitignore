@@ -1,34 +1,55 @@
 # ============================================================
-# keepWork 源码纳管规则
+# keepWork 仓库忽略规则
 #
-# 本仓库现在同时是安装目录与源码仓库：
-#   scripts/ 下的 .js / .ps1 / .sh / Go 源码  —— 入库，直接修改
-#   内置运行时与第三方依赖                    —— 不入库（二进制/可重建）
+# 原则：只入库「人写的源码 + 文档 + 构建配置」。
+#       二进制、内置运行时、构建产物、机器相关文件一律不入库，
+#       克隆后用官方发行包或构建脚本恢复（见 docs/源码维护与版本管理-20261205.md）。
 # ============================================================
 
-# 内置 Node 运行时（约 84 MB 二进制，由官方发行包提供）
+# ---------- 内置运行时与第三方依赖 ----------
+# 内置 Node（约 84 MB，随官方发行包分发）
 /scripts/runtime/
-
-# 第三方依赖（可从发行包复制或 npm i 重建）
+# 第三方依赖（ws）
 /scripts/node_modules/
+node_modules/
 
-# 原生启动器 / 原生 helper（二进制）
+# ---------- 原生二进制 ----------
+# 原生启动器（7 MB）
 /keepWorkLauncher.exe
+# 原生 helper / 启动器产物
+/scripts/*.exe
+/scripts/windows-native/*.exe
 
-# Inno Setup 卸载产物（含固化的绝对安装路径，迁移后已废弃）
+# ---------- 安装器 / 卸载器产物 ----------
+# Inno Setup 生成的卸载器与数据文件（内部固化绝对安装路径）
 /*.dat
 /unins000.dat
 /卸载 keepWork.exe
 /卸载 keepWork.dat
-
-# 图标二进制（构建产物，源 svg 已在 scripts/assets 入库）
 /*.ico
 /scripts/*.ico
 
-# macOS 垃圾文件（发行包里的 dmg 布局目录带入）
-.DS_Store
+# ---------- 构建输出 ----------
+/release/
+/dist/
+/out/
+/stage/
+/update/
+*.dmg
+*.deb
+*.AppImage
 
-# 本地临时/备份文件（补丁时代遗留，勿入库）
+# ---------- 系统垃圾文件 ----------
+.DS_Store
+# 例外：macOS DMG 在没有 GUI 的构建机上靠这几份预置布局兜底
+# （build-mac-dmg.sh 会在 Finder 写不出 .DS_Store 时回退到它们）
+!scripts/assets/dmg-layout/*.DS_Store
+Thumbs.db
+desktop.ini
+._*
+
+# ---------- 本地临时文件 ----------
+*.bak
 *.bak-*
 *.bak2-*
 *.orig
@@ -37,12 +58,17 @@
 *.log
 *.pid
 
-# 数据库副作用文件（SQLite 运行期生成）
+# ---------- SQLite 运行期副作用 ----------
 *.db-shm
 *.db-wal
 
-# 工作区记忆与工具数据
+# ---------- 机器相关 ----------
+# 工作区记忆（WorkBuddy 工作区数据，含本机路径）
 /.workbuddy/
+# 本地环境变量
+.env
+.env.*
 
-# UI 验证临时截图（tools/verify-session-ui.js 生成）
+# ---------- 工具临时产物 ----------
+# tools/verify-*.js 生成的 UI 验证截图
 /tools/.ui-verify*.png

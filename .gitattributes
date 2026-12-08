@@ -26,6 +26,9 @@
 # CRLF 源文件：显式标注，禁止任何转换
 scripts/inject.js -text
 
+# DMG 预置窗口布局（含二进制资源分支，勿当文本处理）
+scripts/assets/dmg-layout/*.DS_Store binary
+
 # 文档与配置使用 LF，便于跨工具查看
 *.md  text eol=lf
 *.yml text eol=lf
