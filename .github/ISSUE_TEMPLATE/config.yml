@@ -1,8 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 安全问题 / 漏洞
+  - name: 安全漏洞
     url: https://github.com/babygoton/keepWork/security/advisories/new
-    about: 涉及凭据、token、日志脱敏的问题请走私密渠道，不要开公开 issue。
-  - name: 使用与维护文档
-    url: https://github.com/babygoton/keepWork/blob/master/docs/README.md
-    about: 先看看 docs/ 里的工程记录，很多现象都写过根因。
+    about: 涉及凭据、token、日志脱敏的问题请走私密渠道，不要开公开 issue。Fork 后请把这里换成你自己仓库的地址。
