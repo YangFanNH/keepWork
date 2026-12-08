@@ -4015,6 +4015,76 @@ async function assertSessionSyncIdle(sessionIds = []) {
   if (busy) throw new Error('当前账号有会话仍在运行，请等待完成或停止后再同步');
 }
 
+// 切号前的「当前状态」检查：源账号只要还有会话在跑，就不允许切换。
+// 正在生成的会话会持续写消息文件，紧接着的同步只会读到半截内容，最终报
+// 「同步失败 · 会话文件正在变化，请稍后重试」（实测 2026-12-08 13:47）。
+// 永远处于 working 的僵尸行（崩溃遗留）超过 30 分钟就不再拦切换，避免切号被锁死。
+const RUNNING_SESSION_STALE_MS = 30 * 60 * 1000;
+async function listRunningSessions(uid) {
+  const accountUid = String(uid || '').trim();
+  const ids = new Set();
+  let probed = false;
+  // 1) 渲染进程探针：只认真正在产出内容的信号（生成中/阻断中/排队），
+  //    hydrating（打开会话恢复历史）只读不写，算进去会让闸门永久拦人。
+  if (PROFILE.kind === 'workbuddy' && cdp.connected) {
+    try {
+      const result = await cdpSend('Runtime.evaluate', {
+        expression: "typeof window.__wbsBusySessionIds === 'function' ? window.__wbsBusySessionIds() : null",
+        returnByValue: true,
+      });
+      const value = result && result.result && result.result.value;
+      if (Array.isArray(value)) {
+        probed = true;
+        value.forEach((sessionId) => {
+          const key = String(sessionId || '').trim();
+          if (isValidSessionId(key)) ids.add(key);
+        });
+      }
+    } catch (_) {}
+  }
+  // 2) 数据库兜底：覆盖没挂到界面上的会话（虚拟化/后台页）。
+  let rows = [];
+  try {
+    rows = await sqliteQuery(
+      "SELECT id, substr(coalesce(custom_title, title), 1, 80) AS title, status, updated_at, user_id FROM sessions " +
+      "WHERE deleted_at IS NULL AND status = 'working' AND COALESCE(is_background_automation, 0) = 0 " +
+      'ORDER BY updated_at DESC LIMIT 60;',
+      []
+    );
+  } catch (_) { rows = []; }
+  const now = Date.now();
+  const rowById = new Map();
+  for (const row of rows) {
+    const at = Number(row.updated_at) || 0;
+    if (!at || now - at > RUNNING_SESSION_STALE_MS) continue;
+    if (accountUid && String(row.user_id || '') !== accountUid) continue;
+    rowById.set(String(row.id), row);
+    ids.add(String(row.id));
+  }
+  // 3) 探针报上来、库里状态已回声的会话：补一次标题查询，闸门要能显示名字。
+  const missing = Array.from(ids).filter((sessionId) => !rowById.has(sessionId));
+  if (missing.length) {
+    try {
+      const extra = await sqliteQuery(
+        'SELECT id, substr(coalesce(custom_title, title), 1, 80) AS title, status, updated_at FROM sessions ' +
+        'WHERE id IN (' + sqlPlaceholders(missing) + ') AND deleted_at IS NULL;',
+        missing
+      );
+      for (const row of extra) rowById.set(String(row.id), row);
+    } catch (_) {}
+  }
+  const running = Array.from(ids).map((sessionId) => {
+    const row = rowById.get(sessionId) || {};
+    return {
+      id: sessionId,
+      title: String(row.title || '未命名会话'),
+      status: String(row.status || 'working'),
+      updatedAt: Number(row.updated_at) || 0,
+    };
+  }).sort((a, b) => b.updatedAt - a.updatedAt);
+  return { running, probed };
+}
+
 async function assertAccountSwitchIdle() {
   if (accountSwitchInProgress) throw new Error('账号正在切换，请稍后重试');
   if (autoCopyWorkerRunning || autoCopyQueue.length || sessionCopyLocks.size) throw new Error('会话同步尚未完成，请稍后切换账号');
@@ -14076,6 +14146,14 @@ function handleApi(req, res) {
       }
     });
   }
+  // 切号前置检查的只读查询：当前账号是否还有会话在运行（渲染探针 + DB working 兜底）。
+  // 闸门点击「重新检测」/ 自动轮询都走这里，只读不写。
+  if (req.method === 'GET' && p === '/api/sessions/running') {
+    const uid = String(url.searchParams.get('uid') || (currentAccount() || {}).uid || '').trim();
+    return listRunningSessions(uid)
+      .then((result) => json(res, 200, Object.assign({ ok: true, uid }, result)))
+      .catch((error) => json(res, 500, { ok: false, error: error.message }));
+  }
   // 复制会话：POST /api/sessions/copy { ids, targetUid }（保留原会话，复制记录+消息文件到目标账号）
   // 真分叉列表：面板据此展示对比与处理入口
   if (req.method === 'GET' && p === '/api/sessions/diverged') {
@@ -14883,6 +14961,23 @@ function handleApi(req, res) {
           }
         }
         if (sessionAccountAmbiguous(sourceUid)) currentConversationId = '';
+        // 切号前检查当前状态：源账号还有会话在跑就先拦下，交给前端闸门提示停止。
+        // 直接切过去的话，这些会话正在写消息文件，随后的同步必然读到半截内容。
+        if (sourceUid && sourceUid !== uid) {
+          const running = await listRunningSessions(sourceUid);
+          if (running.running.length) {
+            log(`[switch] 已暂停切换：源账号仍有 ${running.running.length} 个会话在运行（probed=${running.probed}）`);
+            return json(res, 409, {
+              ok: false,
+              code: 'session-busy',
+              error: `当前账号还有 ${running.running.length} 个会话仍在运行，请先停止后再切换`,
+              sourceUid,
+              sourceName: sourceAccount.nickname || '',
+              running: running.running.slice(0, 20),
+              probed: running.probed,
+            });
+          }
+        }
         if (sourceUid !== uid) await preserveAccountSwitchTheme(uid);
         const acct = await switchAccountForProfile(uid);
         const hint = acct.nativeSwitched ? '原生登录态已切换，无需重启客户端' : '登录文件已切换，请刷新窗口使新账号生效';

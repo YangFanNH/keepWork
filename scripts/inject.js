@@ -2498,6 +2498,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '无法确认会话状态，请连接 WorkBuddy 后重试': 'Cannot check session status. Connect WorkBuddy and try again',
     '无法确认会话状态，请等待面板加载后重试': 'Cannot check session status. Wait for the panel to load and try again',
     '当前账号有会话仍在运行，请等待完成或停止后再同步': 'This account has running sessions. Wait for them to finish or stop them before syncing',
+    '已暂停切换：还有 ': 'Switching paused: ', ' 个会话在运行': ' session(s) still running', '会话已全部停止，可以切换': 'All sessions stopped. You can switch now',
+    '这些会话仍在生成或写入消息文件。现在切换，随后的同步会读到半截内容而失败（「会话文件正在变化」）。请先回到会话里停止它们。': 'These sessions are still generating or writing message files. Switching now makes the following sync read a half-written file and fail (“session files are changing”). Stop them first.',
+    '停止方式：点会话里的「停止」按钮（或等它答完）。检测每 2.5 秒自动刷新，全部停止后「继续切换」会自动变为可点。': 'How to stop: click Stop inside the session (or wait for it to finish). The check refreshes every 2.5 seconds; “Continue switching” unlocks once nothing is running.',
+    '所有会话已停止，可以继续切换。': 'All sessions have stopped. You can continue switching.',
+    '定位': 'Locate', '重新检测': 'Check again', '剩余 ': 'Remaining ', '已全部停止': 'All stopped',
+    '界面探针暂不可用，本次按会话库状态判定；如已全部停止仍被拦，请刷新窗口再看。': 'The live probe is unavailable, so the session store decides. If everything is stopped and you are still blocked, refresh the window.',
+    '会话全部停止后可继续': 'Continue after all sessions stop', '检测失败：': 'Check failed: ',
+    '已定位到该会话，请点「停止」后再切换': 'Located the session. Click Stop, then switch',
     '会话同步尚未完成，请稍后切换账号': 'Session sync is still in progress. Switch accounts after it finishes',
     '源会话已变化，请重试': 'The source session changed. Try again',
     '目标账号存在多个同源副本，已保留全部内容': 'The target account has multiple copies of this session. All content was preserved',
@@ -3828,6 +3836,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }).catch(function (error) {
+        // 会话还在跑：先让用户停干净再切，否则切过去同步必然读到半截文件。
+        var busy = busyGatePayload(error);
+        if (busy) {
+          if (attempt > 6) throw error;
+          return openBusyGate(Object.assign({ targetName: targetName }, busy)).then(function (proceed) {
+            if (!proceed) {
+              var busyCancelled = new Error('已取消切换：会话仍在运行');
+              busyCancelled.cancelled = true;
+              throw busyCancelled;
+            }
+            return send();
+          });
+        }
         var conflict = conflictGatePayload(error);
         // 处理后仍报冲突说明又冒出了新分叉：再给一次处理机会，但绝不无限重试。
         if (!conflict || attempt > 2) throw error;
@@ -3857,6 +3878,204 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         ? '?sourceUid=' + encodeURIComponent(sourceUid) + '&targetUid=' + encodeURIComponent(targetUid)
         : '';
       return api('/api/sessions/diverged' + query);
+    },
+  };
+
+  // ===== 切换账号：会话仍在运行闸门 =====
+  // 需求：切号前检查当前状态，所有会话都停止了才允许切换。
+  // 原因：正在生成的会话持续写消息文件，紧接着的同步只能读到半截内容，于是报
+  // 「同步失败 · 会话文件正在变化，请稍后重试」（实测 2026-12-08 13:47）。
+  // 做法：后端在真正写入前返回 409 + code=session-busy + 运行中清单；
+  // 这里用阻断式模态列出这些会话，每 2.5 秒复查一次，清单空了「继续切换」才可点。
+  var busyGateState = null;
+
+  function busyGateText(value) {
+    var text = String(value == null ? '' : value);
+    try { return wbsTranslateString(text, WBS_LANGUAGE); } catch (_) { return text; }
+  }
+
+  function busyGatePayload(error) {
+    var payload = error && error.payload;
+    return payload && payload.code === 'session-busy' ? payload : null;
+  }
+
+  function busyGateItems(info) {
+    var list = info && Array.isArray(info.running) ? info.running : [];
+    return list.filter(function (item) { return !!(item && item.id); });
+  }
+
+  function busyGateStyles() {
+    conflictGateStyles();
+    if (document.getElementById('wbs-bg-style')) return;
+    var style = document.createElement('style');
+    style.id = 'wbs-bg-style';
+    style.textContent = [
+      // 复用冲突闸门骨架，只把主色换成琥珀：会话在跑不是数据损坏，别用红色吓人。
+      '.wbs-cg-mask.is-busy{--wbcg-danger:#c77a17;--wbcg-danger-soft:#fdf6ec;z-index:2147483647;}',
+      'html.cb-dark .wbs-cg-mask.is-busy,html[data-theme="dark"] .wbs-cg-mask.is-busy,body[data-vscode-theme-name*="dark" i] .wbs-cg-mask.is-busy{--wbcg-danger:#e4b36a;--wbcg-danger-soft:#33291c;}',
+      '.wbs-bg-item{display:flex;align-items:center;gap:10px;padding:9px 10px;margin-bottom:8px;border:1px solid var(--wbcg-line);border-radius:10px;background:var(--wbcg-bg);}',
+      '.wbs-bg-main{flex:1;min-width:0;}',
+      '.wbs-bg-title{font-size:12.5px;font-weight:600;line-height:1.45;color:var(--wbcg-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.wbs-bg-meta{margin-top:3px;font-size:11px;color:var(--wbcg-muted);}',
+      '.wbs-bg-jump{flex:0 0 auto;border:1px solid var(--wbcg-line);background:var(--wbcg-bg);color:var(--wbcg-fg);border-radius:7px;padding:5px 9px;font-size:12px;line-height:1.4;cursor:pointer;}',
+      '.wbs-bg-jump:hover{background:var(--wbcg-soft);}',
+      '.wbs-bg-empty{padding:12px;border-radius:8px;background:var(--wbcg-soft);color:var(--wbcg-fg);font-size:12px;line-height:1.6;text-align:center;}',
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function busyGateRender(gate) {
+    if (!gate || !gate.mask) return;
+    var count = gate.items.length;
+    var ready = count === 0;
+    var targetName = gate.targetName || '目标账号';
+    var headline = ready
+      ? busyGateText('会话已全部停止，可以切换')
+      : busyGateText('已暂停切换：还有 ') + count + busyGateText(' 个会话在运行');
+    var sub = ready
+      ? busyGateText('检测通过。点「继续切换」会切到「') + targetName + busyGateText('」，随后的会话同步不会读到正在写入的文件。')
+      : busyGateText('这些会话仍在生成或写入消息文件。现在切换，随后的同步会读到半截内容而失败（「会话文件正在变化」）。请先回到会话里停止它们。');
+    var itemsHtml = ready
+      ? '<div class="wbs-bg-empty">' + esc(busyGateText('所有会话已停止，可以继续切换。')) + '</div>'
+      : gate.items.map(function (item) {
+        var meta = busyGateText('运行中') + (item.updatedAt ? ' · ' + conflictGateTimeText(item.updatedAt) : '');
+        return '<div class="wbs-bg-item"><div class="wbs-bg-main">' +
+          '<div class="wbs-bg-title" title="' + escAttr(String(item.title || '未命名会话')) + '">' + esc(String(item.title || '未命名会话')) + '</div>' +
+          '<div class="wbs-bg-meta">' + esc(meta) + '</div></div>' +
+          '<button type="button" class="wbs-bg-jump" data-bg-jump="' + escAttr(String(item.id)) + '">' + esc(busyGateText('定位')) + '</button>' +
+          '</div>';
+      }).join('');
+    gate.mask.innerHTML = '<div class="wbs-cg-card">' +
+      '<div class="wbs-cg-head"><span class="wbs-cg-warn" aria-hidden="true">!</span>' +
+      '<div class="wbs-cg-headline"><div class="wbs-cg-title">' + esc(headline) + '</div><div class="wbs-cg-sub">' + esc(sub) + '</div></div>' +
+      '<span class="wbs-cg-badge">' + count + '</span></div>' +
+      '<div class="wbs-cg-body">' +
+      '<div class="wbs-cg-alert">' + esc(busyGateText('停止方式：点会话里的「停止」按钮（或等它答完）。检测每 2.5 秒自动刷新，全部停止后「继续切换」会自动变为可点。')) + '</div>' +
+      (gate.probed ? '' : '<div class="wbs-cg-alert">' + esc(busyGateText('界面探针暂不可用，本次按会话库状态判定；如已全部停止仍被拦，请刷新窗口再看。')) + '</div>') +
+      (gate.error ? '<div class="wbs-cg-error">' + esc(gate.error) + '</div>' : '') +
+      itemsHtml +
+      '</div>' +
+      '<div class="wbs-cg-foot"><div class="wbs-cg-progress">' +
+      (ready ? esc(busyGateText('已全部停止')) : '剩余 <b>' + count + '</b> ' + esc(busyGateText('个会话在运行'))) +
+      '</div>' +
+      '<div class="wbs-cg-foot-actions">' +
+      '<button type="button" class="wbs-cg-btn" data-bg-refresh' + (gate.busy ? ' disabled' : '') + '>' + esc(busyGateText('重新检测')) + '</button>' +
+      '<button type="button" class="wbs-cg-btn" data-bg-cancel>' + esc(busyGateText('取消切换')) + '</button>' +
+      '<button type="button" class="wbs-cg-btn primary" data-bg-continue' + (ready && !gate.busy ? '' : ' disabled') + '>' +
+      esc(ready ? ('继续切换到「' + targetName + '」') : '会话全部停止后可继续') + '</button>' +
+      '</div></div></div>';
+    var refreshButton = gate.mask.querySelector('[data-bg-refresh]');
+    if (refreshButton) refreshButton.addEventListener('click', function () {
+      if (gate.busy) return;
+      gate.busy = true;
+      gate.error = '';
+      busyGateRender(gate);
+      busyGateRefresh(gate);
+    });
+    var cancelButton = gate.mask.querySelector('[data-bg-cancel]');
+    if (cancelButton) cancelButton.addEventListener('click', function () { busyGateClose(gate, false); });
+    var continueButton = gate.mask.querySelector('[data-bg-continue]');
+    if (continueButton) continueButton.addEventListener('click', function () {
+      if (gate.items.length) return;
+      busyGateClose(gate, true);
+    });
+    gate.mask.querySelectorAll('[data-bg-jump]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var id = String(button.getAttribute('data-bg-jump') || '');
+        // 只负责把会话带到眼前，不替用户点停止；停止按钮的位置随版本变化，不猜。
+        try { if (id && typeof window.__wbsOpenSessionById === 'function') window.__wbsOpenSessionById(id); } catch (_) {}
+        // 闸门所在作用域不一定能拿到 toast/root（它们属于面板构建期作用域），缺失就静默。
+        try {
+          if (typeof toast === 'function') toast('已定位到该会话，请点「停止」后再切换', false, typeof root !== 'undefined' ? root : undefined);
+        } catch (_) {}
+      });
+    });
+  }
+
+  function busyGateClose(gate, proceed) {
+    if (!gate || gate !== busyGateState) return;
+    busyGateState = null;
+    if (gate.keyHandler) document.removeEventListener('keydown', gate.keyHandler, true);
+    if (gate.pollTimer) { clearInterval(gate.pollTimer); gate.pollTimer = null; }
+    if (gate.mask && gate.mask.parentNode) gate.mask.parentNode.removeChild(gate.mask);
+    if (gate.resolve) gate.resolve(!!proceed);
+  }
+
+  function busyGateRefresh(gate) {
+    if (!gate || gate !== busyGateState) return Promise.resolve();
+    var query = gate.sourceUid ? '?uid=' + encodeURIComponent(gate.sourceUid) : '';
+    return api('/api/sessions/running' + query).then(function (result) {
+      if (gate !== busyGateState) return;
+      var items = busyGateItems(result);
+      var signature = items.map(function (item) { return String(item.id); }).sort().join('|');
+      var changed = signature !== gate.signature;
+      var wasBusy = gate.busy;
+      gate.items = items;
+      gate.signature = signature;
+      gate.probed = !!(result && result.probed);
+      gate.busy = false;
+      gate.error = '';
+      // 每 2.5 秒重绘整块会打断用户阅读/抢焦点：只在清单真的变了才重绘。
+      if (changed || wasBusy) busyGateRender(gate);
+    }).catch(function (error) {
+      if (gate !== busyGateState) return;
+      gate.busy = false;
+      gate.error = '检测失败：' + ((error && error.message) || '未知错误');
+      busyGateRender(gate);
+    });
+  }
+
+  // 返回 Promise<boolean>：true = 会话已全部停止，可继续切换；false = 用户取消。
+  function openBusyGate(info) {
+    busyGateStyles();
+    if (busyGateState) busyGateClose(busyGateState, false);
+    if (typeof closeModal === 'function') { try { closeModal(); } catch (_) {} }
+    var mask = document.createElement('div');
+    mask.className = 'wbs-cg-mask is-busy';
+    mask.setAttribute('role', 'dialog');
+    mask.setAttribute('aria-modal', 'true');
+    mask.setAttribute('aria-label', '会话仍在运行');
+    var initialItems = busyGateItems(info);
+    return new Promise(function (resolve) {
+      var gate = {
+        mask: mask,
+        items: initialItems,
+        signature: initialItems.map(function (item) { return String(item.id); }).sort().join('|'),
+        sourceUid: String((info && info.sourceUid) || ''),
+        targetName: String((info && info.targetName) || ''),
+        probed: !!(info && info.probed),
+        busy: false,
+        error: '',
+        pollTimer: null,
+        resolve: resolve,
+      };
+      gate.keyHandler = function (event) {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        busyGateClose(gate, false);
+      };
+      busyGateState = gate;
+      document.addEventListener('keydown', gate.keyHandler, true);
+      document.body.appendChild(mask);
+      busyGateRender(gate);
+      // 用户去停会话时闸门要自己跟上：2.5 秒复查一次，停了就点亮「继续切换」。
+      // 这里用原生 setInterval：闸门所在作用域拿不到构建期定时器封装，
+      // 关闭时会在 busyGateClose 里 clearInterval，不会留后台任务。
+      gate.pollTimer = setInterval(function () {
+        if (gate !== busyGateState || gate.busy) return;
+        busyGateRefresh(gate);
+      }, 2500);
+      var first = mask.querySelector('[data-bg-jump]') || mask.querySelector('[data-bg-refresh]');
+      if (first) { try { first.focus(); } catch (_) {} }
+    });
+  }
+
+  window.__wbsBusyGate = {
+    open: openBusyGate,
+    check: function (uid) {
+      var query = uid ? '?uid=' + encodeURIComponent(uid) : '';
+      return api('/api/sessions/running' + query);
     },
   };
 
@@ -18722,10 +18941,57 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     var sessionBusyProbe = function () { return alive ? isAnySessionBusy() : null; };
     var sessionBusyIdsProbe = function (ids) { return alive ? isAnySessionBusyForIds(ids) : null; };
+    // 切号闸门要列出「是哪几个会话还在跑」，所以除了布尔还要返回 id。
+    // 口径与 isAnySessionBusyForIds 一致：只认真正在写的信号，hydrating（打开会话
+    // 恢复历史）只读不写，算进去会让闸门一直拦着用户。
+    function collectWritingSessionIds() {
+      var ids = [];
+      var seen = Object.create(null);
+      var add = function (value) {
+        var id = String(value || '').trim();
+        if (!id || seen[id]) return;
+        seen[id] = true;
+        ids.push(id);
+      };
+      var now = Date.now();
+      try {
+        var controllers = WBS_COMPAT && typeof WBS_COMPAT.findConversationControllers === 'function'
+          ? (WBS_COMPAT.findConversationControllers(document) || []) : [];
+        for (var i = 0; i < controllers.length; i++) {
+          var controller = controllers[i];
+          var id = controller && controller.conversationId ? String(controller.conversationId) : '';
+          if (!id) continue;
+          var cached = sleepSessionCache[id] || (sleepSessionCache[id] = { controller: controller, lastSeen: now, wasBusy: false, writing: false });
+          cached.controller = controller;
+          cached.lastSeen = now;
+          var snapshot = acControllerSnapshot(controller);
+          cached.writing = !!(snapshot && (snapshot.busy || snapshot.blocked));
+          cached.wasBusy = !!(snapshot && (snapshot.busy || snapshot.blocked || snapshot.hydrating));
+          if (cached.writing) add(id);
+        }
+      } catch (_) {}
+      Object.keys(sleepSessionCache).forEach(function (id) {
+        var cached = sleepSessionCache[id];
+        // 虚拟化的后台会话这一轮可能不在 DOM 里：15 秒内仍按在写算。
+        if (cached && cached.writing && now - cached.lastSeen < 15000) add(id);
+      });
+      Object.keys(acMulti.sessions).forEach(function (id) {
+        var session = acMulti.sessions[id];
+        if (session && session.resourceActive) add(id);
+        var snapshot = session && session.controller ? acControllerSnapshot(session.controller) : null;
+        if (snapshot && (snapshot.busy || snapshot.blocked)) add(id);
+      });
+      var activeId = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
+      if (activeId && isSessionBusy(activeId).busy) add(activeId);
+      return ids;
+    }
+    var busySessionIdsProbe = function () { return alive ? collectWritingSessionIds() : null; };
     window.__wbsAnySessionBusy = sessionBusyProbe;
     window.__wbsSessionsBusy = sessionBusyIdsProbe;
+    window.__wbsBusySessionIds = busySessionIdsProbe;
     registerDisposer(function () { if (window.__wbsAnySessionBusy === sessionBusyProbe) delete window.__wbsAnySessionBusy; });
     registerDisposer(function () { if (window.__wbsSessionsBusy === sessionBusyIdsProbe) delete window.__wbsSessionsBusy; });
+    registerDisposer(function () { if (window.__wbsBusySessionIds === busySessionIdsProbe) delete window.__wbsBusySessionIds; });
     function startUntilDoneCheck() {
       if (sleepUntilDoneCheck) return;
       sleepUntilDoneSession = null;
@@ -20161,6 +20427,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         setBuildTimeout(function () { openCopiedSession(id, started, attempt + 1); }, 500);
       }
     }
+    // 切号闸门要能把「还在运行的会话」带到眼前：复用同一套官方激活逻辑，
+    // 用全局别名解耦，闸门所在作用域不必依赖这里的声明顺序。
+    try { window.__wbsOpenSessionById = openCopiedSession; } catch (_) {}
 
     // token 过期状态：< 7 天 / 已过期 -> 红字高亮
     function tokenState(expiresAt, account) {
