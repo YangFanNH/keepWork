@@ -171,16 +171,16 @@ docs: 新增源码维护与版本管理
 **每次改动都要升版本号**，且只改一处：
 
 ```bash
-node tools/bump-version.js 1.3.1     # 同步 daemon.js / package.json / README / CHANGELOG
-node tools/check-version.js          # 校验四处一致
+node tools/bump-version.js <new-version>   # 同步 daemon.js / package.json / README / CHANGELOG
+node tools/check-version.js                # 校验四处一致
 ```
 
-- 加功能 → 次版本 +1（`1.3.x` → `1.4.0`）
-- 只修缺陷 → 修订号 +1（`1.3.0` → `1.3.1`）
+- 加功能 → 次版本 +1（`x.Y.z` → `x.(Y+1).0`）
+- 只修缺陷 → 修订号 +1（`x.y.Z` → `x.y.(Z+1)`）
 - 破坏兼容 → 主版本 +1
 
 `DAEMON_VERSION`（`scripts/daemon.js`）是唯一真源：六个平台的构建脚本都从它 grep 版本号，
-所以升级必须走 `bump-version.js`，手改别处会出现「关于页 1.4.0、安装包 1.3.1」。
+所以升级必须走 `bump-version.js`。手改别处会出现「关于页显示 A、安装包显示 B」的错位。
 
 ---
 

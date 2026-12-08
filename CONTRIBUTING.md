@@ -45,7 +45,7 @@ npm test               # 20 套回归
 #    tools/test-*.js 每套自己打印「通过 N 项 / 失败 M 项」
 
 # 4. 升版本号（必须）
-node tools/bump-version.js 1.3.1
+node tools/bump-version.js <new-version>
 #    然后在 CHANGELOG.md 把自动生成的小节写清楚
 
 # 5. 复跑 + 提交
@@ -68,7 +68,7 @@ git commit -m "fix(session-sync): rebind 期不再误判校验失败"
 所以升级走工具、不要手改：
 
 ```bash
-node tools/bump-version.js 1.4.0
+node tools/bump-version.js <new-version>
 node tools/check-version.js      # daemon.js / package.json / README / CHANGELOG 四处一致
 ```
 

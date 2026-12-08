@@ -24,7 +24,7 @@ npm run check      # 语法 + 版本号 + 源码不变量
 npm test           # 20 套回归（约 3 秒）
 npm run ci         # 上面两个都跑
 
-node tools/bump-version.js 1.3.1        # 升版本（同步 4 个文件）
+node tools/bump-version.js <new-version>        # 升版本（同步 4 个文件）
 node tools/check-version.js             # 校验版本一致
 
 node --experimental-sqlite tools/diagnose-account-diff.js   # 两账号差异（只读）
