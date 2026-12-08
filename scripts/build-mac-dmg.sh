@@ -81,12 +81,6 @@ if [ "$(find "$APP/Contents/Resources/scripts/builtin/automations" -type f -name
   echo "错误：缺少内置自动化任务定义或未写入应用包" >&2
   exit 1
 fi
-if [ -f "scripts/picker-internal.js" ]; then
-  cp "scripts/picker-internal.js" "$APP/Contents/Resources/scripts/picker-internal.js"
-  chmod 644 "$APP/Contents/Resources/scripts/picker-internal.js"
-else
-  rm -f "$APP/Contents/Resources/scripts/picker-internal.js"
-fi
 WALLPAPER_OVERRIDE="scripts/builtin-overrides/wallpaper-06.webp"
 if [ -f "$WALLPAPER_OVERRIDE" ]; then
   mkdir -p "$APP/Contents/Resources/scripts/builtin/wallpapers" "$APP/Contents/Resources/scripts/builtin/nebula"

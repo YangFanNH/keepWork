@@ -548,8 +548,10 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
 // 1.2.86：积分段显示领取时间（资源接口 CreateTime），用量统计新增「获取」曲线与差额对照。
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
-const DAEMON_VERSION = '1.3.1';
-const DAEMON_BUILD_ID = 'release-1.3.1-no-telemetry';
+// 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
+// 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
+const DAEMON_VERSION = '1.3.2';
+const DAEMON_BUILD_ID = 'release-1.3.2-no-hidden-tools';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -4949,18 +4951,6 @@ function buildInjectScript() {
   }
   const automationPickerCode = fs.readFileSync(path.join(__dirname, 'automation-picker.js'), 'utf8');
   injectScript = injectScript.replace(anchor, automationPickerCode + '\n' + anchor);
-  // 内部调试模块（元素检查/DevTools）：picker-internal.js 存在才注入（git 不跟踪，
-  // 他人环境无此文件 → 隐藏入口的拾取按钮点击会报错，符合预期，不影响面板其他功能）。
-  // 注入位置：放进 build() 函数体末尾（与面板共享闭包作用域：root/toast/esc 等），
-  // 这样拾取实现与原版稳定版 debug 模块完全同域，不被 IIFE 边界隔开。
-  const pickerPath = path.join(__dirname, 'picker-internal.js');
-  if (fs.existsSync(pickerPath)) {
-    const pickerCode = fs.readFileSync(pickerPath, 'utf8');
-    if (!injectScript.includes(anchor)) {
-      throw new Error('picker-internal.js 注入锚点不存在');
-    }
-    injectScript = injectScript.replace(anchor, pickerCode + '\n' + anchor);
-  }
   // 组件内通过 fetch 调用本机 API，注入时写入实际端口
   // Only keepWork's source uses this private HTML sink. Never replace the
   // host's innerHTML setter: official DOM keeps its Trusted Types enforcement.

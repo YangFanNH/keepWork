@@ -1005,29 +1005,6 @@ function createBuildLifecycle() {
   };
 }
 
-// 五连击在 1.2 秒窗口内累计到 5 次才呼出隐藏工具；单击不触发任何动作。
-function createBrandClickAction(options) {
-  var count = 0, timer = null, alive = true;
-  return {
-    click: function () {
-      if (!alive) return;
-      count++;
-      if (timer !== null) options.clearTimeout(timer);
-      timer = options.setTimeout(function () {
-        timer = null;
-        count = 0;
-      }, 1200);
-      if (count === 5) options.unlockDebug();
-    },
-    destroy: function () {
-      alive = false;
-      if (timer !== null) options.clearTimeout(timer);
-      timer = null;
-      count = 0;
-    },
-  };
-}
-
 function createFabAppearance(options) {
   var styles = options.allowedStyles || ['theme', 'white', 'black', 'glass'];
   var current = options.defaultStyle || 'theme';
@@ -1800,75 +1777,6 @@ function createSessionDirtyTracker(send, options) {
   return { observe: observe, baseline: baseline, flush: flush, destroy: destroy };
 }
 
-// In-memory state for background-session monitors. This deliberately has no
-// persistence or daemon transport: the About-page viewer is a live diagnostic
-// surface and must not turn conversation activity into a local log file.
-function createSessionMonitorRegistry(options) {
-  var opts = options || {};
-  var maxLogs = Math.max(1, Number(opts.maxLogs || 160));
-  var maxSessions = Math.max(1, Number(opts.maxSessions || 64));
-  var sessions = Object.create(null);
-  var order = [];
-  function ensure(id, meta) {
-    var key = String(id || '').trim();
-    if (!key) return null;
-    if (!sessions[key]) {
-      if (order.length >= maxSessions) {
-        var evicted = order.shift();
-        if (evicted) delete sessions[evicted];
-      }
-      sessions[key] = { id: key, title: '', status: 'unknown', updatedAt: 0, logs: [] };
-      order.push(key);
-    }
-    if (meta) {
-      if (meta.title != null) sessions[key].title = String(meta.title).slice(0, 120);
-      if (meta.status != null) sessions[key].status = String(meta.status).slice(0, 40);
-    }
-    sessions[key].updatedAt = Date.now();
-    return sessions[key];
-  }
-  function update(id, patch) {
-    var item = ensure(id);
-    if (!item) return null;
-    var p = patch || {};
-    Object.keys(p).forEach(function (key) {
-      if (key === 'logs' || key === 'id') return;
-      item[key] = p[key];
-    });
-    item.updatedAt = Date.now();
-    return item;
-  }
-  function append(id, event, detail) {
-    var item = ensure(id);
-    if (!item) return null;
-    var entry = {
-      at: Date.now(),
-      event: String(event || 'event').slice(0, 80),
-      detail: detail && typeof detail === 'object' ? Object.assign({}, detail) : {},
-    };
-    item.logs.push(entry);
-    if (item.logs.length > maxLogs) item.logs.splice(0, item.logs.length - maxLogs);
-    item.updatedAt = entry.at;
-    return entry;
-  }
-  function remove(id) {
-    var key = String(id || '').trim();
-    if (!sessions[key]) return false;
-    delete sessions[key];
-    var index = order.indexOf(key);
-    if (index >= 0) order.splice(index, 1);
-    return true;
-  }
-  function clear() {
-    sessions = Object.create(null);
-    order = [];
-  }
-  function list() {
-    return order.map(function (key) { return sessions[key]; }).filter(Boolean);
-  }
-  return { ensure: ensure, update: update, append: append, remove: remove, clear: clear, list: list, get: function (id) { return sessions[String(id || '')] || null; } };
-}
-
 function findLatestManualAutomationRun(tasks, runs) {
   var taskById = Object.create(null);
   (Array.isArray(tasks) ? tasks : []).forEach(function (task) {
@@ -1887,7 +1795,6 @@ if (typeof module !== 'undefined' && module.exports) {
     conversationUsageHeadline: conversationUsageHeadline,
     conversationMessagesToMarkdown: conversationMessagesToMarkdown,
     createBuildLifecycle: createBuildLifecycle,
-    createBrandClickAction: createBrandClickAction,
     createFabAppearance: createFabAppearance,
     classifySessionHealth: classifySessionHealth,
     classifyAutoContinueReply: classifyAutoContinueReply,
@@ -1917,7 +1824,6 @@ if (typeof module !== 'undefined' && module.exports) {
     sessionMonitorLifecycleAction: sessionMonitorLifecycleAction,
     subscribeSessionMonitorResource: subscribeSessionMonitorResource,
     createSessionDirtyTracker: createSessionDirtyTracker,
-    createSessionMonitorRegistry: createSessionMonitorRegistry,
     findLatestManualAutomationRun: findLatestManualAutomationRun,
   };
 }
@@ -2672,7 +2578,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '发现新版本': 'New version available', '立即更新': 'Update now', '有新版本可用，点击更新。': 'A new version is available. Click Update.', '有新版': 'New version', '新版': 'New version', '更新': 'Update', '任务已更新': 'Task updated', '更新自动化任务？': 'Update automation task?', '确认用公开仓库中的新版覆盖本地任务？': 'Replace the local task with the newer public version?', '覆盖': 'Replace', '用量统计会随会话完成逐步更新。': 'Usage totals update as sessions finish.', '下载中…': 'Downloading…', '正在打开…': 'Opening…', '安装程序已打开': 'Installer opened', '打开安装程序': 'Open installer', '安装中…': 'Installing…', '重启中…': 'Restarting…', '已完成': 'Completed', '重试更新': 'Retry update',
     '安全传输': 'Secure transfer', '选择内容': 'Select content', '选择账号': 'Select accounts', '选择目标账号': 'Select target account', '选择目标账号…': 'Select a target account…', '密码': 'Password', '请输入密码': 'Enter password', '密码不能为空': 'Password cannot be empty', '请至少选择一项': 'Select at least one item', '处理中…': 'Processing…', '新版文件请输入密码': 'Enter the password for the new file', '新版文件必须输入密码；旧版导出文件可留空。': 'New files require a password; older exports may be left blank.', '新版文件请输入密码；已有的相同短语会自动跳过。': 'Enter the password for the new file; duplicate phrases are skipped.',
     '电脑休眠': 'Computer sleep', '允许电脑休眠': 'Allow computer sleep', '持续禁止休眠': 'Keep awake', '所有会话结束允许休眠': 'Allow sleep when all sessions end', '系统默认，空闲后正常休眠': 'System default; sleep normally when idle', '保持唤醒，防黑屏锁屏': 'Stay awake to prevent screen lock', '任一会话运行中都保持唤醒': 'Stay awake while any session is running', '允许显示器休眠': 'Allow display sleep', '禁止休眠时，是否允许显示器单独黑屏': 'When sleep is blocked, allow the display to turn off',
-    '发送错误诊断': 'Send error diagnostics', '推荐开启': 'Recommended', '由环境变量控制': 'Controlled by environment variable', '默认开启 · 设置读取失败': 'Enabled by default · failed to read setting', '保存中…': 'Saving…', '此开关控制脱敏错误诊断。匿名安装数和日活独立统计（随机安装标识、系统、架构、版本、客户端类型及出口国家），不受此开关影响。不包含账号、会话内容、Token 或 API Key。': 'This switch controls redacted error diagnostics. Anonymous installation and daily active counts are collected independently (random installation ID, system, architecture, version, client type, and network country). No accounts, session content, tokens, or API keys.', '查看错误诊断说明': 'View diagnostics details', '问题反馈': 'Report an issue', '会话监听日志': 'Session monitor log', '仅保存在当前页面内存': 'Stored only in this page memory',
     '权限免打扰': 'Permission quiet mode', '异常中断会话': 'Continue interrupted sessions', '决策弹窗': 'Decision prompts', '用弹窗提问': 'Ask with a dialog', '确认弹窗自动允许': 'Auto-allow confirmation dialogs', '自动同步所有会话': 'Auto-sync all sessions', '会话消息索引': 'Message index', '引用消息文本': 'Quote message text', '选择登录方式': 'Choose a login method', '假退出': 'Soft logout', '无感登录': 'Seamless login',
     '未设置': 'Not set', '当前使用中': 'Currently active', '停止生成': 'Stop generating', '正常重启': 'Restart normally', '清空日志': 'Clear log', '开发者工具': 'Developer tools', '隐藏功能': 'Hidden feature', '卡死': 'Stuck', '任务': 'Task', '空间': 'Workspace', '全部': 'All', '今天': 'Today', '近 7 天': 'Last 7 days', '近 30 天': 'Last 30 days', '企业配额': 'Enterprise quota', '积分到期分布': 'Credit expiry distribution',
     '连接新服务…': 'Connecting to service…', '等待中': 'Waiting', '运行中': 'Running', '空闲': 'Idle', '已中断': 'Interrupted', '已停止': 'Stopped', '未确认': 'Unconfirmed', '等待确认': 'Waiting for confirmation', '等待新回复': 'Waiting for a new reply', '等待会话': 'Waiting for session', '等待允许': 'Waiting for approval', '整理中': 'Organizing', '恢复中': 'Restoring', '即将完成…': 'Finishing…', '已继续': 'Continued', '检测到会话异常中断，即将自动发送「': 'An interrupted session was detected. Sending “', '自动发送失败，请手动点击发送': 'Automatic send failed. Please click Send manually', '底层发送失败，请手动发送': 'Underlying send failed. Please send manually',
@@ -2695,7 +2600,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '本机回环 CDP 注入 · 不改官方安装包': 'Local CDP injection · official app untouched', '一个基于 ': 'A ', ' 的 WorkBuddy 桌面端增强工具。零侵入、零重签名——只把界面组件注入到正在运行的 WorkBuddy 渲染进程里。': ' WorkBuddy desktop enhancement tool using Chrome DevTools Protocol (CDP). No intrusion or re-signing; UI components are injected into the running renderer.', '问题反馈': 'Report an issue',
     // —— 覆盖度补齐（分区域，模板条目支持 {name} 占位，匹配时最长优先）——
     '(无标题)': 'Untitled', '，点击打开面板，可拖动': ' – click to open the panel, draggable', 'keepWork，点击打开面板，可拖动': 'keepWork – click to open the panel, draggable', '元素检查': 'Inspect element', '元素检查不可用：内部模块未加载': 'Element inspector unavailable: internal module not loaded', '元素拾取器尚未加载': 'Element picker is not loaded',
-    'DOM 元素检查器': 'DOM element inspector', '复制元素': 'Copy element', '关闭元素检查器': 'Close element inspector', '已复制元素': 'Element copied', '未找到可检查元素': 'No inspectable element found', '检查失败：': 'Inspection failed: ', '拾取模式：移动鼠标高亮元素，点击选中（Esc 退出）': 'Pick mode: move to highlight an element, click to select (Esc to exit)',
     '到期时间': 'Expiry', '剩余': 'Remaining', '剩余时间计算中': 'Calculating remaining time', '积分': 'Credits', '积分节点': 'Credit node', '积分查询超时': 'Credit query timed out', '个人版': 'Personal', '企业': 'Enterprise', '基础用量': 'Base usage', '赠送与加量包': 'Gift & bonus packs', '其他积分': 'Other credits', '即将过期': 'Expiring soon', '已过期': 'Expired',
     '积分未查询': 'Credits not queried', '上次查询：': 'Last checked: ', '刷新积分': 'Refresh credits', '刷新失败': 'Refresh failed',
     '账号切换': 'Account switch', '切换账号': 'Switch account', '读取账号中…': 'Loading accounts…', '暂无已备份账号': 'No backed-up accounts yet',
@@ -5182,10 +5086,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '<div class="wbs-head">',
       '<div class="wbs-head-left">',
       '<div class="wbs-title-wrap"><div class="wbs-title-row">',
-      '<button class="wbs-brand" id="wbs-title" type="button" title="点击打开官网">',
+      '<button class="wbs-brand" id="wbs-title" type="button" title="keepWork">',
       '<span class="wbs-brand-copy"><span class="wbs-title">' + WBS_PANEL_TITLE + '</span><span class="wbs-version-line" id="wbs-version-line"></span></span>',
       '</button>',
-      '<button class="wbs-pick-btn" id="wbs-pick-btn" type="button" style="display:none" title="元素检查">🔍</button>',
       '<span class="wbs-health-status" id="wbs-health-status" aria-live="polite"></span>',
       '</div></div>',
       '</div>',
@@ -8260,7 +8163,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var automationPane = root.querySelector('[data-pane="automations"]');
     var pcPane = root.querySelector('[data-pane="pc"]');
     var aboutPane = root.querySelector('[data-pane="about"]');
-    var hiddenToolsUnlocked = false;
     var logoutBtn = root.querySelector('[data-act="logout"]');
     var statusPopover = null;
     var statusPopoverOwner = null;
@@ -13549,15 +13451,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<div class="wbs-client-temp-actions"><button type="button" class="wbs-modal-btn" id="wbs-client-temp-scan">统计占用</button>' +
               '<button type="button" class="wbs-modal-btn" id="wbs-client-temp-clean" disabled>下次启动清理</button></div>' +
           '</div>' : '') +
-        '<div class="wbs-pcard wbs-monitor-log-card" id="wbs-monitor-log-card"' + (hiddenToolsUnlocked ? '' : ' style="display:none"') + '>' +
-          '<div class="wbs-telemetry-head">' +
-            '<div class="wbs-telemetry-label"><span class="wbs-pcard-title">会话监听日志</span><span class="wbs-pcard-sub">仅保存在当前页面内存</span></div>' +
-          '</div>' +
-          '<div class="wbs-monitor-log-inline" id="wbs-monitor-log-inline">' +
-            '<div class="wbs-monitor-log-session-list" aria-label="进行中的会话"></div>' +
-            '<div class="wbs-monitor-log-list" role="log" aria-live="polite">暂无进行中的会话</div>' +
-          '</div>' +
-        '</div>' +
         '';
 
       // 回拉 /api/about 填充信息（失败时保留硬编码占位）
@@ -13599,7 +13492,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       wireClientLaunchSettings();
       wireClientTempCleanup();
-      acRenderMonitorLogModal();
       // 自动更新：检查 + 红点 + 更新卡片
       checkForUpdate();
     }
@@ -14270,7 +14162,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       wireNoDisturbPane();
       wireAutoContinuePane();
       wireSessionControls();
-      // （开发调试入口已抽离至独立脚本 picker-internal.js，连点 logo 右侧按钮呼出）
     }
 
     var wallpaperRotationState = null;
@@ -15424,36 +15315,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 页面主题由 daemon 在早期注入/加载时恢复；不要延迟 POST 旧主题，
     // 否则旧页面的异步请求可能覆盖用户刚选择的主题。
 
-    // ===== 元素检查（隐藏入口，实现抽离在 picker-internal.js，git 不跟踪）=====
-    // 连续点击面板标题 5 次 → 在标题右侧显示「🔍 拾取」按钮；点击进入拾取模式。
-    // 实现代码在 picker-internal.js（daemon 拼注入脚本时若有该文件则注入，定义 window.__wbsStartPicked）；
-    // 他人环境没有该文件 → 按钮点击时 __wbsStartPicked 不存在 → toast 报错即可，不影响其他功能。
-    var piTitle = root.querySelector('#wbs-title');
-    var piPickBtn = root.querySelector('#wbs-pick-btn');
-    if (piTitle) {
-      var brandClicks = createBrandClickAction({
-        setTimeout: setBuildTimeout, clearTimeout: function (id) { clearTimeout(id); },
-        unlockDebug: function () {
-          hiddenToolsUnlocked = true;
-          if (piPickBtn) piPickBtn.style.display = '';
-          var monitorLogCard = aboutPane && aboutPane.querySelector('#wbs-monitor-log-card');
-          if (monitorLogCard) monitorLogCard.style.display = '';
-          try { toast('隐藏工具已呼出', false, root); } catch (_) {}
-        },
-      });
-      listen(piTitle, 'click', function (event) { event.preventDefault(); brandClicks.click(); });
-      registerDisposer(brandClicks.destroy);
-    }
-    if (piPickBtn) {
-      piPickBtn.addEventListener('click', function () {
-        if (typeof window.__wbsStartPicked === 'function') {
-          window.__wbsStartPicked();
-        } else {
-          toast('元素检查不可用：内部模块未加载', true, root);
-        }
-      });
-    }
-
     // ===== 头像（官方 footer-brand-logo SVG / 自定义上传，localStorage 持久化，定时保持）=====
     var avatarLibrary = createAvatarLibrary({
       getItem: function (key) { return localStorage.getItem(key); },
@@ -16067,7 +15928,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var acCurrentUidPromise = null;
     var acRunning = false;
     var acStatusTimer = null;
-    var acMonitorRegistry = createSessionMonitorRegistry({ maxLogs: 180 });
     var acMulti = {
       generation: 0,
       sessions: Object.create(null),
@@ -16215,24 +16075,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           ? controller.getSessionViewState() : null;
         return String((view && (view.title || view.name)) || '').slice(0, 120);
       } catch (_) { return ''; }
-    }
-
-    function acMonitorLog(sessionId, event, detail) {
-      if (!sessionId) return;
-      acMonitorRegistry.append(sessionId, event, detail || {});
-      acScheduleMonitorLogRender();
-    }
-
-    var acMonitorLogFrame = null;
-    function acScheduleMonitorLogRender() {
-      if (CAPS.enhance === false || CAPS.enhance === 'composer') return;
-      if (acMonitorLogFrame != null) return;
-      var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 40); };
-      acMonitorLogFrame = raf(function () {
-        acMonitorLogFrame = null;
-        acRenderLog();
-        acRenderMonitorLogModal();
-      });
     }
 
     function acResetState() {
@@ -17358,11 +17200,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!session || !session.id) return;
       var previous = session.status;
       session.status = status;
-      acMonitorRegistry.update(session.id, { title: session.title, status: status });
       // Store subscriptions can emit on every streaming chunk. Keep the live
       // viewer useful by logging transitions and explicit operations only.
       var operation = /^(discovered|sending|continue-sent|send-error|send-unconfirmed|input-busy|interrupted|completed|stopped|awaiting-approval)$/.test(status);
-      if (previous !== status || operation) acMonitorLog(session.id, status, detail || {});
     }
 
     function acMultiCreateSession(update, source) {
@@ -17392,8 +17232,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         resourceUpdatedAt: Date.now(),
       };
       acMulti.sessions[session.id] = session;
-      acMonitorRegistry.ensure(session.id, { title: session.title, status: session.status });
-      acMonitorLog(session.id, 'discovered', { source: source || 'session-resource' });
       return session;
     }
 
@@ -17530,7 +17368,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       acNotifyLimit(snapshot);
       session.lastSeen = Date.now();
       session.title = session.title || acSessionTitle(session.controller);
-      acMonitorRegistry.ensure(session.id, { title: session.title });
       session.hadActivity = session.hadActivity || isSessionMonitorInProgress(snapshot);
       if (snapshot.hydrating) {
         session.awaitingNewReply = true;
@@ -17669,9 +17506,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!session || !acMulti.sessions[session.id]) return;
       acMultiDetachController(session);
       delete acMulti.sessions[session.id];
-      acMonitorRegistry.remove(session.id);
-      if (acMonitorSelectedId === session.id) acMonitorSelectedId = '';
-      acScheduleMonitorLogRender();
     }
 
     function acMultiDetachController(session) {
@@ -17718,7 +17552,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var now2 = Date.now();
           if (!acMulti._probeUnknownAt || now2 - acMulti._probeUnknownAt > 30000) {
             acMulti._probeUnknownAt = now2;
-            acMonitorLog('(sidebar)', 'awaiting-approval', { source: 'sidebar-tag', tag: label, title: title.slice(0, 60) });
           }
         }
       }
@@ -17872,7 +17705,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       acAutoApprove.lastRunAt = now;
       acAutoApprove.busy = true;
       try { window.__wbsAutoApproveGateTarget = { found: true, title: targetTitle.slice(0, 40), clickedAt: new Date().toISOString() }; } catch (_) {}
-      acMonitorLog('(auto-approve)', 'approval-activating', { title: targetTitle.slice(0, 40), source: 'sidebar-tag' });
       // 真实鼠标点击（daemon CDP）：官方拒绝 isTrusted=false 的 click()
       acAutoApproveClickItem(target);
       var waited = 0;
@@ -17909,7 +17741,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         if (still && !noDialog && waited < 15000) return;
         if (acAutoApprove.timer) { clearInterval(acAutoApprove.timer); acAutoApprove.timer = null; }
-        acMonitorLog('(auto-approve)', still ? (noDialog ? 'approval-no-dialog' : 'approval-timeout') : 'approval-resolved', { title: tTitle.slice(0, 40), waitedMs: waited * 1000 });
         // —— episodes 结果落账：本次 episode 已切过去看过一次，记 visited；no-dialog 额外记 noAction ——
         if (sid) {
           var ecur = acAutoApprove.episodes[sid] || { seenPending: true, since: Date.now() };
@@ -17932,7 +17763,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           window.__wbsAutoApproveRestored = { title: oTitle.slice(0, 40), itemByRef: !!(originItemRef && originItemRef.isConnected), itemByTitle: !!(!((originItemRef && originItemRef.isConnected)) && originItem), at: new Date().toISOString() };
         } catch (_) {}
         if (originItem) acAutoApproveClickItem(originItem);
-        acMonitorLog('(auto-approve)', 'approval-restored', { title: oTitle.slice(0, 40), itemFound: !!originItem });
         acAutoApprove.busy = false;
       }, 1000);
     }
@@ -18064,12 +17894,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       acMultiUnbindSessionResource();
       Object.keys(acMulti.sessions).forEach(function (id) {
         acMultiDetachController(acMulti.sessions[id]);
-        acMonitorRegistry.remove(id);
       });
       acMulti.sessions = Object.create(null);
       acMulti.sidebarReconcileAt = 0;
-      acMonitorSelectedId = '';
-      acScheduleMonitorLogRender();
     }
 
     function acStartMonitor() {
@@ -18091,80 +17918,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           pre.scrollTop = pre.scrollHeight;
         }
       } catch (e) {}
-    }
-
-    var acMonitorSelectedId = '';
-    function acMonitorStatusLabel(status) {
-      var labels = {
-        discovered: '已发现', running: '运行中', pending: '等待中', hydrating: '恢复中', 'awaiting-approval': '等待允许',
-        'waiting-new-reply': '等待新回复', settling: '整理中', interrupted: '已中断', sending: '发送中',
-        'continue-sent': '已继续', completed: '已完成', stopped: '已停止', idle: '空闲',
-        'send-error': '发送失败', 'send-unconfirmed': '未确认', 'input-busy': '输入框占用', unknown: '未知',
-      };
-      return labels[status] || status || '未知';
-    }
-    function acMonitorSafeDetail(detail) {
-      var src = detail && typeof detail === 'object' ? detail : {};
-      var safe = {};
-      Object.keys(src).forEach(function (key) {
-        if (/text|prompt|content|token|key|path|cookie|account|nickname/i.test(key)) return;
-        var value = src[key];
-        if (value == null || typeof value === 'function') return;
-        safe[key] = typeof value === 'string' ? value.slice(0, 160) : value;
-      });
-      var out = JSON.stringify(safe);
-      return out === '{}' ? '' : out;
-    }
-    function acRenderMonitorLogModal() {
-      var host = aboutPane && aboutPane.querySelector('#wbs-monitor-log-inline');
-      if (!host) return;
-      var tabs = host.querySelector('.wbs-monitor-log-session-list');
-      var list = host.querySelector('.wbs-monitor-log-list');
-      if (!tabs || !list) return;
-      // 只显示进行中/待处理的真实会话：
-    //  - completed/stopped 是终态，不出现在「进行中的会话」；
-    //  - id 以 '(' 开头的（(auto-approve)/(sidebar)）是日志通道占位，不作为会话 tab；
-    //  - 超过 10 分钟无任何更新的"运行中/已发现"视为已结束（官方背景态回收滞后）。
-    var sessions = acMonitorRegistry.list().filter(function (s) {
-      if (s.status === 'completed' || s.status === 'stopped') return false;
-      if (String(s.id || '').charAt(0) === '(') return false;
-      if (!(Number(s.updatedAt) > 0) || Date.now() - Number(s.updatedAt) > 10 * 60 * 1000) return false;
-      return true;
-    });
-      if (!sessions.length) {
-        acMonitorSelectedId = '';
-        tabs.textContent = '';
-        list.textContent = '暂无进行中的会话';
-        return;
-      }
-      if (!sessions.some(function (item) { return item.id === acMonitorSelectedId; })) acMonitorSelectedId = sessions[0].id;
-      tabs.textContent = '';
-      sessions.forEach(function (session) {
-        var tab = document.createElement('button');
-        tab.type = 'button';
-        tab.className = 'wbs-monitor-log-session-btn' + (session.id === acMonitorSelectedId ? ' active' : '');
-        tab.setAttribute('aria-pressed', session.id === acMonitorSelectedId ? 'true' : 'false');
-        tab.title = session.id;
-        var name = session.title || ('会话 ' + session.id.slice(0, 8));
-        tab.textContent = name + ' · ' + acMonitorStatusLabel(session.status);
-        tab.addEventListener('click', function () { acMonitorSelectedId = session.id; acRenderMonitorLogModal(); });
-        tabs.appendChild(tab);
-      });
-      var selected = sessions.find(function (item) { return item.id === acMonitorSelectedId; });
-      list.textContent = '';
-      if (!selected || !selected.logs.length) {
-        list.textContent = '该会话暂无操作日志';
-        return;
-      }
-      selected.logs.forEach(function (entry) {
-        var row = document.createElement('div');
-        row.className = 'wbs-monitor-log-entry';
-        var time = new Date(entry.at).toLocaleTimeString();
-        var detail = acMonitorSafeDetail(entry.detail);
-        row.textContent = '[' + time + '] ' + acMonitorStatusLabel(entry.event) + (detail ? ' · ' + detail : '');
-        list.appendChild(row);
-      });
-      list.scrollTop = list.scrollHeight;
     }
 
     function wireAutoContinuePane() {
@@ -18363,13 +18116,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       acStopMonitor();
       stopNoDisturbAutoApprove();
       stopUntilDoneCheck();
-      if (acMonitorLogFrame != null) {
-        try {
-          var cancelFrame = window.cancelAnimationFrame || clearTimeout;
-          cancelFrame(acMonitorLogFrame);
-        } catch (e) {}
-        acMonitorLogFrame = null;
-      }
       if (acStatusTimer) { clearTimeout(acStatusTimer); acStatusTimer = null; }
     });
 
@@ -18528,11 +18274,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (!approval.kind) continue;
           b.setAttribute('data-nd-auto', '1');
           var sessionId = ndSessionIdForNode(b);
-          // The viewer represents active Auto-Continue sessions only; do not
-          // create a permanent tab for a one-off approval when that monitor is off.
-          if (sessionId && acRunning && acMulti.sessions[sessionId]) {
-            acMonitorLog(sessionId, 'approval-clicked', { kind: approval.kind, source: 'dom' });
-          }
           toNdAudit(approval.kind, t);
           try { if (b.click) b.click(); } catch (e) {}
         }
@@ -21593,15 +21334,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-lang-seg .wbs-sess-seg-btn{padding:6px 14px}',
     '.wbs-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 12px;border-bottom:1px solid var(--wb-border-subtle,#f0f0f0);background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 30%,transparent)}',
     '.wbs-head-left{display:flex;align-items:center;gap:9px;min-width:0}',
-    '.wbs-brand{display:inline-flex;align-items:center;max-width:100%;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;user-select:none}.wbs-brand:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:4px}.wbs-brand-copy{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:0}',
+    '.wbs-brand{display:inline-flex;align-items:center;max-width:100%;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:default;user-select:none}.wbs-brand:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:4px}.wbs-brand-copy{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:0}',
     '.wbs-title-wrap{display:flex;flex-direction:column;align-items:flex-start;min-width:0}',
     '.wbs-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;min-width:0}',
     '.wbs-title{font-family:"Avenir Next",Avenir,"Segoe UI Variable Display","Segoe UI",sans-serif;font-size:15px;line-height:1.15;font-weight:750;letter-spacing:-.55px;color:var(--wb-color-text-primary,#1f1f1f);white-space:nowrap;user-select:none}',
     '.wbs-model-shared-hint{align-self:center;font-size:11px;color:var(--wb-color-text-secondary,#666);line-height:1.5}',
     '.wbs-version-line{margin:0;color:var(--wb-color-text-tertiary,#a3a6ad);font-size:9px;font-weight:400;line-height:1.2;letter-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap}',
-    /* 元素检查拾取按钮（隐藏入口，连点标题 5 次显示） */
-    '.wbs-pick-btn{flex:0 0 auto;width:22px;height:22px;border:none;border-radius:7px;background:color-mix(in srgb,var(--wb-accent-blue,#4f86ff) 14%,transparent);color:var(--wb-accent-blue,#4f86ff);font-size:12px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .15s}',
-    '.wbs-pick-btn:hover{background:color-mix(in srgb,var(--wb-accent-blue,#4f86ff) 24%,transparent)}',
     '.wbs-btn-close{position:relative;z-index:1;border:none;background:none;color:var(--wb-icon-tertiary,#999);font-size:16px;cursor:pointer;padding:4px 6px;border-radius:6px;line-height:1}',
     '.wbs-btn-close:hover{color:var(--wb-color-text-primary,#1f1f1f);background:var(--wb-bg-hover,#f5f5f5)}',
     // 面板高度由窗口几何独占管理（可拖拽/拉伸/最大化），body 只负责吃掉剩余空间。
@@ -22307,18 +22045,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-about-desc b{color:var(--wb-color-text-primary,#1f1f1f);font-weight:600}',
     '.wbs-about-name-row{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}',
     '.wbs-about-name-row .wbs-about-ver{font-family:ui-monospace,SF Mono,Menlo,monospace;font-size:11px;font-weight:500;color:var(--wb-icon-tertiary,#999);letter-spacing:.3px;margin-top:3px}',
-    '.wbs-telemetry-card{padding:6px 14px 8px;margin:2px 0 4px;background:transparent;border:none;opacity:.75}',
-    '.wbs-telemetry-card .wbs-pcard-title{font-size:11px;color:var(--wb-icon-tertiary,#999)}',
-    '.wbs-telemetry-card .wbs-telemetry-status{font-size:10.5px;color:var(--wb-icon-tertiary,#999)}',
-    '.wbs-telemetry-ctrl{display:flex;align-items:center;gap:8px;flex-shrink:0}',
-    '.wbs-telemetry-reco{font-size:10.5px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
-    '.wbs-telemetry-head{display:flex;align-items:center;justify-content:space-between;gap:12px}',
-    '.wbs-telemetry-label{display:flex;align-items:center;gap:5px;min-width:0}',
-    '.wbs-telemetry-label .wbs-pcard-title{margin-bottom:0}',
-    '.wbs-telemetry-help{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--wb-icon-tertiary,#888);cursor:help;outline:none}',
-    '.wbs-telemetry-help:hover,.wbs-telemetry-help:focus{color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-telemetry-tooltip{position:absolute;z-index:20;left:0;top:calc(100% + 7px);width:245px;padding:7px 9px;border:1px solid var(--wb-border-default,rgba(0,0,0,.14));border-radius:7px;background:var(--wb-bg-primary,#fff);box-shadow:0 6px 18px rgba(0,0,0,.14);color:var(--wb-color-text-primary,#1f1f1f);font-size:11px;font-weight:400;line-height:1.5;white-space:normal;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-2px);transition:opacity .12s,transform .12s,visibility .12s}',
-    '.wbs-telemetry-help:hover .wbs-telemetry-tooltip,.wbs-telemetry-help:focus .wbs-telemetry-tooltip{opacity:1;visibility:visible;transform:translateY(0)}',
     '.wbs-qp-insert-tooltip{position:fixed;z-index:2147483647;box-sizing:border-box;width:max-content;max-width:calc(100vw - 16px);transform:none;overflow-wrap:anywhere}.wbs-qp-insert-tooltip.is-visible{opacity:1;visibility:visible;transform:none}',
     '.wbs-explore-action-tip .wbs-explore-tip{opacity:0!important;visibility:hidden!important;pointer-events:none!important}',
     'html.cb-dark .wbs-qp-insert-tooltip,html[data-theme="dark"] .wbs-qp-insert-tooltip,body[data-vscode-theme-name*="dark" i] .wbs-qp-insert-tooltip{background:var(--wb-bg-popover,#202126);color:var(--wb-color-text-primary,#f2f3f5);border-color:var(--wb-border-default,rgba(255,255,255,.16));box-shadow:0 6px 18px rgba(0,0,0,.4)}',
@@ -22326,17 +22053,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fork-tooltip-title{display:block;font-size:14px;font-weight:600;line-height:1.35}.wbs-fork-tooltip-description{display:block;margin-top:3px;font-size:11px;line-height:1.5}',
     'html.cb-dark .wbs-fork-tooltip,html[data-theme="dark"] .wbs-fork-tooltip,body[data-vscode-theme-name*="dark" i] .wbs-fork-tooltip{background:var(--wb-bg-popover,#202126);color:var(--wb-color-text-primary,#f2f3f5);border-color:var(--wb-border-default,rgba(255,255,255,.16));box-shadow:0 6px 18px rgba(0,0,0,.4)}',
     '.wbs-telemetry-switch{flex:0 0 36px}',
-    '.wbs-telemetry-status{margin-top:5px;font-size:10.5px;color:var(--wb-button-primary-bg,#1f1f1f);font-weight:600}',
-    '.wbs-telemetry-status.is-off{color:var(--wb-icon-tertiary,#999);font-weight:500}',
-    '.wbs-monitor-log-card{padding:7px 12px;margin:2px 0 4px;background:transparent;border:none}',
-    '.wbs-monitor-log-inline{display:flex;flex-direction:column;gap:5px;min-width:0}',
-    '.wbs-monitor-log-session-list{display:flex;flex-direction:column;gap:3px;max-height:92px;overflow-y:auto;overscroll-behavior:contain;padding:1px 0;scrollbar-width:thin}',
-    '.wbs-monitor-log-session-btn{display:block;box-sizing:border-box;width:100%;min-height:25px;padding:4px 7px;border:1px solid var(--wb-border-subtle,#ededed);border-radius:7px;background:var(--wb-bg-secondary,#fafafa);color:var(--wb-icon-secondary,#666);font:600 10.5px/1.25 inherit;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,color .15s}',
-    '.wbs-monitor-log-session-btn:hover{background:var(--wb-bg-hover,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f)}',
-    '.wbs-monitor-log-session-btn.active{border-color:var(--wb-button-primary-bg,#1f1f1f);background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 10%,var(--wb-bg-secondary,#fafafa));color:var(--wb-color-text-primary,#1f1f1f)}',
-    '.wbs-monitor-log-list{min-height:62px;max-height:154px;overflow-y:auto;overscroll-behavior:contain;padding:5px 7px;border:1px solid var(--wb-border-subtle,#ededed);border-radius:7px;background:color-mix(in srgb,var(--wb-bg-secondary,#fafafa) 65%,transparent);font:10px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--wb-icon-secondary,#666);white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}',
-    '.wbs-monitor-log-entry{padding:2px 0;border-bottom:1px solid color-mix(in srgb,var(--wb-border-subtle,#ededed) 70%,transparent);overflow-wrap:anywhere}',
-    '.wbs-monitor-log-entry:last-child{border-bottom:none}',
     '.wbs-about-foot{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px}',
     '.wbs-about-ver{font-family:ui-monospace,SF Mono,Menlo,monospace;font-size:11px;font-weight:500;color:var(--wb-icon-tertiary,#999);letter-spacing:.3px}',
     /* 自动更新：tab 红点 + 更新卡片 */
