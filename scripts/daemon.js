@@ -4020,6 +4020,9 @@ async function assertSessionSyncIdle(sessionIds = []) {
 // 「同步失败 · 会话文件正在变化，请稍后重试」（实测 2026-12-08 13:47）。
 // 永远处于 working 的僵尸行（崩溃遗留）超过 30 分钟就不再拦切换，避免切号被锁死。
 const RUNNING_SESSION_STALE_MS = 30 * 60 * 1000;
+// 探针可用时，库里 working 的行只在这个窗口内才算「仍在跑」：
+// 状态复位通常紧随一轮结束，滞后几秒正常，滞后几分钟就是没复位。
+const RUNNING_SESSION_RECENT_MS = 90 * 1000;
 async function listRunningSessions(uid) {
   const accountUid = String(uid || '').trim();
   const ids = new Set();
@@ -4056,10 +4059,18 @@ async function listRunningSessions(uid) {
   const rowById = new Map();
   for (const row of rows) {
     const at = Number(row.updated_at) || 0;
-    if (!at || now - at > RUNNING_SESSION_STALE_MS) continue;
+    if (!at) continue;
     if (accountUid && String(row.user_id || '') !== accountUid) continue;
     rowById.set(String(row.id), row);
-    ids.add(String(row.id));
+  }
+  // 探针可用时以探针为准：库里还是 working 但界面确认没在写的，多半是「上一轮刚结束、
+  // 状态还没复位」。这类行只有 90 秒内仍在更新的才算还在跑——否则会把用户永久拦在闸门里，
+  // 只能重启客户端。探针不可用（CDP 断开/未注入）时退回 30 分钟保守判断。
+  const recentMs = probed ? RUNNING_SESSION_RECENT_MS : RUNNING_SESSION_STALE_MS;
+  for (const [sessionId, row] of rowById) {
+    const at = Number(row.updated_at) || 0;
+    if (now - at > recentMs) continue;
+    ids.add(sessionId);
   }
   // 3) 探针报上来、库里状态已回声的会话：补一次标题查询，闸门要能显示名字。
   const missing = Array.from(ids).filter((sessionId) => !rowById.has(sessionId));
