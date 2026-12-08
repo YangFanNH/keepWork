@@ -61,6 +61,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 删除备份在面板不可见（只有 CLI） | `inject.js`（备份面板） | 已内联（列表 / 搜索 / 剩余天数 / 一键恢复） |
 | 会话栏目不方便不直观不易操作 | `inject.js` | 已内联（搜索 / 账号色点 / 三种分组 / 冲突置顶 / 状态标记） |
 | 面板「点放大后黏在鼠标上、点哪儿都没反应」 | `inject.js`（手势收尾改捕获阶段 + `resetPanelGesture`） | 已内联（pointerup 不再被 root 隔离层吞掉 / `buttons===0` 兜底 / 几何记录 v2 校验） |
+| 面板拖到顶部后 WorkBuddy 顶栏点不动（关不掉窗口） | `inject.js`（`hostTopChromeBottom` 顶边夹紧） | 已内联（顶边停在宿主窗口栏下沿，量不到时退化 32px） |
 
 ## 修改与提交
 

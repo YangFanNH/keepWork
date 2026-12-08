@@ -118,8 +118,23 @@ console.log('场景 5：尺寸记忆与越界保护');
   check('打开面板时按当前视口夹紧一次', /if \(panelGeometry\) applyPanelGeometry\(\)/.test(inject));
   check('至少保留 80px 在屏内（标题栏抓得到）',
     inject.includes('Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80))'));
-  check('顶部不会拖出屏幕', inject.includes('Math.max(0, Math.min(panelGeometry.top, vh - 44))'));
+  check('顶部不会拖出屏幕', inject.includes('Math.min(panelGeometry.top, vh - 44)'));
   check('localStorage 异常不阻断（隐私模式）', /function savePanelGeometry\(\) \{[\s\S]{0,120}?try \{/.test(inject));
+}
+
+console.log('场景 5b：顶边不压住宿主窗口栏');
+{
+  // 面板是半透明的：压住菜单 / 搜索 / 分享 / 最小化·最大化·关闭时，用户看着按钮还在，
+  // 点击却被面板吃掉 —— 实测用户反馈「拖到顶部后 WorkBuddy 顶部就点不动了」。
+  check('能测出宿主顶部窗口栏高度', /function hostTopChromeBottom/.test(inject)
+    && /\.workbuddy-topbar/.test(inject) && /\.workbuddy-window-controls/.test(inject));
+  check('顶边按窗口栏下沿夹紧', /var topLimit = Math\.min\(hostTopChromeBottom\(\)/.test(inject)
+    && /panelGeometry\.top = Math\.max\(topLimit/.test(inject));
+  check('还原位置同样受窗口栏约束', /restore\.top = Math\.max\(topLimit/.test(inject));
+  check('宿主改版量不到时退化为 32px（宁可多留，不压死窗口按钮）',
+    /HOST_TOP_CHROME_FALLBACK = 32/.test(inject) && /return bottom > 0 \? Math\.round\(bottom\) : HOST_TOP_CHROME_FALLBACK/.test(inject));
+  check('面板撑满视口时不再强行留白（否则会顶出屏幕）',
+    /Math\.min\(hostTopChromeBottom\(\), Math\.max\(0, vh - height - 8\)\)/.test(inject));
 }
 
 console.log('场景 6：子弹窗不再被压小');

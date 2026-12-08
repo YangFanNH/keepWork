@@ -96,7 +96,7 @@ async function main() {
   check('打开后无残留手势', !initial.dragging && !initial.bodyLocked);
   check('拉伸手柄只有 8 个（重新注入不叠加）', initial.handles === 8, '实际 ' + initial.handles);
 
-  console.log('\n--- 真实拖动标题栏（拖到 (80,60)，顺带验证位置跟随）---');
+  console.log('\n--- 真实拖动标题栏（拖到 (80,120)，顺带验证位置跟随）---');
   const headPoint = await evaluate(`(function(){
     var h = document.querySelector('.wbs-head');
     var r = h.getBoundingClientRect();
@@ -111,7 +111,7 @@ async function main() {
   })()`);
   // 拖到固定目标点，后续步骤才有确定性（面板可能停在任意历史位置）
   const dragDx = 80 - initial.left;
-  const dragDy = 60 - initial.top;
+  const dragDy = 120 - initial.top;
   await mouse('mouseMoved', headPoint.x, headPoint.y);
   await mouse('mousePressed', headPoint.x, headPoint.y);
   for (let i = 1; i <= 5; i += 1) {
@@ -123,7 +123,7 @@ async function main() {
   console.log(JSON.stringify(dragged));
   check('拖拽结束立即解除 dragging（黏鼠标的根因）', !dragged.dragging);
   check('body 的 user-select 锁解除', !dragged.bodyLocked);
-  check('位置精确跟随指针到 (80,60)', Math.abs(dragged.left - 80) <= 2 && Math.abs(dragged.top - 60) <= 2,
+  check('位置精确跟随指针到 (80,120)', Math.abs(dragged.left - 80) <= 2 && Math.abs(dragged.top - 120) <= 2,
     `实际 ${dragged.left},${dragged.top}`);
 
   console.log('\n--- 松手后仅移动鼠标，面板不应跟随 ---');
@@ -180,6 +180,48 @@ async function main() {
   check('拉伸结束立即解除 resizing', !seAfter.dragging && !seAfter.bodyLocked);
   check('尺寸确实变大', seAfter.width > seBefore.width && seAfter.height > seBefore.height,
     `${seBefore.width}x${seBefore.height} → ${seAfter.width}x${seAfter.height}`);
+
+  console.log('\n--- 拖到顶部：不能压住宿主窗口栏（菜单/搜索/窗口按钮）---');
+  const chromeBottom = await evaluate(`(function () {
+    var sels = ['.workbuddy-window-controls', '.workbuddy-topbar', '.layout-window-frame__titlebar', '.titlebar-row'];
+    var bottom = 0;
+    sels.forEach(function (s) {
+      document.querySelectorAll(s).forEach(function (n) {
+        if (n.closest('.wbs-panel')) return;
+        var r = n.getBoundingClientRect();
+        if (!r.height || r.top > 56 || r.bottom > 220) return;
+        bottom = Math.max(bottom, r.bottom);
+      });
+    });
+    return Math.round(bottom);
+  })()`);
+  const upHead = await evaluate(`(function () {
+    var h = document.querySelector('.wbs-head');
+    var r = h.getBoundingClientRect();
+    for (var x = Math.round(r.left) + 10; x < r.right - 10; x += 20) {
+      var y = Math.round(r.top + r.height / 2);
+      var el = document.elementFromPoint(x, y);
+      if (el && el.classList && el.classList.contains('wbs-head')) return { x: x, y: y };
+    }
+    return null;
+  })()`);
+  await mouse('mouseMoved', upHead.x, upHead.y);
+  await mouse('mousePressed', upHead.x, upHead.y);
+  for (let i = 1; i <= 6; i += 1) await mouse('mouseMoved', upHead.x, Math.round(upHead.y - i * 70), 1);
+  await mouse('mouseReleased', upHead.x, upHead.y - 420);
+  await wait(300);
+  const atTop = await snap();
+  console.log('   窗口栏下沿', chromeBottom, '| 面板', JSON.stringify({ l: atTop.left, t: atTop.top, w: atTop.width, h: atTop.height }));
+  check('顶边停在窗口栏下沿（不会压住窗口按钮）', atTop.top >= chromeBottom - 1,
+    `top=${atTop.top}，窗口栏下沿=${chromeBottom}`);
+  const chromeClickable = await evaluate(`(function () {
+    var box = document.querySelector('.workbuddy-window-controls');
+    if (!box) return true;
+    var r = box.getBoundingClientRect();
+    var el = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+    return !!(el && !el.closest('.wbs-root'));
+  })()`);
+  check('窗口按钮位置仍命中宿主（点击不被面板吃掉）', chromeClickable === true);
 
   console.log('\n--- 最大化 ---');
   const maxBtn = await pointOf('[data-act="maximize"]');

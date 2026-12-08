@@ -14805,6 +14805,34 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     // 位置与尺寸必须始终留在可视区内：窗口缩小或分辨率变化后，
     // 否则面板会整个跑到屏幕外，用户以为面板消失了。
+    // 宿主窗口顶部的那条「窗口栏」：系统拖拽条（菜单栏 + 最小化/最大化/关闭）+ 顶栏工具条。
+    // 面板不能压住它——面板是半透明的，压上去看着按钮还在，实际点击全被面板吃掉，
+    // 用户会以为「拖到顶部后 WorkBuddy 就点不动了」，极端情况连窗口都关不掉。
+    var HOST_TOP_CHROME_SELECTORS = [
+      '.workbuddy-window-controls',
+      '.workbuddy-topbar',
+      '.layout-window-frame__titlebar',
+      '.titlebar-row',
+      '.settings-window-chrome',
+    ];
+    var HOST_TOP_CHROME_FALLBACK = 32;
+    function hostTopChromeBottom() {
+      var bottom = 0;
+      for (var i = 0; i < HOST_TOP_CHROME_SELECTORS.length; i++) {
+        var nodes = document.querySelectorAll(HOST_TOP_CHROME_SELECTORS[i]);
+        for (var j = 0; j < nodes.length; j++) {
+          var node = nodes[j];
+          if (!node || (node.closest && node.closest('.wbs-root'))) continue;
+          var rect = node.getBoundingClientRect();
+          // 只认贴着窗口顶部、且不像整块内容区的元素
+          if (rect.height <= 0 || rect.top > 56 || rect.bottom > 220) continue;
+          if (rect.bottom > bottom) bottom = rect.bottom;
+        }
+      }
+      // 量不到（宿主改版）时退化成「系统拖拽条高度」，宁可多留 32px 也不要把窗口按钮压死。
+      return bottom > 0 ? Math.round(bottom) : HOST_TOP_CHROME_FALLBACK;
+    }
+
     function clampPanelGeometry() {
       var vw = Math.max(320, window.innerWidth || 1280);
       var vh = Math.max(320, window.innerHeight || 800);
@@ -14826,14 +14854,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       // 至少保留 80px 在屏幕内，保证标题栏永远抓得到。
       panelGeometry.left = Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80));
-      panelGeometry.top = Math.max(0, Math.min(panelGeometry.top, vh - 44));
+      // 顶边不能压住宿主窗口栏：否则菜单 / 搜索 / 分享 / 最小化·最大化·关闭全部点不动。
+      var topLimit = Math.min(hostTopChromeBottom(), Math.max(0, vh - height - 8));
+      panelGeometry.top = Math.max(topLimit, Math.min(panelGeometry.top, vh - 44));
       // 还原目标也一并夹紧：存的时候窗口可能更大，直接照搬会把面板「还原」到屏幕外。
       var restore = panelGeometry.restore;
       if (restore) {
         restore.width = Math.max(PANEL_MIN_WIDTH, Math.min(finiteOr(restore.width, width), vw));
         restore.height = Math.max(PANEL_MIN_HEIGHT, Math.min(finiteOr(restore.height, height), vh));
         restore.left = Math.max(-(restore.width - 80), Math.min(finiteOr(restore.left, 0), vw - 80));
-        restore.top = Math.max(0, Math.min(finiteOr(restore.top, 0), vh - 44));
+        restore.top = Math.max(topLimit, Math.min(finiteOr(restore.top, 0), vh - 44));
       }
     }
 
