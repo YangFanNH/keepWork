@@ -64,6 +64,7 @@ uninstall-repo.ps1      卸载实现，只删本体、不碰仓库文件
 | 面板「点放大后黏在鼠标上、点哪儿都没反应」 | `inject.js`（手势收尾改捕获阶段 + `resetPanelGesture`） | 已内联（pointerup 不再被 root 隔离层吞掉 / `buttons===0` 兜底 / 几何记录 v2 校验） |
 | 面板拖到顶部后 WorkBuddy 顶栏点不动（关不掉窗口） | `inject.js`（`hostTopChromeBottom` 顶边夹紧） | 已内联（顶边停在宿主窗口栏下沿，量不到时退化 32px） |
 | 面板最大化后盖掉整个 WorkBuddy、下方还空一大块 | `inject.js`（最大化只铺满工作区 + `.wbs-body` 去掉写死高度） | 已内联（严格说铺满「窗口栏以下」；body 走 flex 铺满） |
+| 两账号「最近」与分组不一致（任务标记 `is_playground` 不同步） | `session-attr-sync.js`、`daemon.js`（`alignSessionTaskFlags` 挂在分组合并链路） | 已内联（三向基线 + 无基线按「非任务」；当前账号 3 条任务会话归位、3 个分组恢复显示） |
 
 ## 修改与提交
 
@@ -82,6 +83,7 @@ node tools/test-lineage-exclusivity.js    # 21 项回归
 node tools/test-credit-grants.js          # 18 项回归（积分获取曲线）
 node tools/test-switch-conflict-gate.js   # 38 项回归（切号冲突闸门 + 处理后抑制 + 浮层收尾）
 node tools/test-space-merge.js            # 32 项回归（分组三向合并 + 面板分组键归一化）
+node tools/test-session-attr-sync.js      # 25 项回归（任务标记跨账号对齐）
 node tools/test-session-lifecycle.js      # 30 项回归（删除/归档/未读 + 删除备份）
 node tools/test-delete-backup-panel.js    # 26 项回归（删除备份面板）
 node tools/test-session-panel-ux.js       # 35 项回归（会话栏目搜索/分组/账号标记/冲突置顶）
@@ -101,7 +103,7 @@ git add -A && git commit -m "fix(daemon): …"
 
 | 工具 | 用途 |
 |------|------|
-| `tools/verify-sources.js` | **源码不变量校验**（46 项）——官方更新后第一时间跑，看丢了哪些修复 |
+| `tools/verify-sources.js` | **源码不变量校验**（49 项）——官方更新后第一时间跑，看丢了哪些修复 |
 | `tools/test-session-sync-cache.js` | 会话指纹缓存淘汰回归（16 项） |
 | `tools/test-artifact-index-semantics.js` | 产物索引语义指纹回归（9 项）：时间戳/内嵌会话 id 不得判成内容差异 |
 | `tools/test-session-sync-compare.js` | 快照比较回归（15 项）：锁文件排除、产物索引落后/领先/分叉、size 差异 |
@@ -112,6 +114,8 @@ git add -A && git commit -m "fix(daemon): …"
 | `tools/test-credit-live-settle.js` | 实时额度结算回归（15 项）：增量漏结算复现、当天全量结算、done 晚到、幽灵轮次不误撤 |
 | `tools/test-credit-grants.js` | 积分领取时刻与获取曲线回归（18 项）：CreateTime、用光/过期仍计入、月度周期、日期汇总、去重、请求体 |
 | `tools/test-space-merge.js` | 分组三向合并回归（32 项）：并集补建、路径身份、字段冲突、墓碑与复活、顺序重编号、cwd 归组、面板分组键归一化 |
+| `tools/test-session-attr-sync.js` | 任务标记（`is_playground`）跨账号对齐回归（25 项）：无基线按非任务、单侧改动传播、删除/缺失跳过、方向无关、幂等、状态文件 |
+| `tools/diagnose-account-diff.js` | 只读诊断：两账号分组 / 会话集合 / 任务标记 / 生命周期差异，并列出两侧「最近」区实际会显示的会话（有阻塞差异时退出码 1） |
 | `tools/test-session-lifecycle.js` | 删除/归档/未读回归（30 项）：软删除升级真删除、一直存活不算复活、显式恢复、备份与 30 天清理 |
 | `tools/test-delete-backup-panel.js` | 删除备份面板回归（26 项）：入口常驻、列表字段、搜索、恢复确认、后端契约 |
 | `tools/test-session-panel-ux.js` | 会话栏目 UX 回归（35 项）：搜索、账号色点、三种分组、运行状态、冲突置顶、空状态、布局 |
@@ -185,6 +189,7 @@ E:\work\keepWork\uninstall-keepwork.cmd -RemoveData  # 连 %APPDATA%\keepWork �
 - `今日已使用虚高排查-20261207.md` — 账本 + pending 重复计数的两处时序竞态、全量账本结算与 done 归属修复
 - `同步失败可见与重试-20261208.md` — 同步失败不再自动关窗：原因 / 处理建议 / 原地重试失败项
 - `切换前检查会话是否全部停止-20261208.md` — 切号前检查运行中会话，停干净才放行
+- `任务标记与分组差异同步-20261208.md` — 两账号「最近」/分组不一致的根因（`is_playground` 未同步）、三向对齐规则与验证
 - `源码维护与版本管理-20261205.md` — 当前维护规范（先读这份）
 
 **已修复**：取钥失败（P0）、日志 token 泄漏（P0）、凭据文件权限（P1）、

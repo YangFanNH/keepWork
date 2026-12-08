@@ -381,6 +381,30 @@ const RULES = [
     title: '悬浮球可任意放置（right+bottom 双坐标持久化）',
     why: '释放后强制吸回右边缘，用户无法把它停在顺手的位置',
   },
+  {
+    id: 'daemon-task-flag-align',
+    file: 'daemon.js',
+    needle: 'async function alignSessionTaskFlags',
+    min: 1,
+    title: '任务会话标记（is_playground）跨账号对齐',
+    why: '同一会话在一侧落进「最近」、另一侧落在分组里，两边侧边栏长期不一致',
+  },
+  {
+    id: 'daemon-task-flag-in-space-sync',
+    file: 'daemon.js',
+    needle: 'alignSessionTaskFlags(a, b)',
+    min: 1,
+    title: '任务标记对齐挂在分组合并链路上（切号/复制/巡检都会跑）',
+    why: '只在手动接口里对齐，日常切号与 15 分钟巡检都不会自动收敛',
+  },
+  {
+    id: 'attr-sync-plan',
+    file: 'session-attr-sync.js',
+    needle: 'function planTaskFlagAlign',
+    min: 1,
+    title: '任务标记三向合并（基线 + 非任务优先）',
+    why: '直接按一侧覆盖会把用户新标的任务会话静默改回去',
+  },
 ];
 
 function readSource(file) {

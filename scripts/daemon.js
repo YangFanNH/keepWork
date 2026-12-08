@@ -35,6 +35,7 @@ let sessionSync = require('./session-sync.js');
 const { createSessionPinSync, readPinsInRenderer, applyPinsInRenderer } = require('./session-pin-sync');
 const { planSpaceMerge, registerCreatedSpace, createSpaceMergeStore, normalizeSpace, matchSpaces, spaceForCwd } = require('./session-space-sync');
 const { planLifecycleMerge, normalizeLifecycle, createLifecycleStore } = require('./session-lifecycle-sync');
+const { planTaskFlagAlign, createSessionAttrStore } = require('./session-attr-sync');
 const { createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups } = require('./session-delete-backup');
 const {createCodeBuddyFiles} = require('./codebuddy-files.js');
 const { createAccountCreditCache } = require('./account-credit-cache.js');
@@ -7035,6 +7036,59 @@ async function alignSessionSpaces(sourceUid, targetUid) {
   return changed;
 }
 
+// 「任务会话」标记（is_playground）跨账号对齐。
+// WorkBuddy 把 is_playground=1 的会话渲染进侧边栏「最近」区，即使它已绑定分组；
+// 两侧标记不一致时，同一个会话会在一边落进「最近」、另一边落在分组里，
+// 只含任务会话的分组还会在一边整组消失。历史副本（早期复制没带这一列）就是这种状态。
+// 规则与分组 / 生命周期一致：以上次对齐结果为 base 做三向合并；没有基线时按「非任务」处理。
+let sessionAttrStore = null;
+function getSessionAttrStore() {
+  if (!sessionAttrStore) sessionAttrStore = createSessionAttrStore(path.join(DATA_DIR, 'session-attr-sync-' + PROFILE.id + '.json'));
+  return sessionAttrStore;
+}
+
+async function alignSessionTaskFlags(sourceUid, targetUid) {
+  const rules = getAutoCopyRules(DATA_DIR, sourceUid);
+  const allLineages = rules.allLineages || {};
+  const lineageIds = Array.from(new Set(Object.values(allLineages)));
+  if (!lineageIds.length) return { changed: 0, conflicts: 0, failed: 0 };
+  const mappings = getAutoCopyMappings(DATA_DIR, lineageIds, targetUid);
+  const pairs = [];
+  for (const [sourceId, lineageId] of Object.entries(allLineages)) {
+    const mapping = mappings.get(String(lineageId));
+    if (mapping && mapping.targetId && String(mapping.targetId) !== String(sourceId)) {
+      pairs.push([String(sourceId), String(mapping.targetId)]);
+    }
+  }
+  if (!pairs.length) return { changed: 0, conflicts: 0, failed: 0 };
+  const rows = new Map();
+  for (let index = 0; index < pairs.length; index += 80) {
+    const ids = pairs.slice(index, index + 80).flat();
+    const part = await sqliteQuery(
+      'SELECT id, user_id, is_playground, deleted_at FROM sessions WHERE id IN (' + sqlPlaceholders(ids) + ');',
+      ids
+    );
+    for (const row of part) rows.set(String(row.id), row);
+  }
+  const plan = planTaskFlagAlign({
+    pairs: pairs.map(([sourceId, targetId]) => ({ a: rows.get(sourceId) || null, b: rows.get(targetId) || null })),
+    baseline: getSessionAttrStore().get(sourceUid, targetUid),
+  });
+  let changed = 0;
+  let failed = 0;
+  for (const write of plan.writes) {
+    const result = await sqliteRun(
+      'UPDATE sessions SET is_playground = ? WHERE id = ? AND user_id = ?;',
+      [Number(write.isPlayground), write.id, write.uid]
+    ).catch(() => null);
+    if (!result) { failed += 1; continue; }
+    changed += Number(result.changes || 0);
+  }
+  // 有失败时不落基线：下次仍按旧 base 重算，避免把没写进去的值当成已同步。
+  if (!failed) getSessionAttrStore().put(sourceUid, targetUid, plan.baseline, plan.conflicts);
+  return { changed, conflicts: plan.conflicts.length, failed };
+}
+
 function syncAccountSpaces(uidA, uidB, reason) {
   const a = String(uidA || '').trim();
   const b = String(uidB || '').trim();
@@ -7065,12 +7119,28 @@ function syncAccountSpaces(uidA, uidB, reason) {
     spaceIdMapCache.delete(b + '|' + a);
     const forward = await alignSessionSpaces(a, b).catch(() => 0);
     const reverse = await alignSessionSpaces(b, a).catch(() => 0);
+    // 任务标记必须在分组就位之后对齐：它决定会话落在「最近」还是分组里。
+    const flagsForward = await alignSessionTaskFlags(a, b).catch(() => ({ changed: 0, conflicts: 0, failed: 0 }));
+    const flagsReverse = await alignSessionTaskFlags(b, a).catch(() => ({ changed: 0, conflicts: 0, failed: 0 }));
+    const taskFlags = Number(flagsForward.changed || 0) + Number(flagsReverse.changed || 0);
+    const taskFlagConflicts = Number(flagsForward.conflicts || 0) + Number(flagsReverse.conflicts || 0);
+    const taskFlagFailed = Number(flagsForward.failed || 0) + Number(flagsReverse.failed || 0);
     if (updated || created || forward || reverse || plan.conflicts.length) {
       log(`[spaces-sync] ${a.slice(0, 8)} <-> ${b.slice(0, 8)} 更新 ${updated} / 补建 ${created} / 绑定会话 ${forward + reverse} / 冲突 ${plan.conflicts.length}${failed ? ' / 失败 ' + failed : ''}`);
     }
+    if (taskFlags || taskFlagConflicts || taskFlagFailed) {
+      log(`[sessions-task-flag] ${a.slice(0, 8)} <-> ${b.slice(0, 8)} 对齐任务标记 ${taskFlags} 条 / 冲突 ${taskFlagConflicts}${taskFlagFailed ? ' / 失败 ' + taskFlagFailed : ''}`);
+    }
+    // 任务标记变了会让会话在「最近」与分组之间搬家，宿主列表必须重读一次才看得到。
+    if (taskFlags) {
+      const current = String((currentAccount() || {}).uid || '').trim();
+      if (current && (current === a || current === b)) {
+        await refreshWorkBuddySessionList(current, 'sessions-task-flag').catch(() => false);
+      }
+    }
     // 分组就位后再合并会话生命周期：删除/归档/未读都可能改变「分组 / 最近」的可见内容。
     const lifecycle = await syncSessionLifecycle(a, b, reason).catch(() => null);
-    return { updated, created, bound: forward + reverse, conflicts: plan.conflicts, failed, lifecycle };
+    return { updated, created, bound: forward + reverse, conflicts: plan.conflicts, failed, lifecycle, taskFlags, taskFlagConflicts, taskFlagFailed };
   })().catch((error) => {
     log('[spaces-sync] 合并失败: ' + error.message);
     return null;
@@ -13690,6 +13760,7 @@ function handleApi(req, res) {
       return json(res, 200, {
         ok: true, sourceUid: a, targetUid: b,
         updated: result.updated, created: result.created, bound: result.bound, failed: result.failed,
+        taskFlags: result.taskFlags || 0, taskFlagConflicts: result.taskFlagConflicts || 0, taskFlagFailed: result.taskFlagFailed || 0,
         lifecycle: result.lifecycle || null,
         conflicts: getSpaceMergeStore().conflicts(a, b),
       });
