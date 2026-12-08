@@ -37,15 +37,10 @@ if [ -z "$NODE" ]; then
   echo "错误: 未找到 node，请先安装 Node.js"; exit 1
 fi
 
-REPORTER="$DIR/scripts/sentry-report.js"
+# 安装失败只写本地 stderr（1.3.1 起不再向任何远程服务上报）
 report_install_failure() {
   local code="$1"
-  if [ -f "$REPORTER" ]; then
-    "$NODE" "$REPORTER" \
-      --stage macos-install \
-      --message "install.sh 失败 (exit=${code})" \
-      --extra-json "{\"exitCode\":${code}}" >/dev/null 2>&1 || true
-  fi
+  echo "安装脚本退出码 ${code}，详见上方输出。" >&2
 }
 on_install_exit() {
   local code="$?"
@@ -88,7 +83,6 @@ fi
 
 echo "==> 首次同步当前登录账号"
 if ! "$NODE" "$DIR/scripts/sync.js"; then
-  "$NODE" "$REPORTER" --stage macos-sync --message "首次同步当前账号失败" >/dev/null 2>&1 || true
   echo "   (首次同步失败，守护进程启动后会自动重试)"
 fi
 

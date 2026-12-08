@@ -13,9 +13,11 @@ indent_size = 2
 # 中文文档里行尾双空格是硬换行，保留
 trim_trailing_whitespace = false
 
-# 面板 UI 是 CRLF 的压缩代码，改了行尾宿主注入就会按字节校验失败
 [scripts/inject.js]
-end_of_line = crlf
+# 面板 UI 是 1.5 MB 的注入脚本，**不要格式化**：任何自动排版都会产生
+# 上万行 diff，也会让「按上下文定位」的维护脚本失效。行尾不做要求（当前为 LF）。
+insert_final_newline = false
+trim_trailing_whitespace = false
 
 [*.{ps1,psm1,cmd,bat}]
 end_of_line = crlf

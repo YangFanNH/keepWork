@@ -23,7 +23,7 @@ node tools/verify-sources.js              # 应输出「全部 49 项通过」
 | 文件 | 职责 | 改动风险 |
 |------|------|---------|
 | `scripts/daemon.js` | 后台守护：CDP、同步调度、额度、HTTP API、更新 | 高，牵一发动全身 |
-| `scripts/inject.js` | 面板 UI（注入宿主渲染进程），CRLF 压缩代码 | 高，编辑必须保留 CRLF |
+| `scripts/inject.js` | 面板 UI（注入宿主渲染进程），1.6 MB 压缩写法 | 高，别格式化、别重排 |
 | `scripts/lib.js` | 账号、凭据、lineage、路径 | 高，多账号的地基 |
 | `scripts/session-sync.js` | 单会话同步与指纹比较 | 中 |
 | `scripts/session-space-sync.js` | 分组三向合并 | 中 |
@@ -99,7 +99,7 @@ test: 补充冲突复用场景
 
 ## 代码风格
 
-- 2 空格缩进，UTF-8，LF（`scripts/inject.js` 例外，必须 CRLF）
+- 2 空格缩进，UTF-8，LF；`scripts/inject.js` 保持原排版，不跑格式化
 - CommonJS（`require` / `module.exports`），与现有代码一致
 - 注释写「为什么这么做」和「踩过什么坑」，现有代码里大量这类注释，是有意保留的
 - 不要引入构建步骤：所有 `.js` 都是运行时直接加载的

@@ -106,13 +106,10 @@ echo "==> 使用 node: $NODE ($("$NODE" -v))"
 # 会让 127.0.0.1 的健康检查被代理拦截（表现为「守护进程未就绪」）。
 curl_local() { curl -s --noproxy '*' -m 2 "$@"; }
 
-REPORTER="$DIR/scripts/sentry-report.js"
+# 安装失败只写本地 stderr（1.3.1 起不再向任何远程服务上报）
 report_install_failure() {
   local code="$1"
-  [ -f "$REPORTER" ] || return 0
-  "$NODE" "$REPORTER" --stage linux-install \
-    --message "install-linux.sh 失败 (exit=${code})" \
-    --extra-json "{\"exitCode\":${code}}" >/dev/null 2>&1 || true
+  echo "安装脚本退出码 ${code}，详见上方输出。" >&2
 }
 on_install_exit() {
   local code="$?"

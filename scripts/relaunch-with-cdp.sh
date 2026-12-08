@@ -93,12 +93,10 @@ CDP_PORT_FILE="$DATA_DIR/cdp-port.json"
 
 # 统一使用的 node 路径（优先系统 PATH，兜底用 managed runtime）
 NODE_BIN="$(command -v node || echo $HOME/.workbuddy/binaries/node/versions/22.22.2/bin/node)"
-REPORTER="$DIR/scripts/sentry-report.js"
+# 失败只写本地 stderr（1.3.1 起不再向任何远程服务上报）
 report_relaunch_failure() {
   local code="$1"
-  if [ -f "$REPORTER" ] && [ -x "$NODE_BIN" ]; then
-    "$NODE_BIN" "$REPORTER" --stage macos-relaunch --message "relaunch-with-cdp.sh 失败 (exit=${code})" --extra-json "{\"exitCode\":${code}}" >/dev/null 2>&1 || true
-  fi
+  echo "重启脚本退出码 ${code}，详见上方输出。" >&2
 }
 on_relaunch_exit() {
   local code="$?"
@@ -367,7 +365,6 @@ launch_plugin() {
     echo "警告：等待 60 秒仍未检测到 WorkBuddy CDP 端口 ${PORT}。"
     echo "   WorkBuddy 可能忽略了该参数，或启动较慢。可再等几秒后执行："
     echo "   curl http://127.0.0.1:${PORT}/json/version"
-    "$NODE_BIN" "$REPORTER" --stage macos-cdp-timeout --message "等待 60 秒未检测到 WorkBuddy CDP 端口" --extra-json "{\"cdpPort\":${PORT}}" >/dev/null 2>&1 || true
   fi
 }
 

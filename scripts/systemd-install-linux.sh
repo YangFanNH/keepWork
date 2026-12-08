@@ -81,7 +81,6 @@ mkdir -p "$UNIT_DIR" "$DATA_DIR"
   cat <<EOF
 [Unit]
 Description=keepWork daemon (${PROFILE})
-Documentation=https://github.com/babygoton/keepWork
 # 图形会话起来后再启动：守护进程需要 WorkBuddy 的 CDP 端口存在
 After=graphical-session.target
 PartOf=graphical-session.target

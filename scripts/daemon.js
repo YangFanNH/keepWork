@@ -176,15 +176,6 @@ const {
   createDailyProgressCache,
   fetchDailyProgress,
 } = require('./growth-daily.js');
-const {
-  captureException,
-  captureMessage,
-  persistentInstallationId,
-  setTelemetryEnabled,
-  telemetryEnabled,
-  telemetryEnvironmentOverride,
-} = require('./sentry-report.js');
-const { createUsageReporter } = require('./usage-report.js');
 const { getProfile, profileDataDir, listInstalledModelSources, sharedDataDir } = require('./profiles.js');
 const plat = require('./platform.js');
 const { readWorkBuddyTarget } = require('./workbuddy-target.js');
@@ -250,8 +241,6 @@ let automationInputActive = false;
 
 const { previewPackage, PACKAGE_FORMAT_VERSION } = require('./automation-packages.js');
 const { exportTasks, importTasks, readTransferBody } = require('./automation-transfer.js');
-const { createAutomationDiscovery } = require('./automation-discovery.js');
-const { createAutomationLikesClient } = require('./automation-likes.js');
 const { createOfficialAutomationSync } = require('./official-automation-sync.js');
 
 const { createAutomationNotifier } = require('./toast-options.js');
@@ -292,7 +281,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 版本号：改动 daemon/inject/theme-patches/builtin 资产后递增，launcher 检测到运行中版本不一致会强制用 app 内置代码重启
 // 0.6.6：品牌 HelloBuddy→keepWork 期间版本号未递增，旧 HelloBuddy daemon 会被 launcher 误判为"同版本"而不重启，导致旧代码继续注入；递增后强制升级
 // 0.6.7：新增「关于」tab（/api/about + __WBS_VERSION__ 注入）；必须递增，否则旧 daemon 不重启、面板看不到关于页
-// 0.6.8：关于页精简（只留版本 + GitHub 链接），仓库改为 github.com/babygoton/keepWork，去掉 logo/原理/平台/运行时
+// 0.6.8：关于页精简（只留版本），去掉 logo/原理/平台/运行时
 // 1.0.0：正式统一版本号（Info.plist / daemon / dmg 对齐 1.0.0），关于页改单行紧凑布局
 // 1.0.1：自动更新（业界标准链路：GitHub Releases API 检查 → dmg 下载+SHA256 校验 → 辅助脚本替换 → relaunch）
 // 1.0.2：代码块容器 /.cb-markdown-pre-container 毛玻璃 + chat widget 容器毛玻璃 + 表头半透明（theme-patches patch-77/78）
@@ -559,19 +548,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
 // 1.2.86：积分段显示领取时间（资源接口 CreateTime），用量统计新增「获取」曲线与差额对照。
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
-const DAEMON_VERSION = '1.3.0';
-const DAEMON_BUILD_ID = 'release-1.3.0-repo-ready';
-const usageReporter = createUsageReporter({ profile: PROFILE.id, version: DAEMON_VERSION });
+const DAEMON_VERSION = '1.3.1';
+const DAEMON_BUILD_ID = 'release-1.3.1-no-telemetry';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
-const automationDiscovery = createAutomationDiscovery({
-  // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
-  dataDir: sharedDataDir(),
-  runtime: { version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform },
-});
-const automationLikes = createAutomationLikesClient({
-  endpoint: process.env.KEEPWORK_AUTOMATION_LIKES_ENDPOINT || 'https://keepwork.dev/api/automation-likes',
-  getActorId: persistentInstallationId,
-});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
 // IS_MAC / IS_LINUX 两个显式常量，避免 Linux 走进 /Applications、osascript 等分支。
@@ -708,15 +687,9 @@ function loadApiToken() {
 const API_TOKEN = loadApiToken();
 const handleRendererApiBinding = createRendererApiBridge({token: API_TOKEN, port: () => ACTUAL_PORT, send: cdpSend});
 
-// 遥测开关统一控制远程 Sentry 与本地脱敏渲染器诊断；每次读取都能响应关于页的即时修改。
-let diagnosticsState = { value: null, checkedAt: 0 };
-function diagnosticsEnabled() {
-  const now = Date.now();
-  if (diagnosticsState.value === null || now - diagnosticsState.checkedAt >= 1000) {
-    diagnosticsState = { value: telemetryEnabled(), checkedAt: now };
-  }
-  return diagnosticsState.value;
-}
+// 本地诊断（渲染进程 console、breadcrumb、崩溃留痕）始终开启。
+// 1.3.1 起不再有任何远程上报，也就没有「关掉诊断」的开关了。
+const DIAGNOSTICS_ENABLED = true;
 
 function redactDiagnosticText(value, maxLength = 2500) {
   const limit = Number.isInteger(maxLength) && maxLength > 0 ? maxLength : 2500;
@@ -731,7 +704,7 @@ function redactDiagnosticText(value, maxLength = 2500) {
     .slice(0, limit);
 }
 
-function shouldPersistBreadcrumb(body, diagnosticsEnabledOverride = diagnosticsEnabled()) {
+function shouldPersistBreadcrumb(body, diagnosticsEnabledOverride = DIAGNOSTICS_ENABLED) {
   const msg = String(body && body.msg || '');
   const includesExceptionDetails = !!(body && body.extra) || /^crash:/i.test(msg);
   return !!diagnosticsEnabledOverride || !includesExceptionDetails;
@@ -832,15 +805,12 @@ async function selectCdpPort(logFn = log) {
  * 面板红点提示 → 用户点更新 → daemon 下载 dmg + SHA-256 校验 → 挂载拷贝出新 app →
  * 写 apply-update.sh 由独立脚本接管替换（运行中的 app 无法自删，必须由外部脚本完成）→ relaunch。
  */
-const UPDATE_REPO = process.env.WBSWITCH_UPDATE_REPO || 'babygoton/keepWork';
-// 更新源降级链：GitHub 优先，请求失败（超时/非 200/解析失败）自动降级 Gitee 国内镜像。
-// 检测与下载始终使用同一个源；下载 URL 只允许从这两个白名单 origin 派生，不信任响应里的任意 URL。
-const UPDATE_SOURCES = [
-  { id: 'github', api: `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, downloadRoot: `https://github.com/${UPDATE_REPO}/releases/download` },
-  { id: 'gitee', api: `https://gitee.com/api/v5/repos/${UPDATE_REPO}/releases/latest`, downloadRoot: `https://gitee.com/${UPDATE_REPO}/releases/download` },
-];
-const UPDATE_API = UPDATE_SOURCES[0].api; // 首选源（日志/调试兼容保留）
-const UPDATE_CHECK_INTERVAL = 6 * 3600 * 1000; // 每 6 小时检查一次（GitHub 未认证限流 60 次/h）
+// 1.3.1 起不再查询任何上游 Release：本仓库是独立维护分支，原上游更新源既 403/404
+// 又与本分支版本线无关，保留它只会让面板反复白等一次超时。
+// 数组留空即可 —— checkUpdate() 会直接返回「自动更新已停用」，下载/安装链路永远不会被触发。
+// 需要恢复托管更新时，把对应源写回这里即可（下载 URL 仍只从白名单 origin 派生）。
+const UPDATE_SOURCES = [];
+const UPDATE_CHECK_INTERVAL = 6 * 3600 * 1000; // 每 6 小时检查一次（保留给恢复更新源后的节流）
 const UPDATE_REQ_TIMEOUT = 10000; // 网络超时，超时静默失败不阻塞面板
 const UPDATE_DIR = path.join(DATA_DIR, 'update'); // 下载/解包目录
 const UPDATE_CHECK_CACHE = path.join(DATA_DIR, 'update-check.json');
@@ -1058,6 +1028,15 @@ function makeUpdateCandidate(source, rel, order) {
 
 // 检查更新：同时请求所有更新源，选择最高版本（同版本优先有包），结果写缓存。
 function checkUpdate(force) {
+  // 1.3.1 起更新源为空：不查询任何上游，只回报「已停用」。
+  if (!UPDATE_SOURCES.length) {
+    updateState.status = 'idle';
+    updateState.hasUpdate = false;
+    updateState.latest = DAEMON_VERSION;
+    updateState.message = '自动更新已停用（本分支不连接上游更新源），请手动安装新版本';
+    updateState.checkedAt = Date.now();
+    return Promise.resolve(updateState);
+  }
   // Linux 暂不提供自动更新。直接返回「无更新」，避免误下载 macOS 的 dmg。
   if (IS_LINUX) {
     updateState.status = 'idle';
@@ -1099,7 +1078,7 @@ function checkUpdate(force) {
       updateState.latest = latestCandidate.latest;
       updateState.hasUpdate = semverCompare(latestCandidate.latest, DAEMON_VERSION) > 0;
       updateState.source = selectedCandidate.source.id;
-      updateState.releaseUrl = selectedCandidate.rel.html_url || (selectedCandidate.source.id === 'gitee' ? `https://gitee.com/${UPDATE_REPO}/releases` : null);
+      updateState.releaseUrl = selectedCandidate.rel.html_url || null;
       updateState.notes = latestCandidate.notes;
       updateState.dmgUrl = packageCandidate ? packageCandidate.dmgUrl : null;
       updateState.dmgSize = packageCandidate ? packageCandidate.dmgSize : 0;
@@ -1185,7 +1164,7 @@ function downloadUpdateInternal() {
   }
   if (!expectSha) {
     // Gitee 镜像无 digest、notes 也不强制维护哈希：来源已被白名单限定为
-    // gitee.com/babygoton/keepWork，跳过完整性校验（notes 里有哈希时仍会校验）。
+    // 白名单内的镜像源，跳过完整性校验（notes 里有哈希时仍会校验）。
     log('[update] Gitee 镜像未提供 SHA-256，跳过完整性校验（下载源已限定白名单）');
     updateDebug('download-skip-sha256', { source: updateState.source, latest: updateState.latest, target: path.basename(target) });
   }
@@ -1678,7 +1657,6 @@ function applyUpdateOnce() {
     writeUpdateAttempt(attempt);
     log('[update] 更新尝试失败 stage=' + stage + ': ' + attempt.error);
     updateDebug('apply-error', { stage, attemptId: attempt.id, targetVersion: updateState.latest, error: attempt.error });
-    captureException(error, { stage, extra: { platform: process.platform, attemptId: attempt.id, targetVersion: updateState.latest } }).catch(() => {});
   };
   const markSpawnFailure = (error) => markAttemptFailure(error, 'spawn-error');
   if (IS_WIN) {
@@ -1855,11 +1833,6 @@ function isLockPermissionError(error) {
 function reportDaemonLockFallback(error) {
   const code = error && error.code ? error.code : 'unknown';
   log(`[lock] 数据目录锁不可用 (${code})，已使用临时目录锁`);
-  captureMessage('daemon 使用临时目录锁（数据目录锁权限不可用）', {
-    level: 'warning',
-    stage: 'daemon-lock-fallback',
-    extra: { lockErrorCode: code, lockFallback: true },
-  }).catch(() => {});
 }
 
 function isCurrentWindowsDaemonProcess(pid) {
@@ -2565,7 +2538,6 @@ function onCdpEvent(method, params) {
       break;
     }
     case 'Runtime.consoleAPICalled': {
-      if (!diagnosticsEnabled()) break;
       // 持久采集渲染进程 console（含注入脚本 breadcrumb/console.error），崩溃时也能留痕
       const type = params.type || 'log';
       let args;
@@ -2578,7 +2550,6 @@ function onCdpEvent(method, params) {
       break;
     }
     case 'Runtime.exceptionThrown': {
-      if (!diagnosticsEnabled()) break;
       const d = params.exceptionDetails || {};
       const desc =
         d.exception && d.exception.description !== undefined
@@ -5018,7 +4989,7 @@ function buildInjectScript() {
     .replace(/__WBS_VERSION__/g, DAEMON_VERSION)
     // 注入本地 API 能力凭证；旧版面板不会携带该 header，但新版 daemon 会在启动时重新注入新版面板。
     .replace(/__WBS_API_TOKEN__/g, API_TOKEN)
-    .replace(/__WBS_DIAGNOSTICS_ENABLED__/g, diagnosticsEnabled() ? 'true' : 'false')
+    .replace(/__WBS_DIAGNOSTICS_ENABLED__/g, 'true')
     .replace(/__WBS_PROFILE__/g, PROFILE.id)
     .replace(/__WBS_CAPS__/g, () => JSON.stringify({...PROFILE.capabilities, appName: PROFILE.appName}))
     .replace(/__WBS_AVATAR_LOGO__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'keepwork-app-icon-source.svg')).toString('base64'))
@@ -8353,17 +8324,7 @@ function readSessionState() {
     } catch (error) {
       if (!sessionSeedPersistReported) {
         sessionSeedPersistReported = true;
-        const reportError = new Error('首次会话播种持久化失败');
-        captureException(reportError, {
-          stage: 'session-seed-persist',
-          extra: {
-            platform: process.platform,
-            settingsWrite: 'first-run-session-seed',
-            errorName: String(error && error.name || 'Error').slice(0, 80),
-            errorCode: String(error && error.code || 'unknown').slice(0, 80),
-            syscall: String(error && error.syscall || 'unknown').slice(0, 80),
-          },
-        }).catch(() => {});
+        log('[session-seed] 首次会话播种持久化失败: ' + ((error && error.code) || (error && error.message) || 'unknown'));
       }
     }
   }
@@ -11931,31 +11892,6 @@ function handleApi(req, res) {
     return json(res, 200, { ok: true, schemaVersion: AUTOMATION_SCHEMA_VERSION, supportedSchemaVersions: [1, 2, 3], capabilities: AUTOMATION_CAPABILITIES.filter(item => item.available !== false), protocolZh: automationCapabilityText('zh'), protocolEn: automationCapabilityText('en') });
   }
 
-  if (req.method === 'GET' && p === '/api/automations/discovery') {
-    return automationDiscovery.getCatalog({ force: url.searchParams.get('refresh') === '1' })
-      .then(result => automationLikes.decorate(result))
-      .then(result => json(res, 200, { ok: true, ...result }))
-      .catch(error => json(res, 503, { ok: false, error: error.message || '公开任务加载失败' }));
-  }
-
-  if (req.method === 'POST' && p === '/api/automations/discovery/favorite') {
-    return readBody(req).then(body => {
-      if (!body || typeof body.key !== 'string' || typeof body.favorite !== 'boolean') throw new Error('收藏请求参数无效');
-      return automationLikes.toggle(body.key, body.favorite);
-    })
-      .then(result => json(res, 200, { ok: true, ...result }))
-      .catch(error => json(res, 400, { ok: false, error: error.message || '收藏失败' }));
-  }
-
-  if (req.method === 'POST' && p === '/api/automations/discovery/import') {
-    return readBody(req).then((body) => {
-      const content = automationDiscovery.getTaskContent(body && body.key);
-      const runtime = { version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform };
-      return importTasks(DATA_DIR, { content, selected: ['0'], replaceExisting: body && body.replaceExisting === true }, runtime);
-    }).then(result => json(res, 200, { ok: true, ...result }))
-      .catch(error => json(res, 400, { ok: false, error: error.message }));
-  }
-
   if (req.method === 'POST' && p === '/api/automations/export') {
     return readTransferBody(req).then(body => {
       return exportTasks(typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR), body && body.ids);
@@ -12568,40 +12504,6 @@ function handleApi(req, res) {
       log('[cdp] 用户通过一键恢复重启了客户端，等待调试端口恢复');
       return json(res, 202, { ok: true, pending: true });
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
-  }
-
-  // The existing local API authorization gate requires the current profile token.
-  // Renderer sends no input, account, session or device payload to this route.
-  if (req.method === 'POST' && p === '/api/usage') {
-    req.resume();
-    usageReporter.report().catch(() => {});
-    return json(res, 200, { ok: true });
-  }
-
-  if (req.method === 'GET' && p === '/api/telemetry-settings') {
-    return json(res, 200, {
-      ok: true,
-      enabled: telemetryEnabled(),
-      managed: telemetryEnvironmentOverride() === null,
-    });
-  }
-
-  if (req.method === 'POST' && p === '/api/telemetry-settings') {
-    return readBody(req).then((body) => {
-      if (telemetryEnvironmentOverride() !== null) {
-        return json(res, 409, { ok: false, error: '诊断设置由 KEEPWORK_TELEMETRY 环境变量控制' });
-      }
-      if (!body || typeof body.enabled !== 'boolean') {
-        return json(res, 400, { ok: false, error: '遥测开关值必须是布尔值' });
-      }
-      try {
-        const enabled = setTelemetryEnabled(body.enabled);
-        diagnosticsState = { value: enabled, checkedAt: Date.now() };
-        return json(res, 200, { ok: true, enabled, managed: true });
-      } catch (e) {
-        return json(res, 500, { ok: false, error: '保存遥测设置失败: ' + e.message });
-      }
-    });
   }
 
   if (req.method === 'GET' && p === '/api/client-temp') {
@@ -14763,7 +14665,6 @@ function handleApi(req, res) {
       version: DAEMON_VERSION,
       appVersion: appVersion,
       license: 'AGPL-3.0',
-      repository: 'https://github.com/babygoton/keepWork',
       principle: '本机回环 CDP 注入 · 不改官方安装包',
       platform: IS_WIN ? 'Windows 10+（x64）' : IS_MAC ? 'macOS 11+' : 'Linux',
       author: KEEPWORK_INSTALL_NAME,
@@ -15475,12 +15376,10 @@ function startServer() {
 
 process.on('uncaughtException', (error) => {
   log('[fatal] 未捕获异常: ' + (error && error.stack || error));
-  captureException(error, { stage: 'daemon-uncaught' }).catch(() => {});
   setTimeout(() => process.exit(1), 5500);
 });
 process.on('unhandledRejection', (reason) => {
   log('[fatal] 未处理 Promise 异常: ' + (reason && reason.stack || reason));
-  captureException(reason, { stage: 'daemon-unhandled-rejection' }).catch(() => {});
 });
 
 // 一次性子进程模式必须等到 safeClientRunning() 所需的所有依赖完成初始化后再执行。

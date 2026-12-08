@@ -87,7 +87,6 @@ if [ -z "$NODE" ]; then echo "错误: 未找到 node" >&2; exit 1; fi
 
 # 回环请求绕过代理（系统 http_proxy 会让 127.0.0.1 的健康检查被劫持）
 curl_local() { curl -s --noproxy '*' -m 2 "$@"; }
-REPORTER="$DIR/scripts/sentry-report.js"
 
 # 端口占用检测：优先 nc，其次 lsof，最后 bash /dev/tcp
 port_in_use() {
@@ -436,8 +435,6 @@ launch_plugin() {
     echo "   排查: curl --noproxy '*' http://127.0.0.1:${PORT}/json/list"
     echo "   若确实无效，改用真实二进制直启（跳过启动器）:"
     echo "     WBSWITCH_WORKBUDDY_LAUNCHER= bash \"$DIR/scripts/relaunch-with-cdp-linux.sh\" --yes"
-    [ -f "$REPORTER" ] && "$NODE" "$REPORTER" --stage linux-cdp-timeout \
-      --message "等待 60 秒未检测到本 profile 的 WorkBuddy CDP 端口" --extra-json "{\"cdpPort\":${PORT}}" >/dev/null 2>&1 || true
   fi
 }
 

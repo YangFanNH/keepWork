@@ -10,8 +10,9 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 
 ## 不可破坏的三条硬约束
 
-1. **`scripts/inject.js` 必须是 CRLF**，且是压缩过的单行代码。它是按字节校验后注入的，
-   行尾被改成 LF 会导致注入内容校验失败。`.gitattributes` 已设 `-text`，编辑器也要保持 CRLF。
+1. **`scripts/inject.js` 不要格式化、不要重排。** 1.6 MB，靠 `if/function` 上下文定位改动；
+   跑一次 prettier 会产生上万行 diff，让所有维护脚本和 `verify-sources` 的特征串全部失配。
+   行尾保持原样即可（当前 LF），`.gitattributes` 已设 `-text` 防自动转换。
 2. **改任何东西都要升版本号**（`node tools/bump-version.js x.y.z`）。
    `scripts/daemon.js` 的 `DAEMON_VERSION` 是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
@@ -36,7 +37,7 @@ node tools/verify-sources.js --json                         # 机器可读的不
 
 | 想改 | 去哪 | 注意 |
 |------|------|------|
-| 面板 UI / 交互 | `scripts/inject.js` | 1.5 MB 压缩代码，CRLF；改完跑 `test-session-panel-ux` / `test-panel-window` |
+| 面板 UI / 交互 | `scripts/inject.js` | 1.6 MB，别格式化；改完跑 `test-session-panel-ux` / `test-panel-window` |
 | HTTP API | `scripts/daemon.js` 里的 `req.url` 分发 | API 契约在 `inject.js` 与 `tools/test-*.js` 里都有断言 |
 | 会话内容同步 | `session-sync.js` + `session-sync-cache.js` | 指纹比较的语义见 `test-artifact-index-semantics` |
 | 分组 | `session-space-sync.js` | 三向合并，缺 base 时的规则要守住 |

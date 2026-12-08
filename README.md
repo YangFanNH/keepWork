@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-1.3.0-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-1.3.1-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -11,7 +11,7 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 把一个小面板注入宿主窗口，所有能力都在这个面板里完成。容器外的宿主代码一行不动，
 卸载即完全还原。
 
-当前版本 **1.3.0**（宿主 WorkBuddy 5.12.3 验证）。
+当前版本 **1.3.1**（宿主 WorkBuddy 5.12.3 验证）。
 
 ---
 
@@ -38,6 +38,11 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 - 日志脱敏（`wbSeedToken` / COS 签名不落盘）、轮转、按来源分流
 - 凭据文件 ACL 收紧到仅当前用户
 - 缓存 TTL 与客户端临时目录自动清理
+
+**隐私**
+- 零遥测：没有错误上报、没有安装统计、没有「匿名使用数据」
+- 零外链：面板里没有任何「点一下就打开浏览器」的入口
+- 唯一会出网的只有两件事：宿主自己的账号/额度请求，以及你自己发起的模型调用
 
 ---
 
@@ -203,8 +208,9 @@ scripts/build-linux-deb.sh        # Linux deb
 
 - 内置 Node 运行时（84 MB）与原生启动器不入库，克隆后需从官方发行包补齐
 - 官方更新会整包覆盖 `scripts/`，覆盖后跑 `node tools/verify-sources.js` 就知道丢了哪几处修复
-- 上游自动更新源不可用（GitHub API 403 / Gitee 404），更新走手动替换
-- `inject.js` 是 CRLF 的压缩代码，编辑时务必保留 CRLF
+- 自动更新已停用（`UPDATE_SOURCES` 为空），升级靠手动替换；需要托管更新时把源写回该数组
+- 公开任务发现与收藏已移除，自动化任务只能手动导入 JSON
+- `inject.js` 是压缩过的单行代码，编辑时注意别让格式化工具重排
 
 ---
 

@@ -7,6 +7,38 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [1.3.1] - 2026-12-08
+
+> 隐私与去外链版本：删掉所有「点一下就跳外站」的入口，以及所有向远程发送数据的行为。
+> 关闭网络后功能不再有任何差别 —— 因为已经没有请求会发出去。
+
+### 移除
+
+- **错误上报（Sentry）**：`sentry-report.js` 及其 8 处调用点（daemon 未捕获异常、更新失败、
+  锁降级、会话播种失败、启动器超时/异常、macOS/Linux 安装与重启脚本）。失败信息现在只写本地日志。
+- **匿名安装统计**：`usage-report.js`、`/api/usage` 路由、面板里的活跃度上报器。
+- **任务收藏与「发现更多自动化任务」**：`automation-likes.js`、`automation-discovery.js`
+  及 `/api/automations/discovery*` 三个接口。这两个功能都要连 `keepwork.dev` 与 GitHub/Gitee API。
+- **关于页「发送错误诊断」开关**：连同 `/api/telemetry-settings` 一起删除；本地诊断日志固定开启，
+  不再有「关掉诊断」的概念。
+- **点面板标题跳官网**：单击不再打开 `keepwork.dev`；五连击呼出隐藏工具的机制保留。
+- **关于页 Star / 问题反馈 / 仓库三个链接**，以及 `/api/about` 返回的 `repository` 字段。
+- **systemd 单元里的 `Documentation=` 外链**。
+- **上游自动更新检查**：`UPDATE_SOURCES` 置空，不再请求 GitHub/Gitee 上的上游 Release；
+  `/api/update-check` 直接返回「自动更新已停用」，需要时把源写回数组即可恢复。
+
+### 变更
+
+- 更新/启动/安装失败时的诊断信息从「发到远程」改为「写进 launcher.log / 安装输出」，
+  排查体验不变，但不出本机。
+- 注入脚本里的相关 CSS 与 i18n 词条一并清掉（约 15 KB），面板不再残留无主样式。
+
+### 注意
+
+- 面板不再有「发现更多自动化任务」，公开任务只能手动导入 JSON。
+- 保留 WorkBuddy 官方域名（`workbuddy.cn` / `workbuddy.ai` / `codebuddy.ai`）—— 登录授权、
+  成长中心、额度查询都依赖它们，属宿主自身功能。
+
 ## [1.3.0] - 2026-12-08
 
 > 仓库整备版本：把「安装目录即工作树」的私有维护仓库整理成可直接托管到 GitHub / GitLab 的
