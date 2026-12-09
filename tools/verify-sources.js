@@ -477,6 +477,30 @@ const RULES = [
     title: 'waitForWorkBuddyExit 必须有默认超时',
     why: '缺省时 Date.now()+undefined=NaN，循环一次都不执行，等于「不等待」',
   },
+  {
+    id: 'mac-package-session-sync',
+    file: 'build-mac-dmg.sh',
+    needle: 'session-lifecycle-sync.js',
+    min: 1,
+    title: 'mac 打包清单含会话同步家族（枚举式清单会漂移）',
+    why: 'daemon 顶层 require 这些模块，漏了会在 macOS 安装后 MODULE_NOT_FOUND',
+  },
+  {
+    id: 'mac-package-credit',
+    file: 'build-mac-dmg.sh',
+    needle: 'credit-grants.js',
+    min: 1,
+    title: 'mac 打包清单含额度模块',
+    why: 'credit-grants / credit-live-usage 是 daemon 顶层依赖，漏了 mac 启动即崩',
+  },
+  {
+    id: 'no-dead-plist-require',
+    file: 'daemon.js',
+    needle: "require('./plist-reader.js')",
+    max: 0,
+    title: '不得 require 不存在的 plist-reader.js',
+    why: '该文件仓库内不存在，require 必抛异常；结果变量也从未使用（死代码）',
+  },
 ];
 
 function readSource(file) {

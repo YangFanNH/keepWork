@@ -7,6 +7,21 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [1.3.5] - 2026-12-09
+
+### 修复
+
+- **macOS 安装包缺少 8 个运行时模块**，干净的 macOS 构建会在启动时 `MODULE_NOT_FOUND` 崩溃。
+  `build-mac-dmg.sh` 是唯一逐个列文件名的打包脚本（Windows/Linux 都是通配拷贝），
+  账套里陆续新增的 `credit-grants` / `credit-live-usage` / `session-attr-sync` /
+  `session-space-sync` / `session-lifecycle-sync` / `session-delete-backup` /
+  `session-divergence` / `session-sync-cache` 没有同步进清单，而 `daemon.js` 在顶层 require 它们。
+  之前没暴露只是因为已有的 app 壳里残留着旧文件、脚本只做覆盖式拷贝。
+- 删除 `daemon.js` 中对不存在的 `plist-reader.js` 的死 require（返回值从未使用，
+  每次访问关于页都会白抛一次异常）。
+- 新增 `tools/check-packaging.js` 并接入 `npm run check`：校验枚举式打包清单覆盖运行时
+  依赖闭包，同时扫描指向不存在文件的本地 require，避免同类漂移再次静默发生。
+
 ## [1.3.4] - 2026-12-09
 
 ### 变更

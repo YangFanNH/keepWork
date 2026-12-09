@@ -1,6 +1,6 @@
 {
   "name": "keepwork",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "private": true,
   "description": "WorkBuddy 的多账号 / 会话同步 / 额度看板增强工具：本机回环 CDP 注入，不改官方安装包",
   "keywords": [
@@ -15,7 +15,7 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "check": "node tools/check-syntax.js && node tools/check-version.js && node tools/verify-sources.js",
+    "check": "node tools/check-syntax.js && node tools/check-version.js && node tools/verify-sources.js && node tools/check-packaging.js",
     "verify": "node tools/verify-sources.js",
     "test": "node tools/run-tests.js",
     "ci": "npm run check && npm test",
