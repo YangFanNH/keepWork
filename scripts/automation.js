@@ -100,12 +100,27 @@ function safeId(value) {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id) ? id : '';
 }
 
+// 读取结果缓存：daemon 的 1s 调度与前端 2.5s 轮询都会读同一份 automations.json，
+// 无缓存时每秒读盘解析约 1.4 次。按 (mtimeMs, size) 判定文件是否变化。
+// 注意：缓存结果必须深拷贝后返回 —— daemon.js 里有 `allTasks[index] = ...` 与
+// `task.enabled = ...` 这类原地修改，直接返回同一引用会污染缓存。
+const readCache = new Map(); // file -> { mtimeMs, size, tasks }
+
 function readAutomations(dataDir) {
+  const file = storePath(dataDir);
+  let stat = null;
+  try { stat = fs.statSync(file); } catch (_) { readCache.delete(file); return []; }
+  const cached = readCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return clone(cached.tasks);
+  }
   try {
-    const raw = JSON.parse(fs.readFileSync(storePath(dataDir), 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.items) ? raw.items : [];
-    return list.filter(Boolean).map((item) => isSupportedTaskSchema(item) ? normalizeTask(item) : clone(item));
-  } catch (_) { return []; }
+    const tasks = list.filter(Boolean).map((item) => isSupportedTaskSchema(item) ? normalizeTask(item) : clone(item));
+    readCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, tasks });
+    return clone(tasks);
+  } catch (_) { readCache.delete(file); return []; }
 }
 
 function writeAutomations(dataDir, items) {
@@ -114,6 +129,8 @@ function writeAutomations(dataDir, items) {
   const tmp = file + '.tmp-' + process.pid;
   fs.writeFileSync(tmp, JSON.stringify(items, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, file);
+  // 写后主动失效：写入方常直接复用刚读出的对象继续改，靠 mtime 判定不够及时。
+  readCache.delete(file);
 }
 
 let automationRuntime = {};

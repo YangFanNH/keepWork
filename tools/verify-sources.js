@@ -405,6 +405,46 @@ const RULES = [
     title: '任务标记三向合并（基线 + 非任务优先）',
     why: '直接按一侧覆盖会把用户新标的任务会话静默改回去',
   },
+  {
+    id: 'automation-read-cache',
+    file: 'automation.js',
+    needle: 'readCache.get(file)',
+    min: 1,
+    title: '自动化任务读缓存（按 mtime+size 失效，写后清缓存）',
+    why: '1s 调度 + 2.5s 轮询会每秒读盘解析约 1.4 次同一份 automations.json',
+  },
+  {
+    id: 'automation-read-cache-clone',
+    file: 'automation.js',
+    needle: 'return clone(cached.tasks);',
+    min: 1,
+    title: '读缓存返回副本（防调用方原地修改污染缓存）',
+    why: 'daemon 里有 allTasks[i]=… / task.enabled=… 原地修改，共享引用会让缓存变脏',
+  },
+  {
+    id: 'inject-automation-poll-gate',
+    file: 'inject.js',
+    needle: 'function canRefreshAutomations()',
+    min: 1,
+    title: '自动化面板轮询门控（面板关闭/后台/切走时不请求）',
+    why: 'pane 懒构建且永不销毁，无门控会整个应用生命周期每 2.5s 请求并重建列表',
+  },
+  {
+    id: 'inject-automation-signature',
+    file: 'inject.js',
+    needle: 'automationListSignature',
+    min: 2,
+    title: '自动化列表按签名比对，数据未变不重建 DOM',
+    why: '每 2.5s 全量 innerHTML 重建会打断键盘焦点、hover 与按下态',
+  },
+  {
+    id: 'inject-session-copy-label-single',
+    file: 'inject.js',
+    needle: 'function sessionCopyAccountLabel(uid, fallbackName) {',
+    max: 1,
+    title: '会话复制账号名函数只定义一次（防同作用域重复定义互相覆盖）',
+    why: '同一 IIFE 内定义两次时后者静默覆盖前者，改被覆盖的那份不报错也不生效',
+  },
 ];
 
 function readSource(file) {
@@ -440,12 +480,16 @@ function main() {
       continue;
     }
     const found = countOccurrences(source, rule.needle);
+    // 规则可选 max：用于「只允许出现 N 次」的断言（如防同一作用域重复定义）。
+    const max = Number.isInteger(rule.max) ? rule.max : null;
+    const withinMax = max === null || found <= max;
     results.push({
       ...rule,
-      ok: found >= min,
+      ok: found >= min && withinMax,
       found,
       min,
-      reason: found >= min ? '' : `期望 ≥${min} 处，实际 ${found} 处`,
+      reason: found >= min && withinMax ? ''
+        : !withinMax ? `期望 ≤${max} 处，实际 ${found} 处` : `期望 ≥${min} 处，实际 ${found} 处`,
     });
   }
 

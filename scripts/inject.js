@@ -10284,7 +10284,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function buildAutomationPane() {
       if (!automationPane) return;
       automationPane.dataset.built = '1';
-      var automationState = { tasks: [], runs: [], examples: [], selected: {}, batchMode: false, editingId: null, pollTimer: null, reviewPollTimer: null, reviewingId: null, stopping: {}, agentDraft: '', agentCreating: false, };
+      var automationState = { tasks: [], runs: [], examples: [], selected: {}, batchMode: false, editingId: null, pollTimer: null, reviewPollTimer: null, reviewingId: null, stopping: {}, agentDraft: '', agentCreating: false, signature: null, };
       function importedPackage(task) {
         var info = task && task['x-keepwork-import'];
         return info && info.kind === 'local-file' && info.packageId && info.packageVersion ? info : null;
@@ -10381,8 +10381,55 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         applyI18n(list);
         syncBatchControls();
       }
-      function load() {
-        return api('/api/automations').then(function (result) { automationState.tasks = result.tasks || []; automationState.runs = result.runs || []; render(); }).catch(function (e) { toast(e.message || '加载自动化失败', true, root); });
+      function automationListSignature() {
+        // 只取 render 真正依赖的字段，避免每次序列化整份任务对象。
+        // 内部依赖 automationState（经 runFor 取每个任务的最新 run），
+        // 调用前必须先更新 automationState.tasks / runs。
+        try {
+          return JSON.stringify([
+            automationState.tasks.map(function (task) {
+              task = task || {};
+              var run = runFor(task.id);
+              return [
+                task.id, task.name, task.description, task.enabled, task.manualRunnable,
+                task.compatible, task.trigger, task.schedule, task.updatedAt,
+                run ? [run.id, run.status, run.stopRequested, run.startedAt, run.finishedAt, run.error, run.phase, run.sync ? [run.sync.processed, run.sync.total] : null] : null,
+              ];
+            }),
+            automationState.batchMode, automationState.reviewingId,
+          ]);
+        } catch (_) { return null; }
+      }
+      function canRefreshAutomations() {
+        // 对照会话面板的 canRefreshSessions：pane 是懒构建且永不销毁的，
+        // 没有这层门控，用户点过一次自动化 tab 就会在整个应用生命周期里
+        // 每 2.5s 发一次请求并重建列表。
+        return !!(alive && state.open && !document.hidden && automationPane &&
+          automationPane.classList.contains('active') &&
+          !Array.from(root.querySelectorAll('.wbs-modal-mask, .wbs-panel-modal-mask')).some(function (mask) {
+            return !mask.hidden && mask.getClientRects().length > 0;
+          }));
+      }
+      function load(options) {
+        // 后台轮询（2.5s）必须走门控：面板关闭 / 页面在后台 / 切到别的 tab 时不请求。
+        // 用户主动操作（保存、删除、启停、运行）传 force，不受门控与快照比对影响。
+        var force = !!(options && options.force);
+        if (!force && !canRefreshAutomations()) return Promise.resolve();
+        return api('/api/automations').then(function (result) {
+          var previousSignature = automationState.signature;
+          // 先落状态再算签名：automationListSignature 内部经 runFor 读
+          // automationState.runs，若在赋值前计算会拿到旧 runs，导致
+          // 「只有运行状态变化」时签名不变、进度永远不刷新。
+          automationState.tasks = result.tasks || [];
+          automationState.runs = result.runs || [];
+          var signature = automationListSignature(automationState.tasks, automationState.runs);
+          automationState.signature = signature;
+          // 数据没变就不重建 DOM：否则每 2.5s 一次 innerHTML 全量重建会
+          // 打断键盘焦点、hover 与按下态（同会话面板的 snapshot 比对）。
+          // 状态已更新，只是不重绘。
+          if (!force && signature !== null && signature === previousSignature) return;
+          render();
+        }).catch(function (e) { if (force) toast(e.message || '加载自动化失败', true, root); });
       }
       function renderExamples() {
         var list = (panel || root).querySelector('#wbs-auto-examples');
@@ -10599,7 +10646,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         task.schedule = schedule;
         task.id = automationState.editingId || task.id; task.name = wbsAutomationEditedText(existing, 'name', editor.querySelector('[data-auto-field="name"]').value) || '未命名任务'; task.description = wbsAutomationEditedText(existing, 'description', editor.querySelector('[data-auto-field="description"]').value); task.enabled = existing ? existing.enabled !== false : true; task.trigger = Object.assign({}, task.trigger || {}, { type: selectedTriggers[0] || 'manual', types: selectedTriggers, oncePerNavigation: true }); task.steps = steps;
-        api('/api/automations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ task: task }) }).then(function () { hideEditor(); toast('任务已保存', false, root); return load(); }).catch(function (e) { toast(e.message || '保存失败', true, root); });
+        api('/api/automations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ task: task }) }).then(function () { hideEditor(); toast('任务已保存', false, root); return load({ force: true }); }).catch(function (e) { toast(e.message || '保存失败', true, root); });
       }
       function mountAutomationModal(mask) {
         var viewport = mask.classList.contains('wbs-usage-modal-mask');
@@ -10675,7 +10722,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       automationPane.querySelector('#wbs-auto-batch').addEventListener('click', function () { automationState.batchMode = true; automationPane.querySelector('#wbs-auto-normal-actions').style.display = 'none'; automationPane.querySelector('#wbs-auto-batch-actions').style.display = 'flex'; syncBatchControls(); render(); });
       automationPane.querySelector('#wbs-auto-select-all').addEventListener('click', function () { var shouldSelect = !allSelected(); automationState.tasks.forEach(function (task) { automationState.selected[task.id] = shouldSelect; }); render(); syncBatchControls(); });
       automationPane.querySelector('#wbs-auto-batch-cancel').addEventListener('click', function () { automationState.batchMode = false; automationState.selected = {}; automationPane.querySelector('#wbs-auto-normal-actions').style.display = 'flex'; automationPane.querySelector('#wbs-auto-batch-actions').style.display = 'none'; render(); });
-      automationPane.querySelector('#wbs-auto-batch-apply').addEventListener('click', function () { var ids = selectedIds(); if (!ids.length) { toast('请至少选择一项', true, root); return; } showAutomationConfirm('删除选中的自动化任务？', '删除后无法恢复。', function () { api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: ids, action: 'delete' }) }).then(function () { automationState.selected = {}; automationState.batchMode = false; automationPane.querySelector('#wbs-auto-normal-actions').style.display = 'flex'; automationPane.querySelector('#wbs-auto-batch-actions').style.display = 'none'; return load(); }).catch(function (e) { toast(e.message || '批量操作失败', true, root); }); }); });
+      automationPane.querySelector('#wbs-auto-batch-apply').addEventListener('click', function () { var ids = selectedIds(); if (!ids.length) { toast('请至少选择一项', true, root); return; } showAutomationConfirm('删除选中的自动化任务？', '删除后无法恢复。', function () { api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: ids, action: 'delete' }) }).then(function () { automationState.selected = {}; automationState.batchMode = false; automationPane.querySelector('#wbs-auto-normal-actions').style.display = 'flex'; automationPane.querySelector('#wbs-auto-batch-actions').style.display = 'none'; return load({ force: true }); }).catch(function (e) { toast(e.message || '批量操作失败', true, root); }); }); });
       automationPane.querySelector('#wbs-auto-list').addEventListener('change', function (e) {
         var id = e.target.getAttribute('data-auto-select');
         if (id) {
@@ -10689,7 +10736,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var next = !!e.target.checked;
         e.target.disabled = true;
         api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [enabledId], action: next ? 'enable' : 'disable' }) })
-          .then(function () { toast(next ? '任务已启用' : '任务已停用', false, root); return load(); })
+          .then(function () { toast(next ? '任务已启用' : '任务已停用', false, root); return load({ force: true }); })
           .catch(function (err) { e.target.checked = !next; toast(err.message || '设置失败', true, root); })
           .finally(function () { e.target.disabled = false; });
       });
@@ -10709,7 +10756,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (stopRunId) automationState.stopping[stopRunId] = true;
           render(); // 立即进入“正在停止”转圈 + 置灰态
           api('/api/automations/stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runId: id }) })
-            .then(function (result) { toast(result && result.run && result.run.status === 'running' ? '正在安全停止' : '任务已停止', false, root); return load(); })
+            .then(function (result) { toast(result && result.run && result.run.status === 'running' ? '正在安全停止' : '任务已停止', false, root); return load({ force: true }); })
             .catch(function (err) { toast(err.message || '停止失败', true, root); })
             .finally(function () {
               // 保持转圈至少一小段可感知窗口，再撤掉“停止中”标记，让按钮回到“运行”
@@ -10720,18 +10767,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (button.dataset.autoActionPending) return;
           button.dataset.autoActionPending = '1';
           api('/api/automations/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id }) })
-            .then(function (result) { if (result && result.run) automationState.runs.unshift(result.run); toast('任务已开始运行', false, root); render(); return load(); })
+            .then(function (result) { if (result && result.run) automationState.runs.unshift(result.run); toast('任务已开始运行', false, root); render(); return load({ force: true }); })
             .catch(function (err) { toast(err.message || '运行失败', true, root); })
             .finally(function () { delete button.dataset.autoActionPending; });
         } else if (button.hasAttribute('data-auto-logs')) showAutomationLogs(task);
         else if (button.hasAttribute('data-auto-edit')) showEditor(task);
         else if (button.hasAttribute('data-auto-copy')) { var copy = JSON.parse(JSON.stringify(task)); copy.id = 'task_' + Date.now().toString(36); copy.name = task.name + '（副本）'; showEditor(copy); }
-        else if (button.hasAttribute('data-auto-delete')) showAutomationConfirm('删除该自动化任务？', '删除后无法恢复。', function () { api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [id], action: 'delete' }) }).then(load).catch(function (err) { toast(err.message || '删除失败', true, root); }); });
+        else if (button.hasAttribute('data-auto-delete')) showAutomationConfirm('删除该自动化任务？', '删除后无法恢复。', function () { api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [id], action: 'delete' }) }).then(function () { return load({ force: true }); }).catch(function (err) { toast(err.message || '删除失败', true, root); }); });
       });
       registerDisposer(function () { if (automationState.pollTimer) clearInterval(automationState.pollTimer); if (automationState.reviewPollTimer) clearTimeout(automationState.reviewPollTimer); hideEditor(); root.querySelectorAll('.wbs-auto-dialog-mask').forEach(closePanelModal); });
-      load();
+      load({ force: true });
       loadAgentInfo();
-      automationState.pollTimer = setInterval(load, 2500);
+      // 后台轮询：canRefreshAutomations 门控 + automationListSignature 变更比对，
+      // 数据没变就不重建 DOM，面板关闭或切走时不发请求。
+      automationState.pollTimer = setInterval(function () { load(); }, 2500);
     }
 
     // ===== 会话 pane（构建：账号/时间筛选 + 按空间分组[默认2条/展开全部] + 刷新 + 批量操作[迁移/删除]）=====
@@ -10757,12 +10806,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return value;
     }
     var SESS_WS_INIT = 2;    // 每个空间默认显示条数
-    function sessionCopyAccountLabel(uid, fallbackName) {
-      var key = String(uid || '');
-      var account = sessionsState.accounts.find(function (item) { return String(item.uid || '') === key; });
-      if (account) return account.nickname || account.uid;
-      return fallbackName || (key ? '账号 ' + key.slice(0, 6) : '账号');
-    }
     function renderSessionCopyProgress(job) {
       sessionsState.autoCopyJob = job || null;
       var box = sessionsPane && sessionsPane.querySelector('#wbs-sess-copy-progress');
