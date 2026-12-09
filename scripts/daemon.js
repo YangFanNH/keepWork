@@ -557,8 +557,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '1.3.5';
-const DAEMON_BUILD_ID = 'release-1.3.5-no-hidden-tools';
+const DAEMON_VERSION = '1.3.6';
+const DAEMON_BUILD_ID = 'release-1.3.6-no-hidden-tools';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -4214,6 +4214,9 @@ function startAutomationRun(task, event = null) {
     (task.trigger.restartOnNavigation && event && (event.navigationSerial !== mainFrameNavigationSerial || event.pageSessionId !== cdpPageSessionId));
   log('[automation-focus-diagnostics] automation:start ' + redactDiagnosticText(JSON.stringify({ runId: id, taskId: task.id, source: event && event.source || '', account: event && event.account || null, cdpTargetUrl: cdp.targetUrl, cdpTargetTitle: cdp.targetTitle }), 4000));
   const appendRunLog = (message) => {
+    // 上限 500 条（保留最近）：任务可以 retry / 按账号循环，长跑时会持续追加；
+    // 无上限既涨 daemon 内存，也让面板把整段日志塞进一个 <pre> 渲染。
+    if (run.logs.length >= 500) run.logs.splice(0, run.logs.length - 499);
     run.logs.push({ at: Date.now(), message: String(message || '').slice(0, 300) });
   };
   automationRuns.set(id, run);
@@ -7863,6 +7866,10 @@ function isAllowedApiOrigin(origin) {
 function hasApiToken(req) {
   const supplied = String(req.headers['x-keepwork-token'] || '');
   const expected = Buffer.from(API_TOKEN, 'utf8');
+  // 空 token 一律拒绝：timingSafeEqual 对两个空 Buffer 返回 true，
+  // 若将来 loadApiToken 意外返回空串，这里会变成「任何请求都通过」。
+  // 当前 loadApiToken 必定返回 64 位 hex，此断言只是把隐式不变量显式化。
+  if (!expected.length) return false;
   const actual = Buffer.from(supplied, 'utf8');
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }

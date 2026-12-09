@@ -501,6 +501,30 @@ const RULES = [
     title: '不得 require 不存在的 plist-reader.js',
     why: '该文件仓库内不存在，require 必抛异常；结果变量也从未使用（死代码）',
   },
+  {
+    id: 'api-token-empty-guard',
+    file: 'daemon.js',
+    needle: 'if (!expected.length) return false;',
+    min: 1,
+    title: '空 API token 一律拒绝（timingSafeEqual 对两个空 Buffer 返回 true）',
+    why: '若 loadApiToken 意外返回空串，鉴权会变成「任何请求都通过」',
+  },
+  {
+    id: 'automation-run-log-cap',
+    file: 'daemon.js',
+    needle: 'run.logs.length >= 500',
+    min: 1,
+    title: '自动化运行日志有上限（500 条，保留最近）',
+    why: '任务可 retry / 按账号循环，无上限会持续涨 daemon 内存并撑大面板渲染',
+  },
+  {
+    id: 'inject-automation-refresh-hook',
+    file: 'inject.js',
+    needle: 'automationPane.__wbsRefresh',
+    min: 2,
+    title: '切回自动化页签会立即刷新（不只等 2.5s 轮询）',
+    why: 'pane 常驻不重建，切回来若不主动拉取会显示最多 2.5s 的旧列表',
+  },
 ];
 
 function readSource(file) {

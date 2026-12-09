@@ -10269,7 +10269,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       if (name === 'models' && modelsPane && !modelsPane.dataset.built) buildModelsPane();
       if (name === 'enhance' && enhancePane && !enhancePane.dataset.built) buildEnhancePane();
-      if (name === 'automations' && automationPane && !automationPane.dataset.built) buildAutomationPane();
+      if (name === 'automations' && automationPane) {
+        if (!automationPane.dataset.built) buildAutomationPane();
+        // pane 是懒构建且常驻的，切回来时不重建 DOM，但要立刻拉一次数据：
+        // 否则会显示最多 2.5s 的旧列表（对照 sessions 面板的 refreshSessionsSilently）。
+        else if (typeof automationPane.__wbsRefresh === 'function') automationPane.__wbsRefresh();
+      }
       if (name === 'pc' && pcPane && !pcPane.dataset.built) buildPcPane();
       if (name === 'about' && aboutPane && !aboutPane.dataset.built) buildAboutPane();
       if (name === 'settings' && settingsPane && !settingsPane.dataset.built) buildSettingsPane();
@@ -10781,6 +10786,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 后台轮询：canRefreshAutomations 门控 + automationListSignature 变更比对，
       // 数据没变就不重建 DOM，面板关闭或切走时不发请求。
       automationState.pollTimer = setInterval(function () { load(); }, 2500);
+      // 供 switchTab 在切回本页签时立即刷新（不带 force：仍走门控与签名比对，
+      // 数据没变不会白重建一次 DOM）。
+      automationPane.__wbsRefresh = function () { load(); };
     }
 
     // ===== 会话 pane（构建：账号/时间筛选 + 按空间分组[默认2条/展开全部] + 刷新 + 批量操作[迁移/删除]）=====
