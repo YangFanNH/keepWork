@@ -10,6 +10,13 @@ const ISSUER_HOST_MAP = new Map([
   ['https://www.codebuddy.ai', 'https://www.codebuddy.ai'],
 ]);
 
+// issuer 解析与 lib.js 共用同一实现：这里曾有一份独立副本，归一化规则与返回值
+// 都和 lib.js 不同（这份要求 iss 必须已带协议，且失败返回 null）。同一 concept
+// 两套判定在安全路径上会各自演化，已收敛到 lib.js 的 normalizeAuthDomain/`''` 语义。
+// 调用点都是 `issuerOrigin ? ... : null` 的真值判断，'' 与 null 行为一致；
+// ISSUER_HOST_MAP 只含官方域名，未命中即回退 profile.apiHost，不会放宽到任意主机。
+const { tokenIssuerOrigin } = require('./lib.js');
+
 function numericCode(value) {
   if (value === null || value === undefined || value === '') return null;
   const number = Number(value);
@@ -29,19 +36,6 @@ function classifyCheckinResult({ httpOk, code, message }) {
   const already = normalizedCode === 10001 && !inactive && ALREADY_MESSAGE.test(text);
   const ok = !inactive && ((normalizedCode === 0 && !!httpOk) || already);
   return { ok, already, inactive, code: normalizedCode, message: text };
-}
-
-function tokenIssuerOrigin(accessToken) {
-  try {
-    const part = String(accessToken || '').split('.')[1];
-    if (!part) return null;
-    const padded = part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (part.length % 4)) % 4);
-    const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
-    const raw = String(payload.iss || '');
-    return new URL(raw).origin.toLowerCase();
-  } catch (_) {
-    return null;
-  }
 }
 
 function checkinEndpointsForToken(accessToken, profile = {}) {

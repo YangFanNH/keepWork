@@ -50,8 +50,14 @@ if (process.platform === 'win32') {
 }
 const { getProfile, profileDataDir, isCodeBuddyBinary } = require('./profiles.js');
 const { isTargetForProfile } = require('./cdp-targets.js');
-const { replaceFileWithRetry } = require('./atomic-file-write.js');
-const { parseUiPortState, profileUiPortCandidates } = require('./ui-port.js');
+const {
+  profileUiPortCandidates,
+  validCdpPort,
+  readCdpPortFile: readCdpPortFileShared,
+  writeCdpPortFile: writeCdpPortFileShared,
+  readUiPortFile: readUiPortFileShared,
+  writeUiPortFile: writeUiPortFileShared,
+} = require('./ui-port.js');
 const { getClientLaunchArgs } = require('./client-launch-settings.js');
 const { getWorkBuddyLaunchEnv } = require('./workbuddy-launch-env.js');
 const { runPendingClientTempCleanup } = require('./client-temp.js');
@@ -131,16 +137,11 @@ function localApiHeaders() {
 }
 
 function readUiPortFile() {
-  try { return parseUiPortState(fs.readFileSync(UI_PORT_FILE, 'utf8'), PROFILE.id); } catch (_) { return null; }
+  return readUiPortFileShared(UI_PORT_FILE, PROFILE.id);
 }
 
 function writeUiPortFile(port) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  replaceFileWithRetry(UI_PORT_FILE, JSON.stringify({
-    profileId: PROFILE.id,
-    port,
-    updatedAt: new Date().toISOString(),
-  }) + '\n', 0o600);
+  writeUiPortFileShared(UI_PORT_FILE, PROFILE.id, port, { log });
 }
 
 function useUiPort(port) {
@@ -247,24 +248,15 @@ async function reportAndExit(code, message, stage = 'windows-launcher') {
   process.exit(code);
 }
 
-function validCdpPort(port) {
-  return Number.isInteger(port) && port >= 1024 && port <= 65535;
-}
-
+// 端口文件读写与 daemon 共用 ui-port.js 的实现，避免两侧签名漂移
+// （此前 writeCdpPortFile 这边没有 mtime/0o600、也不返回布尔）。
 function readCdpPortFile() {
-  try {
-    const port = JSON.parse(fs.readFileSync(CDP_PORT_FILE, 'utf8')).port;
-    return validCdpPort(port) ? port : 0;
-  } catch (_) { return 0; }
+  return readCdpPortFileShared(CDP_PORT_FILE);
 }
 
 function writeCdpPortFile(port) {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = CDP_PORT_FILE + '.tmp.' + process.pid;
-    fs.writeFileSync(tmp, JSON.stringify({ port, updatedAt: new Date().toISOString() }) + '\n');
-    fs.renameSync(tmp, CDP_PORT_FILE);
-  } catch (e) { log('保存 CDP 端口配置失败: ' + e.message); }
+  // 返回值此前无调用方使用；共享实现返回布尔，忽略即可。
+  writeCdpPortFileShared(CDP_PORT_FILE, port, { log });
 }
 
 function cdpPortCandidates() {
@@ -1072,7 +1064,9 @@ function runTaskkill(args) {
   });
 }
 
-async function waitForWorkBuddyExit(timeoutMs, binary = null) {
+// 必须有默认超时：缺省时 Date.now()+undefined === NaN，`while (Date.now() < NaN)`
+// 恒为 false，循环一次都不执行就直接返回，等于「不等待」。与 daemon 侧保持一致。
+async function waitForWorkBuddyExit(timeoutMs = 10000, binary = null) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!workBuddyRunning(binary)) return true;

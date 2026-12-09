@@ -445,6 +445,38 @@ const RULES = [
     title: '会话复制账号名函数只定义一次（防同作用域重复定义互相覆盖）',
     why: '同一 IIFE 内定义两次时后者静默覆盖前者，改被覆盖的那份不报错也不生效',
   },
+  {
+    id: 'checkin-issuer-single-source',
+    file: 'checkin-result.js',
+    needle: "const { tokenIssuerOrigin } = require('./lib.js');",
+    min: 1,
+    title: '签到 issuer 解析复用 lib.js（同一概念单一真源）',
+    why: '两份实现返回值与归一化规则不同，安全判定会各自演化',
+  },
+  {
+    id: 'checkin-no-local-issuer',
+    file: 'checkin-result.js',
+    needle: 'function tokenIssuerOrigin(accessToken) {',
+    max: 0,
+    title: '签到模块不再自带 issuer 解析副本',
+    why: '自带副本会与 lib.js 的 normalizeAuthDomain 语义分叉',
+  },
+  {
+    id: 'port-files-single-source',
+    file: 'ui-port.js',
+    needle: 'function writeCdpPortFile(file, port, options = {})',
+    min: 1,
+    title: '端口文件读写集中在 ui-port.js（daemon 与 win-launcher 共用）',
+    why: '两侧各自实现已出现签名漂移：一个返回布尔、一个没有，一个返回 null、一个 0',
+  },
+  {
+    id: 'wait-exit-default-timeout',
+    file: 'win-launcher.js',
+    needle: 'async function waitForWorkBuddyExit(timeoutMs = 10000, binary = null) {',
+    min: 1,
+    title: 'waitForWorkBuddyExit 必须有默认超时',
+    why: '缺省时 Date.now()+undefined=NaN，循环一次都不执行，等于「不等待」',
+  },
 ];
 
 function readSource(file) {
@@ -473,22 +505,28 @@ function main() {
   for (const rule of RULES) {
     if (!cache.has(rule.file)) cache.set(rule.file, readSource(rule.file));
     const source = cache.get(rule.file);
-    const min = rule.min || 1;
+    // 规则可选 max：用于「只允许出现 N 次」的断言（如防同一作用域重复定义）。
+    // 只写 max 时应视为「0 到 max 次都可以」，不能套用 min 的默认值 1，
+    // 否则 `max: 0` 会自相矛盾（既要求至少 1 处又要求不超过 0 处）。
+    const hasMax = Number.isInteger(rule.max);
+    const max = hasMax ? rule.max : null;
+    const min = hasMax && rule.min === undefined ? 0 : (rule.min || 1);
 
     if (source === null) {
       results.push({ ...rule, ok: false, found: 0, min, reason: '文件不存在' });
       continue;
     }
+
     const found = countOccurrences(source, rule.needle);
-    // 规则可选 max：用于「只允许出现 N 次」的断言（如防同一作用域重复定义）。
-    const max = Number.isInteger(rule.max) ? rule.max : null;
+    const withinMin = found >= min;
     const withinMax = max === null || found <= max;
+    const ok = withinMin && withinMax;
     results.push({
       ...rule,
-      ok: found >= min && withinMax,
+      ok,
       found,
       min,
-      reason: found >= min && withinMax ? ''
+      reason: ok ? ''
         : !withinMax ? `期望 ≤${max} 处，实际 ${found} 处` : `期望 ≥${min} 处，实际 ${found} 处`,
     });
   }

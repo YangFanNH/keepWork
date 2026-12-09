@@ -197,7 +197,14 @@ const { writeSessionTransfer, readSessionTransfer, receiveSessionUpload, createS
 const { forkedTitle, planForkAtMessage } = require('./session-fork.js');
 const { pipeline: transferPipeline } = require('node:stream/promises');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
-const { parseUiPortState, profileUiPortCandidates } = require('./ui-port.js');
+const {
+  profileUiPortCandidates,
+  validCdpPort,
+  readCdpPortFile: readCdpPortFileShared,
+  writeCdpPortFile: writeCdpPortFileShared,
+  readUiPortFile: readUiPortFileShared,
+  writeUiPortFile: writeUiPortFileShared,
+} = require('./ui-port.js');
 const {
   CAPABILITIES: AUTOMATION_CAPABILITIES,
   SCHEMA_VERSION: AUTOMATION_SCHEMA_VERSION,
@@ -550,8 +557,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '1.3.3';
-const DAEMON_BUILD_ID = 'release-1.3.3-no-hidden-tools';
+const DAEMON_VERSION = '1.3.4';
+const DAEMON_BUILD_ID = 'release-1.3.4-no-hidden-tools';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -712,51 +719,24 @@ function shouldPersistBreadcrumb(body, diagnosticsEnabledOverride = DIAGNOSTICS_
   return !!diagnosticsEnabledOverride || !includesExceptionDetails;
 }
 
-function validCdpPort(port) {
-  return Number.isInteger(port) && port >= 1024 && port <= 65535;
-}
-
+// 端口文件读写已收敛到 ui-port.js（与 win-launcher 共用同一实现，避免签名漂移）。
+// 这里保留同名薄封装：调用点全部按原签名工作，且日志前缀由本进程决定。
 function readCdpPortFile() {
-  try {
-    const value = JSON.parse(fs.readFileSync(CDP_PORT_FILE, 'utf8')).port;
-    return validCdpPort(value) ? value : null;
-  } catch (_) {
-    return null;
-  }
+  // 共享实现用 0 表示「无可用端口」；本文件调用点都是 `|| 兜底` 与
+  // filter(validCdpPort)，0 与原先的 null 等价。
+  return readCdpPortFileShared(CDP_PORT_FILE);
 }
 
 function writeCdpPortFile(port, logFn = log) {
-  if (!validCdpPort(port)) return false;
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = `${CDP_PORT_FILE}.tmp.${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify({ port, updatedAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
-    fs.renameSync(tmp, CDP_PORT_FILE);
-    return true;
-  } catch (e) {
-    try { fs.unlinkSync(`${CDP_PORT_FILE}.tmp.${process.pid}`); } catch (_) {}
-    logFn(`[cdp] 保存端口配置失败: ${e.message}`);
-    return false;
-  }
+  return writeCdpPortFileShared(CDP_PORT_FILE, port, { log: logFn });
 }
 
 function readUiPortFile() {
-  try { return parseUiPortState(fs.readFileSync(UI_PORT_FILE, 'utf8'), PROFILE.id); } catch (_) { return null; }
+  return readUiPortFileShared(UI_PORT_FILE, PROFILE.id);
 }
 
 function writeUiPortFile(port, logFn = log) {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    replaceFileWithRetry(UI_PORT_FILE, JSON.stringify({
-      profileId: PROFILE.id,
-      port,
-      updatedAt: new Date().toISOString(),
-    }) + '\n', 0o600);
-    return true;
-  } catch (error) {
-    logFn(`[http] 保存 UI 端口配置失败: ${error.message}`);
-    return false;
-  }
+  return writeUiPortFileShared(UI_PORT_FILE, PROFILE.id, port, { log: logFn });
 }
 
 function cdpPortCandidates() {

@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-1.3.3-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-1.3.4-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -11,7 +11,7 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 把一个小面板注入宿主窗口，所有能力都在这个面板里完成。容器外的宿主代码一行不动，
 卸载即完全还原。
 
-当前版本 **1.3.3**（宿主 WorkBuddy 5.12.3 验证）。
+当前版本 **1.3.4**（宿主 WorkBuddy 5.12.3 验证）。
 
 ---
 

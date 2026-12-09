@@ -7,6 +7,19 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [1.3.4] - 2026-12-09
+
+### 变更
+
+- 签到接口的 issuer 解析改为复用 `lib.js` 的同一实现。此前 `checkin-result.js` 自带一份副本，
+  失败返回值（`null` 与 `''`）和归一化规则（是否给无协议 issuer 补 `https://`）都与 `lib.js` 不同，
+  属安全判定路径上的两套真源。
+- 端口文件读写（`cdp-port.json` / `ui-port.json`）集中到 `ui-port.js`，daemon 与 win-launcher 共用。
+  两侧原有实现已出现签名漂移：`writeCdpPortFile` 一个返回布尔、一个没有；
+  `readCdpPortFile` 一个非法端口返回 `null`、一个返回 `0`。
+- 修复 `win-launcher.js` 的 `waitForWorkBuddyExit` 缺少默认超时。缺省时 `Date.now() + undefined`
+  为 `NaN`，`while (Date.now() < NaN)` 恒假，循环一次都不执行，等于「不等待进程退出」。
+
 ## [1.3.3] - 2026-12-09
 
 ### 变更
