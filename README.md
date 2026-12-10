@@ -92,10 +92,13 @@ WorkBuddy 启动
 git clone https://github.com/YangFanNH/keepWork.git keepWork
 cd keepWork
 
-# 从发行包复制未入库的三样东西
+# 内置 Node 运行时与 node_modules 不入库，从发行包复制
 cp -r "/path/to/keepWork/scripts/runtime"      scripts/runtime
 cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
-cp    "/path/to/keepWork/keepWorkLauncher.exe" .
+
+# 原生启动器自己编译（需要 Go ≥ 1.24），产物进 output/ 再复制到根目录
+pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWorkLauncher.exe
+cp output/keepWorkLauncher.exe .
 
 # 校验源码完整性（77 项不变量）
 node tools/verify-sources.js
@@ -122,10 +125,11 @@ scripts/                 本体源码（入库）
 tools/                   校验、回归、诊断、版本工具
 docs/                    缺陷复盘与维护规范（中文工程记录）
 .github/                 CI 与 issue / PR 模板
+output/                  本机编译产物（不入库）
 ```
 
-未入库：`scripts/runtime/`（内置 Node）、`scripts/node_modules/`、`*.exe` / `*.ico` / `*.dat`、
-构建输出 `release/`，规则见 `.gitignore`。
+未入库：`scripts/runtime/`（内置 Node）、`scripts/node_modules/`、`output/`（编译产物）、
+`keepWorkLauncher.exe`、`*.ico` / `*.dat`、打包输出 `release/`，规则见 `.gitignore`。
 
 ---
 
@@ -195,14 +199,22 @@ node tools/check-version.js                # 校验四处一致
 ## 构建
 
 ```bash
+# 原生启动器（Go ≥ 1.24）：产物进 output/，再复制到仓库根目录才能直接双击运行
+pwsh -File scripts/build-windows-native.ps1 `
+  -OutputPath output/keepWorkLauncher.exe `
+  -GoPath "$env:USERPROFILE\.keepwork-toolchains\go1.27.5\bin\go.exe"
+cp output/keepWorkLauncher.exe .        # 启动器按自身目录推导安装目录，必须在根目录
+
+# 安装包
 scripts/build-win-zip.sh          # Windows 便携 ZIP
 scripts/build-win-installer.ps1   # Windows 安装包（需 Inno Setup 6）
 scripts/build-mac-dmg.sh          # macOS DMG
 scripts/build-linux-deb.sh        # Linux deb
 ```
 
-版本号自动取自 `DAEMON_VERSION`，产物落在 `release/`（已忽略）。macOS 构建在无 GUI 的机器上
-会回退到 `scripts/assets/dmg-layout/` 里的预置窗口布局。
+启动器与打包中间产物统一落在 `output/`（已忽略）；发行包产物落在 `release/`（已忽略）。
+版本号自动取自 `DAEMON_VERSION`。macOS 构建在无 GUI 的机器上会回退到
+`scripts/assets/dmg-layout/` 里的预置窗口布局。
 
 ---
 
@@ -225,7 +237,8 @@ scripts/build-linux-deb.sh        # Linux deb
 
 ## 已知约束
 
-- 内置 Node 运行时（84 MB）与原生启动器不入库，克隆后需从发行包补齐
+- 内置 Node 运行时（84 MB）与原生启动器不入库：运行时从发行包补齐，启动器用
+  `scripts/build-windows-native.ps1` 编译到 `output/`（需要 Go ≥ 1.24）
 - 官方更新会整包覆盖 `scripts/`，覆盖后跑 `node tools/verify-sources.js` 就知道丢了哪几处修复
 - 自动更新已停用（`UPDATE_SOURCES` 为空），升级靠手动替换；需要托管更新时把源写回该数组
 - 公开任务发现与收藏已移除，自动化任务只能手动导入 JSON

@@ -14,11 +14,18 @@
 node_modules/
 
 # ---------- 原生二进制 ----------
-# 原生启动器（7 MB）
+# 原生启动器（7 MB）。源码在 scripts/windows-native/main.go，
+# 用 scripts/build-windows-native.ps1 编译到 output/ 后再复制到仓库根目录：
+# 启动器按自身所在目录推导安装目录，必须落在根目录才能真正运行。
 /keepWorkLauncher.exe
 # 原生 helper / 启动器产物
 /scripts/*.exe
 /scripts/windows-native/*.exe
+
+# ---------- 编译产物 ----------
+# 本机编译出来的东西都放这里：启动器、临时打包中间件等。
+# 只进本地磁盘，不进仓库（需要时用 scripts/build-*.ps1 重新生成）。
+/output/
 
 # ---------- 安装器 / 卸载器产物 ----------
 # Inno Setup 生成的卸载器与数据文件（内部固化绝对安装路径）

@@ -33,6 +33,19 @@ node --experimental-sqlite tools/diagnose-conflicts.js      # 冲突血缘两侧
 node tools/verify-sources.js --json                         # 机器可读的不变量结果
 ```
 
+## 编译产物
+
+原生启动器由 `scripts/windows-native/main.go` 编译，产物统一放 `output/`（已忽略）：
+
+```powershell
+pwsh -File scripts/build-windows-native.ps1 `
+  -OutputPath output/keepWorkLauncher.exe `
+  -GoPath "$env:USERPROFILE\.keepwork-toolchains\go1.27.5\bin\go.exe"
+Copy-Item output/keepWorkLauncher.exe . -Force   # 必须在根目录：启动器按自身位置推导安装目录
+```
+
+`scripts/runtime/`（内置 Node）与 `scripts/node_modules/` 同样不入库，从发行包复制。
+
 ## 代码地图（按「要改什么」找）
 
 | 想改 | 去哪 | 注意 |
