@@ -405,6 +405,14 @@ const RULES = [
     why: '单行 30px 只显示十几个字，长提示词全被省略号吞掉，用户认不出是哪一轮',
   },
   {
+    id: 'inject-message-nav-locate',
+    file: 'inject.js',
+    needle: 'locateTurnNode',
+    min: 3,
+    title: '消息导航自己把目标帧滚出来（宿主锚点对未渲染消息无效）',
+    why: '长会话里 scrollToMessage 返回 true 却不滚动，点索引条只弹一句「找不到」',
+  },
+  {
     id: 'inject-conflict-wizard',
     file: 'inject.js',
     needle: 'wbs-wiz-',

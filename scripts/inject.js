@@ -6607,6 +6607,76 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var areaRect = scroller.getBoundingClientRect();
         return nodeRect.bottom > areaRect.top + 1 && nodeRect.top < areaRect.bottom - 1;
       }
+      // 当前虚拟列表渲染出来的帧下标区间。宿主只渲染视口附近的消息，
+      // 目标消息不在区间里时 scrollToMessage 会「返回 true 但不滚动」（实测 7.5k px 高的会话）。
+      // 注意：帧的 data-index 从 1 开始，等于消息下标 + 1（实测 5.13）。
+      function renderedIndexRange() {
+        if (!surface || !surface.conversationElement) return null;
+        var frames = surface.conversationElement.querySelectorAll('.cr-document__virtual-item[data-index]');
+        var min = Infinity;
+        var max = -Infinity;
+        for (var i = 0; i < frames.length; i++) {
+          var value = Number(frames[i].getAttribute('data-index'));
+          if (!Number.isFinite(value)) continue;
+          if (value < min) min = value;
+          if (value > max) max = value;
+        }
+        if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
+        return { min: min, max: max };
+      }
+      function frameForTurn(turn) {
+        if (!surface || !surface.conversationElement || !Number.isFinite(turn.messageIndex)) return null;
+        // data-index 就是 messageStore 里的消息下标（实测：idx 1 是第一条助手回复，
+        // 对应 messages[1]）。用 +1 会定位到下一条消息，视觉上「跳到了回复」而不是提问。
+        return surface.conversationElement.querySelector('.cr-document__virtual-item[data-index="' + turn.messageIndex + '"]');
+      }
+      // 自己把目标消息「滚出来」：先按消息下标比例一次性估算位置，再按渲染区间
+      // 小步逼近，直到目标帧挂载；挂载后再交给宿主的 scrollToMessage 做精确对齐。
+      // 每次点击都换一个令牌：之前没跑完的定位循环必须立刻停手，
+      // 否则用户下一次滚动会被上一轮的定时器一路拽回顶部。
+      var locateToken = 0;
+      function locateTurnNode(turn, scroller, attempt, done, token) {
+        if (token !== locateToken) return;
+        if (!turn || disposed || !scroller) { done(false); return; }
+        var frame = frameForTurn(turn);
+        if (frame) {
+          try { frame.scrollIntoView({ block: 'start' }); } catch (_) {}
+          // 帧已经在 DOM 里，锚点必然存在，这一步只为了拿到宿主的顶部偏移量。
+          try { adapter.navigationHandle.scrollToMessage(turn.messageId, { behavior: 'auto', block: 'start' }); } catch (_) {}
+          navLog('locate-ok', { id: String(turn.id).slice(0, 8), attempt: attempt });
+          done(true, attempt);
+          return;
+        }
+        if (attempt >= 24) {
+          navLog('locate-giveup', { id: String(turn.id).slice(0, 8), attempt: attempt });
+          done(false, attempt);
+          return;
+        }
+        var step = Math.max(260, Math.round(scroller.clientHeight * 0.8));
+        if (attempt === 0) {
+          // 比例估算：虚拟列表高度是估出来的，但足够把窗口挪到目标附近。
+          var state = messageStore && messageStore.getState ? messageStore.getState() : null;
+          var total = state && Array.isArray(state.messages) ? state.messages.length : 0;
+          if (total > 1 && Number.isFinite(turn.messageIndex)) {
+            var ratio = Math.max(0, Math.min(1, turn.messageIndex / (total - 1)));
+            scroller.scrollTop = Math.round((scroller.scrollHeight - scroller.clientHeight) * ratio);
+          } else {
+            scroller.scrollTop = 0;
+          }
+        } else {
+          var targetIndex = Number.isFinite(turn.messageIndex) ? turn.messageIndex : null;
+          var range = renderedIndexRange();
+          if (range && targetIndex != null && targetIndex < range.min) {
+            scroller.scrollTop = Math.max(0, scroller.scrollTop - step);
+          } else if (range && targetIndex != null && targetIndex > range.max) {
+            scroller.scrollTop = Math.min(scroller.scrollHeight, scroller.scrollTop + step);
+          } else {
+            scroller.scrollTop = Math.max(0, scroller.scrollTop - step);
+          }
+        }
+        navLog('locate-step', { id: String(turn.id).slice(0, 8), attempt: attempt, top: Math.round(scroller.scrollTop) });
+        setBuildTimeout(function () { locateTurnNode(turn, scroller, attempt + 1, done, token); }, 220);
+      }
       function verifyScroll(turn, scroller, before, stage) {
         setBuildTimeout(function () {
           if (!turn || disposed) return;
@@ -6620,17 +6690,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             return;
           }
           if (stage <= 1) {
-            var node = null;
-            try { node = document.getElementById(turn.messageId); } catch (_) { node = null; }
-            if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' });
-            navLog('navigate-retry', { channel: 'dom', id: String(turn.id).slice(0, 8) });
-            verifyScroll(turn, scroller, before, 2);
-            return;
+            navLog('navigate-retry', { channel: 'locate', id: String(turn.id).slice(0, 8) });
+            locateToken += 1;
+            locateTurnNode(turn, scroller, 0, function (ok) {
+              if (ok) return;
+              // 失败时把滚动位置放回去：定位循环可能已经滚了好几屏，
+              // 停在半路会让用户彻底迷失（尤其原来就在读某条回复）。
+              try { if (scroller) scroller.scrollTop = before; } catch (_) {}
+              navLog('navigate-failed', { id: String(turn.id).slice(0, 8), rendered: (function () {
+                try { return !!frameForTurn(turn); } catch (_) { return false; }
+              })() });
+              if (typeof toast === 'function') toast('这条消息在当前视图里找不到（可能已被折叠或未加载），请手动滚动定位', true, typeof root !== 'undefined' ? root : undefined);
+            }, locateToken);
           }
-          navLog('navigate-failed', { id: String(turn.id).slice(0, 8), rendered: (function () {
-            try { return !!document.getElementById(turn.messageId); } catch (_) { return false; }
-          })() });
-          if (typeof toast === 'function') toast('没能跳到这条消息（它可能还没加载完），请手动往上滚一下', true, typeof root !== 'undefined' ? root : undefined);
         }, 280);
       }
       function navigateToTurn(turn, preview) {
@@ -6651,6 +6723,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           return false;
         }
         navLog('navigate-ok', { id: String(turn.id).slice(0, 8), dispatched: dispatched });
+        // 新的一次点击：立刻作废上一轮还没跑完的定位循环。
+        locateToken += 1;
         // 宿主在大多数情况下是同步设置 scrollTop 的：立即读一次就能判断有没有生效，
         // 不必等 280ms（否则「已经滚到位」也会被当成失败，反复走兜底通道）。
         var immediate = scroller ? scroller.scrollTop : before;
