@@ -77,6 +77,10 @@ pwsh -File scripts/build-windows-native.ps1 `
   `migratePreviousBrandDataDir` 做一次性导入（只复制不移动、不覆盖、跳过缓存与日志、
   旧 daemon 未退出就跳过），标记文件 `.brand-migration.json`。
   改这块要守住三条：不覆盖已有文件、不删源目录、`source-running` 时不写标记。
+- 旧版进程拦截：`main.go` 的 `promptStopPreviousBrand` 在启动前枚举旧版进程
+  （路径落在 `\WorkDaddy\` 下或叫 `WorkDaddyLauncher.exe`），弹窗问用户是否关闭，
+  确认后走 `terminateExactProcess`（会校验路径，防 PID 复用）。
+  只读查询：`keepWork.exe --list-previous-brand`。
 - 宿主数据：`%USERPROFILE%\.workbuddy`（`workbuddy.db`、`projects/`）
 - 诊断工具统一用 `tools/lib/local.js` 解析，支持 `--data` / `--wb` / `--db` 覆盖，
   **不要把绝对路径写回代码**。

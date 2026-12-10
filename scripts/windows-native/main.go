@@ -54,6 +54,9 @@ const (
 	mbIconError                    = 0x00000010
 	mbRetryCancel                  = 0x00000005
 	idRetry                        = 4
+	mbYesNo                        = 0x00000004
+	mbIconQuestion                 = 0x00000020
+	idYes                          = 6
 )
 
 var (
@@ -924,6 +927,74 @@ func stopInstalledLauncher(profile, appDir string, elevated bool) int {
 	return 0
 }
 
+// previousBrandProcesses 找出旧版 WorkDaddy 的进程：
+// 可执行文件落在名为 WorkDaddy 的目录下，或本身就是 WorkDaddyLauncher.exe。
+// 自己这一套（当前安装目录）一律排除，避免把刚起来的 keepWork 当成旧版。
+func previousBrandProcesses(appDir string) ([]processRecord, error) {
+	records, err := enumerateProcesses()
+	if err != nil {
+		return nil, err
+	}
+	self := uint32(os.Getpid())
+	own := strings.ToLower(strings.ReplaceAll(filepath.Clean(appDir), "/", `\`))
+	matches := make([]processRecord, 0, 4)
+	for _, record := range records {
+		if record.PID == self || record.PID == 0 || strings.TrimSpace(record.Path) == "" {
+			continue
+		}
+		path := strings.ToLower(strings.ReplaceAll(record.Path, "/", `\`))
+		if own != "" && strings.HasPrefix(path, own+`\`) {
+			continue
+		}
+		if strings.EqualFold(record.Name, "WorkDaddyLauncher.exe") ||
+			strings.Contains(filepath.Dir(path), `\workdaddy`) {
+			matches = append(matches, record)
+		}
+	}
+	return matches, nil
+}
+
+// promptStopPreviousBrand 在启动前拦一道：旧版还开着就占着 CDP/UI 端口，
+// 而且会让旧数据导入整轮跳过。让用户选择是否关掉它，关了再继续。
+// 返回 false 表示用户选择退出。
+func promptStopPreviousBrand(appDir, profile string) bool {
+	matches, err := previousBrandProcesses(appDir)
+	if err != nil {
+		// 枚举失败不阻断启动，交给后续流程自己报错
+		fmt.Fprintln(os.Stderr, "cannot enumerate processes:", err)
+		return true
+	}
+	if len(matches) == 0 {
+		return true
+	}
+
+	names := make([]string, 0, len(matches))
+	for _, match := range matches {
+		names = append(names, fmt.Sprintf("%s (PID %d)", match.Name, match.PID))
+	}
+	message := fmt.Sprintf(
+		"检测到旧版 WorkDaddy 仍在运行：\n%s\n\n它会占用调试端口与界面端口，也会让旧数据导入整轮跳过。\n\n现在关闭它并继续启动吗？",
+		strings.Join(names, "\n"),
+	)
+	if messageBox(productName(profile), message, mbYesNo|mbIconQuestion) != idYes {
+		return false
+	}
+
+	failed := make([]string, 0, len(matches))
+	for _, match := range matches {
+		if _, _, terminateErr := terminateExactProcess(int(match.PID), match.Path, match.Name); terminateErr != nil {
+			failed = append(failed, fmt.Sprintf("%s (PID %d)", match.Name, match.PID))
+		}
+	}
+	if len(failed) > 0 {
+		messageBox(productName(profile),
+			"无法结束以下旧版进程：\n"+strings.Join(failed, "\n")+"\n\n请手动退出 WorkDaddy 后重试。",
+			mbOK|mbIconError)
+		return false
+	}
+	return true
+}
+
 func uniqueRunningWorkBuddyPath(profile string, matches []processRecord) (string, error) {
 	paths := make([]string, 0, len(matches))
 	for _, match := range matches {
@@ -1515,6 +1586,18 @@ func helperMain(appDir, profile string) (bool, int) {
 		}
 		return true, 0
 	}
+	if hasArgument("--list-previous-brand") {
+		matches, err := previousBrandProcesses(helperAppDir())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return true, exitFailure
+		}
+		if matches == nil {
+			matches = []processRecord{}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(matches)
+		return true, 0
+	}
 	if hasArgument("--list-workbuddy") {
 		matches, err := matchingWorkBuddyProcesses(profile)
 		if err != nil {
@@ -1614,6 +1697,12 @@ func main() {
 			messageBox(productName(profile), "无法自动切换到普通用户权限。\n\n请重新运行新版安装程序；若检测到桌面无法降权，可阅读风险提示并选择兼容安装。普通电脑请确认 UAC 已开启，然后直接双击快捷方式。", mbOK|mbIconWarning)
 			os.Exit(exitElevated)
 		}
+	}
+
+	// 旧版 WorkDaddy 还开着就先问一句：它占着 CDP/UI 端口，
+	// 也让旧数据导入整轮跳过。用户确认后再继续启动。
+	if !promptStopPreviousBrand(appDir, profile) {
+		os.Exit(0)
 	}
 
 	mutex, alreadyRunning, err := acquireMutex(profile)

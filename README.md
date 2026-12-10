@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.0.0-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.1.0-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -12,7 +12,7 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 把一个小面板注入宿主窗口，所有能力都在这个面板里完成。容器外的宿主代码一行不动，
 卸载即完全还原。
 
-当前版本 **2.0.0**（宿主 WorkBuddy 5.12.3 实测；5.13.0 起的凭据布局已适配）。
+当前版本 **2.1.0**（宿主 WorkBuddy 5.12.3 实测；5.13.0 起的凭据布局已适配）。
 
 ---
 
@@ -270,8 +270,10 @@ node tools/migrate-brand-data.js --dry-run --force
 
 两条前提：
 
-1. **旧版 daemon 必须已退出**。它还在跑时整轮跳过（避免复制到写了一半的 SQLite），
-   下次启动会重试；日志里会写 `[migration] 旧版数据目录 ... 仍在使用`。
+1. **旧版 daemon 必须已退出**。启动器会先检测旧版进程并弹窗询问：
+   列出 PID 与进程名，选「是」就逐个结束再继续启动，选「否」直接退出。
+   如果绕过了这一步（例如直接跑 `win-launcher.js`），导入会整轮跳过、下次启动重试，
+   日志里会写 `[migration] 旧版数据目录 ... 仍在使用`。
 2. 只对平台默认数据目录生效。显式设置了 `WBSWITCH_DATA_DIR` 的用户意图不明，不自动导入。
 
 目标目录里已存在的文件一律不覆盖，所以先启动过 keepWork 也没关系——缺的补上，多的不动。
