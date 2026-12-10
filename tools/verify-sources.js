@@ -604,6 +604,30 @@ const RULES = [
     title: '切回自动化页签会立即刷新（不只等 2.5s 轮询）',
     why: 'pane 常驻不重建，切回来若不主动拉取会显示最多 2.5s 的旧列表',
   },
+  {
+    id: 'profiles-auth-file-migration',
+    file: 'profiles.js',
+    needle: 'function resolveAuthFile',
+    min: 1,
+    title: '登录凭据位跟随官方迁移（5.13.0 起 <dataRoot>/auth，旧的扩展目录仅兜底）',
+    why: '读旧文件会把另一个账号当成「当前」：切换按钮挂到当前账号上、点了切换静默无效',
+  },
+  {
+    id: 'lib-switch-write-readback',
+    file: 'lib.js',
+    needle: '切换未生效：写入后读回的账号是',
+    min: 1,
+    title: '切换写完登录文件后读回核对 uid',
+    why: '写入成功但官方不读该文件时，旧实现只打一行「已切换」，用户看到的是没反应',
+  },
+  {
+    id: 'lib-logout-marker-param',
+    file: 'lib.js',
+    needle: "if (fs.existsSync(marker)) throw new Error('标记仍然存在');",
+    min: 1,
+    title: '清理退出标记后校验的是本次目标文件（不是全局 AUTH_FILE）',
+    why: '传了自定义 file 时旧的校验读错路径，可能误报「标记仍然存在」',
+  },
 ];
 
 function readSource(file) {

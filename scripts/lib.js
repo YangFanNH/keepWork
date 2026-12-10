@@ -1759,7 +1759,7 @@ function retireLogoutMarker(log = () => {}, file = AUTH_FILE) {
         timeout: 15000,
         stdio: 'pipe',
       });
-      if (fs.existsSync(LOGOUT_MARKER)) throw new Error('标记仍然存在');
+      if (fs.existsSync(marker)) throw new Error('标记仍然存在');
       log('[switch] 已通过系统授权清理 WorkBuddy 登录退出标记');
       return true;
     } catch (e2) {
@@ -2204,6 +2204,16 @@ function switchTo(dataDir, uid, log = () => {}) {
       try { fs.unlinkSync(bridge); } catch (_) {}
       throw new Error(`写入登录文件失败: ${(e2.message || e2).toString().slice(0, 200)}`);
     }
+  }
+  // 写完必须读回校验：官方 5.13.0 起凭据落在 <dataRoot>/auth/，若仍写旧扩展目录，
+  // 写入会「成功」但官方根本不读——表现为点了切换、刷新后还是原账号（2026-12-10 实测）。
+  // 结论只认读回的 accountId，不看写入是否抛错（同 1.3.7/1.3.8 的「返回 true 但没做」）。
+  const written = parseAuthFile(target, { strict: false });
+  if (!written || written.accountId !== String(uid)) {
+    throw new Error(
+      `切换未生效：写入后读回的账号是 ${written ? (written.nickname || written.accountId || '未知') : '无法解析'}，` +
+      '官方可能已改用其他凭据路径'
+    );
   }
   // Legacy call shape retained for source-compatible launchers: retireLogoutMarker(log);
   retireLogoutMarker(log, target);

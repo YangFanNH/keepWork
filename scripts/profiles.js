@@ -57,12 +57,46 @@ function sharedDataDir() {
   return path.join(appSupport, 'keepWork');
 }
 
+// 官方 WorkBuddy 5.13.0 起把登录凭据搬到了 <dataRoot>/auth/（迁移标记
+// workbuddy-desktop.info.migrated），旧版本仍落在 <localSupport>/CodeBuddyExtension/Data/Public/auth。
+// 两份可能同时存在，而**只有官方正在写的那份才是「当前登录」**——写错那份的后果是
+// 「切换按钮挂到当前账号上」「切换静默无效」（2026-12-10 实测）：老文件停在切换前，
+// 新文件有官方几分钟前的 token 刷新。
+// 判定：能读出 auth.lastRefreshTime/expiresAt 的取较新者；都读不出时先看文件是否存在；
+// 时间完全相同时优先新路径（迁移瞬间内容一致，新路径才是未来被写入的那份）。
+function authStamp(file) {
+  try {
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const auth = (json && json.auth) || {};
+    const candidates = [auth.lastRefreshTime, auth.expiresAt];
+    const stamp = candidates.find((value) => typeof value === 'number' && Number.isFinite(value) && value > 0);
+    return typeof stamp === 'number' ? stamp : fs.statSync(file).mtimeMs;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function resolveAuthFile(dataRoot, fileName) {
+  const migrated = path.join(dataRoot, 'auth', fileName);
+  const legacy = path.join(extensionAuth, fileName);
+  // 老路径放前面：时间打平时由新路径接管（见上）。
+  let best = null;
+  for (const file of [legacy, migrated]) {
+    let exists = false;
+    try { exists = fs.statSync(file).isFile(); } catch (_) { exists = false; }
+    if (!exists) continue;
+    const at = authStamp(file);
+    if (!best || at >= best.at) best = { file, at };
+  }
+  return best ? best.file : legacy;
+}
+
 const PROFILES = {
   'workbuddy-cn': {
     id: 'workbuddy-cn', name: 'WorkBuddy', appName: 'keepWork', packageName: 'keepWork', region: 'cn', kind: 'workbuddy', mode: 'agents',
     appPath: appPath('WorkBuddy'),
     dataRoot: path.join(home, '.workbuddy'),
-    authFile: path.join(extensionAuth, 'workbuddy-desktop.info'),
+    authFile: resolveAuthFile(path.join(home, '.workbuddy'), 'workbuddy-desktop.info'),
     sessionDb: path.join(home, '.workbuddy', 'workbuddy.db'),
     modelsFile: path.join(home, '.workbuddy', 'models.json'),
     // billing/积分/签到/无感登录 API host（与 auth.domain 一致；国际版为 www.workbuddy.ai）
@@ -75,7 +109,7 @@ const PROFILES = {
     // Windows 安装目录无空格：%LOCALAPPDATA%\Programs\WorkBuddyAI\WorkBuddyAI.exe（PR#8 实机确认）
     appPath: appPath('WorkBuddy AI', 'WorkBuddyAI.exe', 'WorkBuddyAI'),
     dataRoot: path.join(home, '.workbuddy-ai'),
-    authFile: path.join(extensionAuth, 'workbuddy-desktop-ai.info'),
+    authFile: resolveAuthFile(path.join(home, '.workbuddy-ai'), 'workbuddy-desktop-ai.info'),
     sessionDb: path.join(home, '.workbuddy-ai', 'workbuddy.db'),
     // 模型配置文件：国际版用 ~/.workbuddy-ai/models.json，国内版用 ~/.workbuddy/models.json，
     // 两者独立（勿改共用）。“从 XX 导入”即把另一端文件中的模型合并进本端文件。
@@ -194,4 +228,4 @@ function profileDataDir(profile, configured) {
   return path.join(sharedDataDir(), 'profiles', profile.id);
 }
 
-module.exports = { isCodeBuddyBinary, PROFILES, applyWorkBuddyTarget, getProfile, listProfiles, listInstalledModelSources, profileDataDir, sharedDataDir };
+module.exports = { isCodeBuddyBinary, PROFILES, applyWorkBuddyTarget, getProfile, listProfiles, listInstalledModelSources, profileDataDir, resolveAuthFile, sharedDataDir };

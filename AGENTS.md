@@ -44,7 +44,7 @@ node tools/verify-sources.js --json                         # 机器可读的不
 | 删除/归档/未读 | `session-lifecycle-sync.js` + `session-delete-backup.js` | 真删除前必须备份 |
 | 分叉 | `session-divergence.js` + `daemon.js` 的抑制表 | 处理完必须落抑制，否则「处理完还显示冲突」 |
 | 额度/积分 | `credit-*.js` + `credit-usage-store.js` | 账本按天全量结算，别改成增量叠加 |
-| 账号/凭据 | `lib.js` | 版本化布局、ACL、lineage 互斥都在这 |
+| 账号/凭据 | `lib.js` + `profiles.js` | 版本化布局、ACL、lineage 互斥；**凭据路径跟随官方迁移**（5.13.0 起 `~/.workbuddy/auth/`，`resolveAuthFile` 按 `lastRefreshTime` 选真在用的那份） |
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
 
 ## 数据在哪（不在仓库里）
