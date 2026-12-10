@@ -97,8 +97,8 @@ cp -r "/path/to/keepWork/scripts/runtime"      scripts/runtime
 cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 
 # 原生启动器自己编译（需要 Go ≥ 1.24），产物进 output/ 再复制到根目录
-pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWorkLauncher.exe
-cp output/keepWorkLauncher.exe .
+pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
+cp output/keepWork.exe .
 
 # 校验源码完整性（77 项不变量）
 node tools/verify-sources.js
@@ -117,8 +117,8 @@ node tools/verify-sources.js
 或手工记录一次许可：
 
 ```powershell
-.\keepWorkLauncher.exe --accept-elevated-session --profile workbuddy-cn --app-dir (Get-Location).Path
-.\keepWorkLauncher.exe --check-elevated-session  --profile workbuddy-cn --app-dir (Get-Location).Path
+.\keepWork.exe --accept-elevated-session --profile workbuddy-cn --app-dir (Get-Location).Path
+.\keepWork.exe --check-elevated-session  --profile workbuddy-cn --app-dir (Get-Location).Path
 ```
 
 许可写到 `%APPDATA%\keepWork\windows-elevated-consent.json`，绑定当前用户 SID 与安装目录；
@@ -147,7 +147,8 @@ output/                  本机编译产物（不入库）
 ```
 
 未入库：`scripts/runtime/`（内置 Node）、`scripts/node_modules/`、`output/`（编译产物）、
-`keepWorkLauncher.exe`、`*.ico` / `*.dat`、打包输出 `release/`，规则见 `.gitignore`。
+`keepWork.exe`、`*.dat`、打包输出 `release/`，规则见 `.gitignore`。
+图标源 `scripts/assets/keepWork.ico` 与 `keepWork.icns` 一样入库，构建时嵌进 exe。
 
 ---
 
@@ -219,9 +220,9 @@ node tools/check-version.js                # 校验四处一致
 ```bash
 # 原生启动器（Go ≥ 1.24）：产物进 output/，再复制到仓库根目录才能直接双击运行
 pwsh -File scripts/build-windows-native.ps1 `
-  -OutputPath output/keepWorkLauncher.exe `
+  -OutputPath output/keepWork.exe `
   -GoPath "$env:USERPROFILE\.keepwork-toolchains\go1.27.5\bin\go.exe"
-cp output/keepWorkLauncher.exe .        # 启动器按自身目录推导安装目录，必须在根目录
+cp output/keepWork.exe .        # 启动器按自身目录推导安装目录，必须在根目录
 
 # 安装包
 scripts/build-win-zip.sh          # Windows 便携 ZIP
@@ -245,7 +246,7 @@ scripts/build-linux-deb.sh        # Linux deb
 |------|----|----|
 | 应用数据目录 | `%APPDATA%\WorkDaddy` | `%APPDATA%\keepWork` |
 | macOS 数据目录 | `~/Library/Application Support/WorkDaddy` | `~/Library/Application Support/keepWork` |
-| 原生启动器 | `WorkDaddyLauncher.exe` | `keepWorkLauncher.exe` |
+| 原生启动器 | `WorkDaddyLauncher.exe` | `keepWork.exe` |
 | macOS 包名 | `WorkDaddy.app` | `keepWork.app` |
 
 **数据不会自动搬迁**：退出 keepWork 后把旧数据目录整个改名成新名字即可。

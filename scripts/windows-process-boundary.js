@@ -36,7 +36,7 @@ function detectWindowsPrivilege(run = spawnSync) {
 // Native children inherit the real Windows token. Ask the installed helper to
 // verify it (including saved consent for elevated sessions), never an env flag.
 function detectNativeWindowsPrivilege(appDir, profile, run = spawnSync) {
-  const result = run(path.join(appDir, 'keepWorkLauncher.exe'), [
+  const result = run(path.join(appDir, 'keepWork.exe'), [
     '--launch-context', '--profile', profile, '--app-dir', appDir,
   ], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
   if (!result || result.error || result.status !== 0) {

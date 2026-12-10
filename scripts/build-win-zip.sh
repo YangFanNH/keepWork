@@ -73,7 +73,7 @@ if ! command -v "$GO_BIN" >/dev/null 2>&1 && [ ! -x "$GO_BIN" ]; then
   echo "错误：缺少 Go 1.24+（可设置 KEEPWORK_GO 指向 go.exe）" >&2
   exit 2
 fi
-NATIVE_LAUNCHER="$NODE_CACHE/keepWorkLauncher.exe"
+NATIVE_LAUNCHER="$NODE_CACHE/keepWork.exe"
 echo "==> 编译原生 Windows 启动器"
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 "$GO_BIN" build -trimpath \
   -ldflags '-s -w -H=windowsgui' -o "$NATIVE_LAUNCHER" ./scripts/windows-native/main.go
@@ -164,9 +164,9 @@ if [ "${STAGED_WALLPAPER_COUNT:-0}" -le 0 ] || [ ! -s "$STAGE/scripts/builtin/ne
   echo "错误：staging 内置资产不完整（wallpapers=${STAGED_WALLPAPER_COUNT:-0}，缺少 nebula/theme.json）" >&2
   exit 2
 fi
-cp "$NATIVE_LAUNCHER" "$STAGE/keepWorkLauncher.exe"
+cp "$NATIVE_LAUNCHER" "$STAGE/keepWork.exe"
 printf '%s\n' "$PROFILE" > "$STAGE/scripts/profile-id.txt"
-echo "==> 原生入口: keepWorkLauncher.exe (${PROFILE})"
+echo "==> 原生入口: keepWork.exe (${PROFILE})"
 # Windows cmd.exe expects CRLF in batch files.  Normalise every staged .cmd
 # after copying so a source edit made on macOS cannot leave a mixed-ending
 # launcher that silently stops before invoking Node.

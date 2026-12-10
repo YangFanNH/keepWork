@@ -17,10 +17,12 @@ node_modules/
 # 原生启动器（7 MB）。源码在 scripts/windows-native/main.go，
 # 用 scripts/build-windows-native.ps1 编译到 output/ 后再复制到仓库根目录：
 # 启动器按自身所在目录推导安装目录，必须落在根目录才能真正运行。
-/keepWorkLauncher.exe
+/keepWork.exe
 # 原生 helper / 启动器产物
 /scripts/*.exe
 /scripts/windows-native/*.exe
+# go-winres 生成的资源对象（图标 + 版本信息），构建时重新生成
+/scripts/windows-native/*.syso
 
 # ---------- 编译产物 ----------
 # 本机编译出来的东西都放这里：启动器、临时打包中间件等。

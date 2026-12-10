@@ -60,7 +60,7 @@ try {
   if (-not (Test-Path -LiteralPath (Join-Path $stageRoot 'keepWork.portable') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $stageRoot 'Start-keepWork.cmd') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $stageRoot 'Stop-keepWork.cmd') -PathType Leaf) -or
-      -not (Test-Path -LiteralPath (Join-Path $stageRoot 'keepWorkLauncher.exe') -PathType Leaf)) {
+      -not (Test-Path -LiteralPath (Join-Path $stageRoot 'keepWork.exe') -PathType Leaf)) {
     throw 'Portable ZIP is missing its marker or native launcher.'
   }
   $stagedProfile = (Get-Content -LiteralPath (Join-Path $scriptsPayload 'profile-id.txt') -Raw -Encoding UTF8).Trim()

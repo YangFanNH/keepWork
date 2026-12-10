@@ -13,8 +13,8 @@ cd keepWork
 # 原生启动器用 scripts/build-windows-native.ps1 编译到 output/ 再复制到根目录
 cp -r "/path/to/keepWork/scripts/runtime"      scripts/runtime
 cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
-pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWorkLauncher.exe
-cp    output/keepWorkLauncher.exe .
+pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
+cp    output/keepWork.exe .
 
 git config core.hooksPath tools/hooks     # 启用 pre-commit（克隆后必须做一次）
 node tools/verify-sources.js              # 应输出「全部 77 项通过」

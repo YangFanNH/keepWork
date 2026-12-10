@@ -1317,12 +1317,12 @@ function hasElevatedSessionConsent() {
 }
 
 function nativeHelperPath() {
-  return path.join(KEEPWORK_APP_DIR, 'keepWorkLauncher.exe');
+  return path.join(KEEPWORK_APP_DIR, 'keepWork.exe');
 }
 
 function runNativeHelper(args, options = {}) {
   const helper = nativeHelperPath();
-  if (!fs.existsSync(helper)) throw new Error('缺少原生启动器 keepWorkLauncher.exe');
+  if (!fs.existsSync(helper)) throw new Error('缺少原生启动器 keepWork.exe');
   const result = spawnSync(helper, args, {
     encoding: 'utf8',
     windowsHide: true,

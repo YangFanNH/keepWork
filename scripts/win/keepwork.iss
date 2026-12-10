@@ -57,8 +57,8 @@ UninstallDisplayName={#ProductName} {#AppVersion}
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Files]
-Source: "{#StageRoot}\keepWorkLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageRoot}\keepWorkLauncher.exe"; Flags: dontcopy
+Source: "{#StageRoot}\keepWork.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageRoot}\keepWork.exe"; Flags: dontcopy
 Source: "{#StageRoot}\scripts\keepWork.ico"; DestDir: "{app}\scripts"; DestName: "{#PackageName}-{#AppVersion}.ico"; Flags: ignoreversion
 Source: "{#StageRoot}\scripts\*"; DestDir: "{app}\scripts"; Excludes: "runtime\node\*,keepWork.ico"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageRoot}\scripts\runtime\node\*"; DestDir: "{app}\scripts\runtime\node"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldReplaceRuntime
@@ -68,19 +68,19 @@ Type: files; Name: "{app}\scripts\keepWork.ico"
 Type: files; Name: "{app}\scripts\keepWork-*.ico"
 
 [Icons]
-Name: "{group}\{#ProductName}"; Filename: "{app}\keepWorkLauncher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\scripts\{#PackageName}-{#AppVersion}.ico"
-Name: "{userdesktop}\{#ProductName}"; Filename: "{app}\keepWorkLauncher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\scripts\{#PackageName}-{#AppVersion}.ico"
+Name: "{group}\{#ProductName}"; Filename: "{app}\keepWork.exe"; WorkingDir: "{app}"; IconFilename: "{app}\scripts\{#PackageName}-{#AppVersion}.ico"
+Name: "{userdesktop}\{#ProductName}"; Filename: "{app}\keepWork.exe"; WorkingDir: "{app}"; IconFilename: "{app}\scripts\{#PackageName}-{#AppVersion}.ico"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "keepWork"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "keepWork AI"; Flags: deletevalue
 
 [Run]
-Filename: "{app}\keepWorkLauncher.exe"; Description: "{#StartDescription}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ShouldAutoLaunch
-Filename: "{app}\keepWorkLauncher.exe"; Description: "{#StartDescription}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runascurrentuser; Check: ShouldLaunchElevatedSession
+Filename: "{app}\keepWork.exe"; Description: "{#StartDescription}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ShouldAutoLaunch
+Filename: "{app}\keepWork.exe"; Description: "{#StartDescription}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runascurrentuser; Check: ShouldLaunchElevatedSession
 
 [UninstallRun]
-Filename: "{app}\keepWorkLauncher.exe"; Parameters: "--stop-lifecycle --profile ""{#ProfileId}"" --app-dir ""{app}"""; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; RunOnceId: "StopkeepWorkLifecycle"
+Filename: "{app}\keepWork.exe"; Parameters: "--stop-lifecycle --profile ""{#ProfileId}"" --app-dir ""{app}"""; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; RunOnceId: "StopkeepWorkLifecycle"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -120,8 +120,8 @@ end;
 // or Explorer redispatch: this also works when no original standard user exists.
 function RunDesktopSessionHelper(const Mode: String; var ResultCode: Integer): Boolean;
 begin
-  ExtractTemporaryFile('keepWorkLauncher.exe');
-  Result := Exec(ExpandConstant('{tmp}\keepWorkLauncher.exe'),
+  ExtractTemporaryFile('keepWork.exe');
+  Result := Exec(ExpandConstant('{tmp}\keepWork.exe'),
     Mode + ' --profile "{#ProfileId}"', ExpandConstant('{tmp}'),
     SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
@@ -130,16 +130,16 @@ function RunNativeHelper(const Mode: String; var ResultCode: Integer): Boolean;
 var
   Parameters: String;
 begin
-  ExtractTemporaryFile('keepWorkLauncher.exe');
+  ExtractTemporaryFile('keepWork.exe');
   Parameters := Mode + ' --profile "{#ProfileId}"';
   if ElevatedSessionConfirmed then
   begin
-    Result := Exec(ExpandConstant('{tmp}\keepWorkLauncher.exe'), Parameters,
+    Result := Exec(ExpandConstant('{tmp}\keepWork.exe'), Parameters,
       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
     exit;
   end;
   Result := ExecAsOriginalUser(
-    ExpandConstant('{tmp}\keepWorkLauncher.exe'),
+    ExpandConstant('{tmp}\keepWork.exe'),
     Parameters,
     ExpandConstant('{tmp}'),
     SW_HIDE,
@@ -991,9 +991,9 @@ begin
     // API 身份凭证证明），保留它并继续安装；runtime\node 跳过本次替换。
     PreserveExistingLifecycle := True
   else if ResultCode = 11 then
-    Result := '无法安全停止 ' + ProductName + ' 后台进程：安装无法继续。检测到 ' + ProductName + ' 或 keepWorkLauncher 仍在运行，但当前安装器没有结束它的权限（错误码 11）。请按以下步骤操作：' + #13#10 +
+    Result := '无法安全停止 ' + ProductName + ' 后台进程：安装无法继续。检测到 ' + ProductName + ' 或 keepWork 仍在运行，但当前安装器没有结束它的权限（错误码 11）。请按以下步骤操作：' + #13#10 +
       '1. 点击“取消”；' + #13#10 +
-      '2. 按 Ctrl+Shift+Esc 打开任务管理器，结束 ' + ProductName + ' 和 keepWorkLauncher；' + #13#10 +
+      '2. 按 Ctrl+Shift+Esc 打开任务管理器，结束 ' + ProductName + ' 和 keepWork；' + #13#10 +
       '3. 如果 ' + ProductName + ' 是用“以管理员身份运行”启动的，请先用相同权限退出；' + #13#10 +
       '4. 确认 UAC 已开启并重启 Windows，然后直接双击安装包重试。不要选择“以管理员身份运行”。'
   else if ResultCode = 12 then

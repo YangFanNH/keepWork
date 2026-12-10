@@ -1,27 +1,30 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [string]$OutputPath = '',
-  [string]$GoPath = ''
+  [string]$GoPath = '',
+  [string]$WinresPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
 $scriptsRoot = $PSScriptRoot
-$source = Join-Path $scriptsRoot 'windows-native\main.go'
-if (-not $OutputPath) { $OutputPath = Join-Path $scriptsRoot 'keepWorkLauncher.exe' }
+$sourceDir = Join-Path $scriptsRoot 'windows-native'
+$winresJson = Join-Path $sourceDir 'winres\winres.json'
+if (-not $OutputPath) { $OutputPath = Join-Path $scriptsRoot 'keepWork.exe' }
 $OutputPath = [IO.Path]::GetFullPath($OutputPath)
 
+# ---- Go 工具链 ----
 if (-not $GoPath) {
   $command = Get-Command go.exe -ErrorAction SilentlyContinue
   if ($command) { $GoPath = $command.Source }
 }
 if (-not $GoPath) {
-  $userToolchain = Join-Path $env:USERPROFILE '.keepwork-toolchains\go1.27.0\bin\go.exe'
+  $userToolchain = Join-Path $env:USERPROFILE '.keepwork-toolchains\go1.27.5\bin\go.exe'
   if (Test-Path -LiteralPath $userToolchain -PathType Leaf) { $GoPath = $userToolchain }
 }
 if (-not $GoPath -or -not (Test-Path -LiteralPath $GoPath -PathType Leaf)) {
-  throw 'Go 1.27+ was not found. Install Go or pass -GoPath.'
+  throw 'Go 1.24+ was not found. Install Go or pass -GoPath.'
 }
 
 $versionOutput = & $GoPath version
@@ -32,12 +35,34 @@ if ([int]$matches.major -lt 1 -or ([int]$matches.major -eq 1 -and [int]$matches.
   throw "Go version is too old: $versionOutput"
 }
 
+# ---- 资源：图标 + 版本信息 ----
+# 先由 go-winres 生成 rsrc_windows_amd64.syso，再由 go build 链接进 exe。
+# 缺 go-winres 时仍能出包，只是没有图标与版本信息。
+if (-not $WinresPath) {
+  $winresCommand = Get-Command go-winres.exe -ErrorAction SilentlyContinue
+  if ($winresCommand) { $WinresPath = $winresCommand.Source }
+}
+if (-not $WinresPath) {
+  $userWinres = Join-Path $env:USERPROFILE 'go\bin\go-winres.exe'
+  if (Test-Path -LiteralPath $userWinres -PathType Leaf) { $WinresPath = $userWinres }
+}
+if ($WinresPath -and (Test-Path -LiteralPath $WinresPath -PathType Leaf)) {
+  & $WinresPath make --in $winresJson --out (Join-Path $sourceDir 'rsrc') --arch amd64
+  if ($LASTEXITCODE -ne 0) { throw "go-winres failed with exit code $LASTEXITCODE." }
+} else {
+  Write-Warning 'go-winres 未安装，本次构建不含图标与版本信息（go install github.com/tc-hib/go-winres@latest）'
+}
+
+# ---- 构建 ----
 $outputDir = Split-Path -Parent $OutputPath
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $env:CGO_ENABLED = '0'
 $env:GOOS = 'windows'
 $env:GOARCH = 'amd64'
-& $GoPath build -trimpath -ldflags '-s -w -H=windowsgui' -o $OutputPath $source
+
+# 用包模式（go build .）而不是文件模式（go build main.go）：
+# 文件模式不会链接同目录的 .syso，图标与版本信息会丢。
+& $GoPath -C $sourceDir build -trimpath -ldflags '-s -w -H=windowsgui' -o $OutputPath .
 if ($LASTEXITCODE -ne 0) { throw "Native launcher build failed with exit code $LASTEXITCODE." }
 if (-not (Test-Path -LiteralPath $OutputPath -PathType Leaf) -or (Get-Item -LiteralPath $OutputPath).Length -le 0) {
   throw "Native launcher output is missing: $OutputPath"

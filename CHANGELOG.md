@@ -20,7 +20,7 @@
 ### 变更
 
 - **品牌重命名 WorkDaddy → keepWork**：代码逻辑不变，改的是发行标识——应用数据目录
-  （`%APPDATA%\keepWork`）、原生启动器（`keepWorkLauncher.exe`）、macOS 包名（`keepWork.app`）、
+  （`%APPDATA%\keepWork`）、原生启动器（`keepWork.exe`）、macOS 包名（`keepWork.app`）、
   安装包与卸载器。旧数据不会自动搬迁，见 README「从 WorkDaddy 迁移」。
 
 ## [1.4.1] - 2026-12-10

@@ -448,7 +448,7 @@ func helperAppDir() string {
 }
 
 func acquireMutex(profile string) (syscall.Handle, bool, error) {
-	name := "Local\\keepWorkLauncher-" + profile
+	name := "Local\\keepWork-" + profile
 	handle, _, callErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(utf16Ptr(name))))
 	if handle == 0 {
 		return 0, false, callErr
@@ -887,7 +887,7 @@ func terminateExactNode(pid int, expectedNode string) (bool, int, error) {
 }
 
 func stopInstalledLauncher(profile, appDir string, elevated bool) int {
-	expectedLauncher := filepath.Join(appDir, "keepWorkLauncher.exe")
+	expectedLauncher := filepath.Join(appDir, "keepWork.exe")
 	records, err := enumerateProcesses()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -895,18 +895,18 @@ func stopInstalledLauncher(profile, appDir string, elevated bool) int {
 	}
 	matches := make([]processRecord, 0, 1)
 	for _, record := range records {
-		// The --stop-lifecycle helper is itself keepWorkLauncher.exe from the
+		// The --stop-lifecycle helper is itself keepWork.exe from the
 		// target directory. Exclude only this helper; every other match remains
 		// subject to the single-process fail-closed boundary below.
 		if record.PID == uint32(os.Getpid()) {
 			continue
 		}
-		if strings.EqualFold(record.Name, "keepWorkLauncher.exe") && samePath(record.Path, expectedLauncher) {
+		if strings.EqualFold(record.Name, "keepWork.exe") && samePath(record.Path, expectedLauncher) {
 			matches = append(matches, record)
 		}
 	}
 	if len(matches) > 1 {
-		fmt.Fprintln(os.Stderr, "发现多个当前安装目录的 keepWorkLauncher 进程，已拒绝批量结束")
+		fmt.Fprintln(os.Stderr, "发现多个当前安装目录的 keepWork 进程，已拒绝批量结束")
 		return exitIdentityMismatch
 	}
 	if len(matches) == 0 {

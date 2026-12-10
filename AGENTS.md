@@ -38,11 +38,18 @@ node tools/verify-sources.js --json                         # 机器可读的不
 原生启动器由 `scripts/windows-native/main.go` 编译，产物统一放 `output/`（已忽略）：
 
 ```powershell
+# 图标 + 版本信息由 go-winres 生成 .syso，再被 go build 链进 exe（缺它也能构建，只是没图标）
+go install github.com/tc-hib/go-winres@latest
+
 pwsh -File scripts/build-windows-native.ps1 `
-  -OutputPath output/keepWorkLauncher.exe `
+  -OutputPath output/keepWork.exe `
   -GoPath "$env:USERPROFILE\.keepwork-toolchains\go1.27.5\bin\go.exe"
-Copy-Item output/keepWorkLauncher.exe . -Force   # 必须在根目录：启动器按自身位置推导安装目录
+Copy-Item output/keepWork.exe . -Force   # 必须在根目录：启动器按自身位置推导安装目录
 ```
+
+资源声明在 `scripts/windows-native/winres/winres.json`（`ProductName` / `FileDescription` = keepWork），
+图标源是 `scripts/assets/keepWork.ico`。**必须用 `go build .`（包模式）**，`go build main.go`
+不会链接同目录的 `.syso`，图标会丢。
 
 `scripts/runtime/`（内置 Node）与 `scripts/node_modules/` 同样不入库，从发行包复制。
 
