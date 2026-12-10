@@ -6947,6 +6947,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
       listen(window, 'resize', onWindowChange);
       listen(window, 'scroll', onWindowChange, true);
+      // 兜底心跳：宿主切会话后不一定有我们能观察到的 DOM 变化（观察器断连、
+      // 或者变化全发生在还没绑上的节点里）。只在自己处于隐藏状态时每 3 秒重试一次，
+      // 开销可以忽略，但能保证「导航消失后总会自己回来」。
+      var navHeartbeat = setBuildInterval(function () {
+        if (disposed || !sessState.messageNav) return;
+        if (!hidden) return;
+        sync();
+      }, 3000);
+      registerDisposer(function () { clearInterval(navHeartbeat); });
       setOfficialConversationHistoryNavigationHidden(sessState.messageNav);
       sync();
       registerDisposer(function () {
