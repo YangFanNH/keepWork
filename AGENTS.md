@@ -44,8 +44,11 @@ go install github.com/tc-hib/go-winres@latest
 pwsh -File scripts/build-windows-native.ps1 `
   -OutputPath output/keepWork.exe `
   -GoPath "$env:USERPROFILE\.keepwork-toolchains\go1.27.5\bin\go.exe"
-Copy-Item output/keepWork.exe . -Force   # 必须在根目录：启动器按自身位置推导安装目录
 ```
+
+构建完会自动把产物同步到仓库根目录（`-DeployToRoot` 默认开）。**只有根目录那份能运行**：
+启动器按自身所在目录推导安装目录，放在 `output/` 里会找不到 `scripts/`，
+启动时会直接提示「启动器不在安装目录」并退出。
 
 资源声明在 `scripts/windows-native/winres/winres.json`（`ProductName` / `FileDescription` = keepWork），
 图标源是 `scripts/assets/keepWork.ico`。**必须用 `go build .`（包模式）**，`go build main.go`

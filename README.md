@@ -96,13 +96,15 @@ cd keepWork
 cp -r "/path/to/keepWork/scripts/runtime"      scripts/runtime
 cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 
-# 原生启动器自己编译（需要 Go ≥ 1.24），产物进 output/ 再复制到根目录
+# 原生启动器自己编译（需要 Go ≥ 1.24），产物进 output/ 后自动同步到根目录
 pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
-cp output/keepWork.exe .
 
 # 校验源码完整性（78 项不变量）
 node tools/verify-sources.js
 ```
+
+编译完双击**仓库根目录**的 `keepWork.exe`。`output/` 里那份只是构建产物副本：
+启动器按自身所在目录推导安装目录，放在子目录里会找不到 `scripts/`，直接提示位置不对并退出。
 
 然后按 `docs/源码维护与版本管理-20261205.md`「八、新机器恢复」配一次钩子与安装目录。
 
@@ -222,7 +224,7 @@ node tools/check-version.js                # 校验四处一致
 pwsh -File scripts/build-windows-native.ps1 `
   -OutputPath output/keepWork.exe `
   -GoPath "$env:USERPROFILE\.keepwork-toolchains\go1.27.5\bin\go.exe"
-cp output/keepWork.exe .        # 启动器按自身目录推导安装目录，必须在根目录
+# 构建脚本会自动把产物同步到仓库根目录；启动器按自身位置推导安装目录，只能在根目录运行
 
 # 安装包
 scripts/build-win-zip.sh          # Windows 便携 ZIP

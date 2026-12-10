@@ -1581,6 +1581,14 @@ func main() {
 		os.Exit(code)
 	}
 
+	// 启动器必须与 scripts/ 同级（它按自身所在目录推导安装目录）。
+	// 被放到 output/ 之类子目录时，先给一句能照着做的提示，
+	// 否则会掉进提权分支，报成「无法自动切换到普通用户权限」这种误导性错误。
+	if _, statErr := os.Stat(filepath.Join(appDir, "scripts", "win-launcher.js")); statErr != nil {
+		messageBox(productName(profile), "启动器不在安装目录。\n\nkeepWork.exe 必须与 scripts\\ 目录同级。请运行安装目录里的启动器，而不是构建产物副本。", mbOK|mbIconError)
+		os.Exit(exitFailure)
+	}
+
 	elevated, err := isElevated()
 	if err != nil {
 		messageBox(productName(profile), "无法确认当前 Windows 权限，已停止启动。", mbOK|mbIconError)

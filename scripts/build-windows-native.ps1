@@ -2,7 +2,9 @@
 param(
   [string]$OutputPath = '',
   [string]$GoPath = '',
-  [string]$WinresPath = ''
+  [string]$WinresPath = '',
+  # 构建到仓库内时，顺手把产物同步到仓库根目录（启动器必须与 scripts\ 同级才能运行）
+  [bool]$DeployToRoot = $true
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,3 +79,14 @@ if (-not (Test-Path -LiteralPath $OutputPath -PathType Leaf) -or (Get-Item -Lite
   throw "Native launcher output is missing: $OutputPath"
 }
 Write-Host "Created $OutputPath"
+
+# 产物落在仓库内（通常是 output\）时，同步一份到根目录：
+# 启动器按自身所在目录推导安装目录，放在子目录里跑不起来。
+if ($DeployToRoot) {
+  $repoRoot = Split-Path -Parent $scriptsRoot
+  $deployPath = Join-Path $repoRoot 'keepWork.exe'
+  if ($OutputPath -ne $deployPath -and $OutputPath.StartsWith($repoRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    Copy-Item -LiteralPath $OutputPath -Destination $deployPath -Force
+    Write-Host "Deployed to $deployPath"
+  }
+}
