@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-1.4.2-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.0.0-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -12,7 +12,7 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 把一个小面板注入宿主窗口，所有能力都在这个面板里完成。容器外的宿主代码一行不动，
 卸载即完全还原。
 
-当前版本 **1.4.2**（宿主 WorkBuddy 5.12.3 实测；5.13.0 起的凭据布局已适配）。
+当前版本 **2.0.0**（宿主 WorkBuddy 5.12.3 实测；5.13.0 起的凭据布局已适配）。
 
 ---
 
@@ -239,7 +239,7 @@ scripts/build-linux-deb.sh        # Linux deb
 
 ## 从 WorkDaddy 迁移
 
-本仓库是 WorkDaddy 的重命名版本，代码逻辑与 1.4.2 一致，只换了品牌与发行标识。
+本仓库是 WorkDaddy 的重命名版本，代码逻辑与 WorkDaddy 1.4.2 一致，只换了品牌与发行标识。
 从旧版本升级时需要注意：
 
 | 变化 | 旧 | 新 |

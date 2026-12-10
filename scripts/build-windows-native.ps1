@@ -47,7 +47,16 @@ if (-not $WinresPath) {
   if (Test-Path -LiteralPath $userWinres -PathType Leaf) { $WinresPath = $userWinres }
 }
 if ($WinresPath -and (Test-Path -LiteralPath $WinresPath -PathType Leaf)) {
-  & $WinresPath make --in $winresJson --out (Join-Path $sourceDir 'rsrc') --arch amd64
+  # 版本号从 DAEMON_VERSION 取，避免 exe 属性与关于页对不上
+  $version = ''
+  $daemonFile = Join-Path $scriptsRoot 'daemon.js'
+  if (Test-Path -LiteralPath $daemonFile -PathType Leaf) {
+    $match = Select-String -Path $daemonFile -Pattern "const DAEMON_VERSION = '([^']+)'" | Select-Object -First 1
+    if ($match) { $version = $match.Matches[0].Groups[1].Value }
+  }
+  $winresArgs = @('make', '--in', $winresJson, '--out', (Join-Path $sourceDir 'rsrc'), '--arch', 'amd64')
+  if ($version) { $winresArgs += @('--product-version', $version, '--file-version', $version) }
+  & $WinresPath @winresArgs
   if ($LASTEXITCODE -ne 0) { throw "go-winres failed with exit code $LASTEXITCODE." }
 } else {
   Write-Warning 'go-winres 未安装，本次构建不含图标与版本信息（go install github.com/tc-hib/go-winres@latest）'
