@@ -4,6 +4,7 @@
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
+[![CI](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml/badge.svg)](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml)
 
 WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 
@@ -11,7 +12,7 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 把一个小面板注入宿主窗口，所有能力都在这个面板里完成。容器外的宿主代码一行不动，
 卸载即完全还原。
 
-当前版本 **1.4.2**（宿主 WorkBuddy 5.12.3 验证）。
+当前版本 **1.4.2**（宿主 WorkBuddy 5.12.3 实测；5.13.0 起的凭据布局已适配）。
 
 ---
 
@@ -33,6 +34,7 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 - 会话列表：搜索、账号色点、三种分组（空间/时间/账号）、冲突置顶、运行状态
 - 可拖拽 / 拉伸 / 最大化并记住尺寸，事件不外泄到宿主（不会点穿）
 - 悬浮球任意放置，位置双坐标持久化
+- 消息索引与历史补齐：进会话后静默把宿主只加载了最后几条的历史按页补全
 
 **运维**
 - 日志脱敏（`wbSeedToken` / COS 签名不落盘）、轮转、按来源分流
@@ -69,7 +71,7 @@ WorkBuddy 启动
 | 项 | 要求 |
 |----|------|
 | 操作系统 | Windows 10/11 x64、macOS 11+、Linux（x64） |
-| 宿主 | WorkBuddy 5.12.x（本仓库以 5.12.3 为基线） |
+| 宿主 | WorkBuddy 5.12.x（本仓库以 5.12.3 为基线，5.13.0 凭据布局已适配） |
 | Node.js | ≥ 22.5（`node:sqlite` 需要） |
 | 权限 | Windows 下需要能写 `%APPDATA%\keepWork`；提权场景由启动器处理 |
 
@@ -79,22 +81,23 @@ WorkBuddy 启动
 
 ### 方式一：发行包（推荐）
 
-从 Release 下载对应平台的安装包，按向导安装即可。安装完成后 keepWork 会随 WorkBuddy 启动。
+从 [Releases](https://github.com/YangFanNH/keepWork/releases) 下载对应平台的安装包，按向导安装即可。
+安装完成后 keepWork 会随 WorkBuddy 启动。
 
 ### 方式二：源码（开发 / 二次开发）
 
-本仓库只纳管**人写的源码**，内置 Node 运行时与原生启动器不入库，需要从官方发行包补齐：
+本仓库只纳管**人写的源码**，内置 Node 运行时与原生启动器不入库，需要从发行包补齐：
 
 ```bash
-git clone <your-fork-url> keepWork
+git clone https://github.com/YangFanNH/keepWork.git keepWork
 cd keepWork
 
-# 从官方发行包复制未入库的三样东西
+# 从发行包复制未入库的三样东西
 cp -r "/path/to/keepWork/scripts/runtime"      scripts/runtime
 cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 cp    "/path/to/keepWork/keepWorkLauncher.exe" .
 
-# 校验源码完整性（49 项不变量）
+# 校验源码完整性（77 项不变量）
 node tools/verify-sources.js
 ```
 
@@ -111,7 +114,6 @@ scripts/                 本体源码（入库）
   lib.js                 账号/凭据/lineage 基础库
   session-*.js           会话同步、分组、生命周期、分叉、备份
   credit-*.js            额度、积分、用量账本
-  session-divergence.js  分叉登记簿
   codebuddy-session-store.js / session-db.js  会话库读写
   builtin/               内置自动化与壁纸
   assets/                图标源文件
@@ -130,10 +132,10 @@ docs/                    缺陷复盘与维护规范（中文工程记录）
 ## 开发
 
 ```bash
-# 语法 + 版本号 + 源码不变量（49 项）
+# 语法 + 版本号 + 源码不变量（77 项）
 npm run check
 
-# 20 套回归测试（约 3 秒）
+# 24 套回归测试（约 3 秒）
 npm test
 
 # 只跑某几套
@@ -168,7 +170,7 @@ docs: 新增源码维护与版本管理
 ```
 
 一次提交只做一件事；跨 `daemon.js` + `lib.js` + `inject.js` 的联动修复可以合并为一个提交，
-但要在正文列出三处。详见 `CONTRIBUTING.md`。
+但要在正文列出三处。详见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ---
 
@@ -204,9 +206,26 @@ scripts/build-linux-deb.sh        # Linux deb
 
 ---
 
+## 从 WorkDaddy 迁移
+
+本仓库是 WorkDaddy 的重命名版本，代码逻辑与 1.4.2 一致，只换了品牌与发行标识。
+从旧版本升级时需要注意：
+
+| 变化 | 旧 | 新 |
+|------|----|----|
+| 应用数据目录 | `%APPDATA%\WorkDaddy` | `%APPDATA%\keepWork` |
+| macOS 数据目录 | `~/Library/Application Support/WorkDaddy` | `~/Library/Application Support/keepWork` |
+| 原生启动器 | `WorkDaddyLauncher.exe` | `keepWorkLauncher.exe` |
+| macOS 包名 | `WorkDaddy.app` | `keepWork.app` |
+
+**数据不会自动搬迁**：退出 keepWork 后把旧数据目录整个改名成新名字即可。
+宿主侧数据（`%USERPROFILE%\.workbuddy`）不受影响。
+
+---
+
 ## 已知约束
 
-- 内置 Node 运行时（84 MB）与原生启动器不入库，克隆后需从官方发行包补齐
+- 内置 Node 运行时（84 MB）与原生启动器不入库，克隆后需从发行包补齐
 - 官方更新会整包覆盖 `scripts/`，覆盖后跑 `node tools/verify-sources.js` 就知道丢了哪几处修复
 - 自动更新已停用（`UPDATE_SOURCES` 为空），升级靠手动替换；需要托管更新时把源写回该数组
 - 公开任务发现与收藏已移除，自动化任务只能手动导入 JSON
@@ -224,15 +243,15 @@ scripts/build-linux-deb.sh        # Linux deb
 | [`docs/会话栏目重做与冲突修复-20261207.md`](docs/会话栏目重做与冲突修复-20261207.md) | 面板与会话同步的整体设计 |
 | [`docs/任务标记与分组差异同步-20261208.md`](docs/任务标记与分组差异同步-20261208.md) | 「两边看起来不一样」的排查方法 |
 
-完整索引见 [`docs/README.md`](docs/README.md)。
+完整索引见 [`docs/README.md`](docs/README.md)。给 AI 协作者的项目速览见 [`AGENTS.md`](AGENTS.md)。
 
 ---
 
 ## 许可与致谢
 
 - 本项目以 **AGPL-3.0** 发布，见 [`LICENSE`](LICENSE)。
-- 上游项目：[babygoton/keepWork](https://github.com/babygoton/keepWork)。本仓库是其维护分支，
-  包含大量会话同步、额度与面板修复；二次分发请保留上游署名与 AGPL 条款。
+- 上游项目：[babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy)（本项目的前身）。
+  本仓库在其基础上做了大量会话同步、额度与面板修复；二次分发请保留上游署名与 AGPL 条款。
 - 面板内嵌的第三方组件（React、react-hot-toast、DOMPurify 等）许可见各自文件头。
 
 > 本项目与 WorkBuddy 官方无关，属第三方增强工具。使用前请自行确认是否符合你所用服务的条款。

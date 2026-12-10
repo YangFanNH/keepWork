@@ -27,12 +27,8 @@ fi
 UI_PORT="${WBSWITCH_PORT:-$DEFAULT_UI_PORT}"
 CDP_PORT="${WBSWITCH_CDP_PORT:-}"
 
-# 找一个可用的 node（优先 managed，其次 PATH）
-NODE=""
-for c in \
-  "$(command -v node 2>/dev/null || true)"; do
-  if [ -n "$c" ] && [ -x "$c" ]; then NODE="$c"; break; fi
-done
+# 找一个可用的 node（PATH 优先；打包环境把 managed runtime 加进 PATH 即可）
+NODE="$(command -v node 2>/dev/null || true)"
 if [ -z "$NODE" ]; then
   echo "错误: 未找到 node，请先安装 Node.js"; exit 1
 fi
