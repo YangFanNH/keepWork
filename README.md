@@ -106,6 +106,24 @@ node tools/verify-sources.js
 
 然后按 `docs/源码维护与版本管理-20261205.md`「八、新机器恢复」配一次钩子与安装目录。
 
+### 首次运行：目标配置与提权环境
+
+启动器按 `%APPDATA%\keepWork\workbuddy-target.json` 找宿主，这个文件由安装程序写入。
+手工部署时至少要补这一份（内容就是宿主可执行文件路径与 profile），否则启动器以退出码 4 结束。
+
+系统**关闭了 UAC**（或整机以管理员运行）时，桌面 Explorer 本身是提权的，启动器无法把
+自己降回普通用户，会提示「无法自动切换到普通用户权限」。这是预期行为：提权运行的注入进程
+会带着管理员权限操作宿主，属于已知风险。确认接受后用安装包的「兼容安装」，
+或手工记录一次许可：
+
+```powershell
+.\keepWorkLauncher.exe --accept-elevated-session --profile workbuddy-cn --app-dir (Get-Location).Path
+.\keepWorkLauncher.exe --check-elevated-session  --profile workbuddy-cn --app-dir (Get-Location).Path
+```
+
+许可写到 `%APPDATA%\keepWork\windows-elevated-consent.json`，绑定当前用户 SID 与安装目录；
+换目录或换用户需要重新记录。
+
 ---
 
 ## 目录结构
