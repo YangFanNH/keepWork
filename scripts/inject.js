@@ -11294,10 +11294,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var inherited = !!s.autoCopyWorkspace;
         var marked = !!s.autoCopySession || inherited;
         var owner = String(s.user_id || sessionsState.uid || '');
-        return '<div class="wbs-sess-row" data-sess-id="' + escAttr(String(s.id || '')) + '">' +
+        return '<div class="wbs-sess-row" data-sess-id="' + escAttr(String(s.id || '')) + '" data-sess-uid="' + escAttr(owner) + '">' +
           (batch ? '<input type="checkbox" class="wbs-sess-check" data-id="' + escAttr(s.id) + '"' + sel + '>' : '') +
           accountDotHtml(owner) +
-          '<span class="wbs-sess-main"><span class="wbs-sess-title">' + esc(title) + '</span>' +
+          // 标题被省略号截断时，悬停要能看到全文（否则长标题等于看不到）。
+          '<span class="wbs-sess-main"><span class="wbs-sess-title" title="' + escAttr(title) + '">' + esc(title) + '</span>' +
           '<span class="wbs-sess-meta">' + sessionStatusHtml(s) +
           '<span class="wbs-sess-time">' + esc(fmtHumanTime(s.last_activity_at || s.updated_at || s.created_at)) + '</span>' +
           (groupBy === 'space' ? '' : '<span class="wbs-sess-cwd" title="' + escAttr(String(s.cwd || '')) + '">' + esc(shortWs(s.cwd || '(未指定空间)')) + '</span>') +
@@ -11447,6 +11448,31 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return owner + '::' + normalizeWsKey(cwd);
     }
     // 会话列表内事件委托
+    function openSessionRow(rowEl) {
+      var id = String(rowEl.getAttribute('data-sess-id') || '').trim();
+      if (!id) return;
+      var owner = String(rowEl.getAttribute('data-sess-uid') || '').trim();
+      var current = String(sessionsState.currentUid || sessionsState.uid || '').trim();
+      // 会话列表可以跨账号查看，但宿主只认得当前登录账号的会话。
+      // 不先拦一下，用户点到另一账号的行只会「什么都没发生」，看起来像按钮坏了。
+      if (owner && current && owner !== current) {
+        var account = (sessionsState.accounts || []).filter(function (a) { return String(a.uid || '') === owner; })[0];
+        var name = (account && (account.nickname || account.name)) || '另一个账号';
+        toast('「' + name + '」的会话需要先切换到该账号才能打开', true, root);
+        return;
+      }
+      if (typeof window.__wbsOpenSessionById !== 'function') {
+        toast('当前版本无法从面板打开会话，请在 WorkBuddy 左侧列表里点击', true, root);
+        return;
+      }
+      try { window.__wbsOpenSessionById(id); } catch (e) {
+        toast('打开会话失败: ' + (e && e.message ? e.message : e), true, root);
+        return;
+      }
+      // 跳转成功后面板不要压在新会话上；用户要回来再点悬浮按钮即可。
+      try { if (typeof window.__wbsPanelSetOpen === 'function') window.__wbsPanelSetOpen(false); } catch (_) {}
+    }
+
     function bindSessEvents(listEl) {
       listEl.onclick = function (e) {
         var t = e.target;
@@ -11500,7 +11526,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (check) {
           sessionsState.selected[check.getAttribute('data-id')] = check.checked;
           updateSessCount();
+          return;
         }
+        // 点击行的空白处/标题 → 打开该会话。批处理模式下整行用于勾选，不跳转。
+        var rowEl = (t.closest && !sessionsState.batchMode) ? t.closest('.wbs-sess-row') : null;
+        if (rowEl) openSessionRow(rowEl);
       };
       listEl.querySelectorAll('.wbs-sess-check').forEach(function (c) {
         c.addEventListener('change', function () {
@@ -14545,6 +14575,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         state.dailyProgressRunId++;
       }
     }
+    // 会话页要能「点开会话后收起面板」，但它所在作用域拿不到这里的 setOpen；
+    // 与 __wbsOpenSessionById 同样用全局别名解耦声明顺序。
+    try { window.__wbsPanelSetOpen = setOpen; } catch (_) {}
 
     function setupFabDrag() {
       var handle = fab.querySelector('.wbs-fab .button.up');
@@ -19915,6 +19948,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         activationApi = WBS_COMPAT && typeof WBS_COMPAT.findConversationActivationApi === 'function'
           ? WBS_COMPAT.findConversationActivationApi(document, {profileId:PROFILE_ID}) : null;
       } catch (_) {}
+      // 官方路由是最可靠的入口。WorkBuddy 5.13 的 activationApi.activate 会返回 true
+      // 但页面根本不跳转（实测：returns true + not-confirmed 无限重试直到超时），
+      // 用户看到的就是「点会话毫无反应」。宿主自己用 /conversation/<id> 路由切会话，
+      // 这里直接复用，仍以「DOM 里的 data-root-id 变了」作为唯一确认标准。
+      function routeToSession() {
+        try {
+          var nav = typeof window !== 'undefined' && window.wb ? window.wb.navigation : null;
+          if (!nav || typeof nav.goto !== 'function') return false;
+          Promise.resolve(nav.goto('/conversation/' + id)).catch(function () {});
+          return true;
+        } catch (_) { return false; }
+      }
       function confirmActivation() {
         setBuildTimeout(function () {
           var active = isActive();
@@ -19924,6 +19969,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }, 350);
       }
       activationLog('probe', { activationApi: !!activationApi, current: currentIds() });
+      if (!isActive() && routeToSession()) {
+        activationLog('route-goto', { route: '/conversation/' + shortId(id) });
+        confirmActivation();
+        return;
+      }
       if (activationApi) {
         Promise.resolve(activationApi.hasSession(id)).then(function (found) {
           activationLog('has-session', { found: found, current: currentIds() });

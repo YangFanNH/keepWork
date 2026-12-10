@@ -23,17 +23,27 @@ const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 // that local activation event, not a user message. Keep the stable metadata
 // fields in the semantic fingerprint while ignoring those per-account event
 // fields so an account round-trip does not become a false content conflict.
+//
+// 记录内的「本地引用」字段同理：id 是宿主在本机生成的记录 uuid，parentId /
+// messageId / editedUserItemId 只是指向本机其它记录 id 的外键。副本继续过一次之后，
+// 两侧同一段内容会各自生成新的 uuid 与外键（实测 2026-12-10 婚礼请柬会话：
+// 26 条消息逐字一致，只有 3 条的 id 不同 → 被判「内容已分叉」）。
+// 内容与顺序仍逐条比较，真分叉（多出/改动了消息）一定会被数组顺序发现，
+// 所以忽略这些外键不会漏掉真冲突。
+const RECORD_LOCAL_REF_KEYS = new Set(['id', 'parentId', 'messageId', 'editedUserItemId']);
 function canonicalTranscriptRecord(record, aliases) {
-  if (record && record.type === 'session-meta') {
-    const stable = {};
-    for (const key of Object.keys(record)) {
-      if (key === 'id' || key === 'sessionId' || key === 'timestamp') continue;
-      stable[key] = record[key];
-    }
-    return canonical(stable, aliases);
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return canonical(record, aliases);
+  const stable = {};
+  for (const key of Object.keys(record)) {
+    if (key === 'sessionId' && record.type === 'session-meta') continue;
+    if (key === 'timestamp' && record.type === 'session-meta') continue;
+    if (RECORD_LOCAL_REF_KEYS.has(key)) continue;
+    stable[key] = record[key];
   }
-  return canonical(record, aliases);
+  return canonical(stable, aliases);
 }
+// 指纹算法版本：命中旧缓存时必须重算，否则升级后仍按旧规则报假冲突。
+const TRANSCRIPT_SEMANTIC_VERSION = 1;
 
 function canonical(value, aliases) {
   if (Array.isArray(value)) return value.map(item => canonical(item, aliases));
@@ -50,8 +60,8 @@ function canonical(value, aliases) {
 // 计入语义指纹，消息逐条一致的同一会话也会被判成「内容冲突」，表现为每次
 // 切换账号都跳过该会话、副本停在首次复制时的状态。
 // 只忽略这三个时间戳；产物名、URI、大小、变更类型、增删行数仍参与比较。
-// 版本号用于让旧缓存指纹（含时间戳的 v1）失效。
-const ARTIFACT_INDEX_SEMANTIC_VERSION = 3;
+// 版本号用于让旧缓存指纹（含时间戳的 v1、含 type/mimeType 身份的 v2-v3）失效。
+const ARTIFACT_INDEX_SEMANTIC_VERSION = 4;
 const ARTIFACT_ITEM_VOLATILE_KEYS = new Set(['createdAt', 'updatedAt']);
 // agent:///<sessionId>/tasks/<sessionId> 这类 URI 把会话 id 嵌在字符串里，
 // canonical() 只认独立的身份字段，识别不到。副本的 URI 指向自身 id 才是对的，
@@ -95,19 +105,36 @@ function canonicalArtifactIndex(value, aliases) {
 // 「是否相同」，无法回答「谁更新」，而产物索引天然会出现「目标副本少几条」的落后状态；
 // 有了身份集合才能把它判成可修复，而不是内容冲突。
 // 同一文件在两个账号上的 size / 增删行数会不同（文件被继续编辑），那是同一产物，
-// 不该因此判成分叉 —— 所以身份只用 type/uri/name/title/contentType/mimeType。
-const ARTIFACT_IDENTITY_KEYS = ['type', 'uri', 'name', 'title', 'contentType', 'mimeType'];
+// 不该因此判成分叉 —— 所以身份只看「文件路径」。
+//
+// 2026-12-10 实测：同一个 AGENTS.md 在一侧记成 file-changes://…（type/file-changes、
+// mimeType text/x-diff，带 fileChangeInfo），另一侧记成 file:///…（type/media、
+// mimeType text/markdown，带 size）。旧规则把 type/uri/mimeType 都算进身份，
+// 于是一个文件分裂成两条互不相交的条目，两侧永远「各有独有」→ 每次都报内容分叉，
+// 但用户看到的两侧消息一模一样。所以身份必须归一化到「解出真实路径」。
+function normalizeArtifactIdentityPath(value) {
+  let text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return '';
+  try { text = decodeURIComponent(text); } catch (_) { /* 非法 % 序列按原文处理 */ }
+  text = text.replace(/^[a-z][a-z0-9+.-]*:\/{2,3}/i, '');
+  text = text.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  if (/^\/[a-z]:\//i.test(text)) text = text.slice(1);
+  text = text.replace(/\/+$/, '').toLowerCase();
+  return text;
+}
+function artifactItemIdentity(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return JSON.stringify(item);
+  const raw = item.uri || (item.fileChangeInfo && item.fileChangeInfo.uri) || '';
+  const normalized = normalizeArtifactIdentityPath(raw);
+  if (normalized) return 'path:' + normalized;
+  const name = String(item.name || item.title || '').trim().toLowerCase();
+  return name ? 'name:' + name : JSON.stringify(item);
+}
 function artifactIndexIdentities(value, aliases) {
   if (!value || typeof value !== 'object' || !Array.isArray(value.artifacts)) return null;
-  const identities = value.artifacts.map((item) => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return JSON.stringify(item);
-    const key = {};
-    for (const name of ARTIFACT_IDENTITY_KEYS) {
-      if (item[name] === undefined) continue;
-      key[name] = typeof item[name] === 'string' ? normalizeAliasText(item[name], aliases) : item[name];
-    }
-    return JSON.stringify(key);
-  });
+  // 路径里可能嵌着会话 id（agent:///<sessionId>/tasks/<sessionId>），归一化后仍要替换别名；
+  // 普通文件路径不含任何 uuid，这一步是空操作。
+  const identities = value.artifacts.map((item) => normalizeAliasText(artifactItemIdentity(item), aliases));
   identities.sort();
   return identities;
 }
@@ -286,12 +313,15 @@ function readSnapshot(root, id, aliases = [], cache = null) {
       // happens to change.
       const staleArtifactSemantic = logical === 'artifact-index/__session__.json' &&
         hit.artifactSemanticVersion !== ARTIFACT_INDEX_SEMANTIC_VERSION;
+      // 消息指纹算法变了同样要重算：否则升级后第一轮仍拿旧 records 比，继续报假冲突。
+      const isTranscript = /^projects\/[^/]+\/__session__\.jsonl$/.test(logical);
+      const staleTranscriptSemantic = isTranscript && hit.transcriptSemanticVersion !== TRANSCRIPT_SEMANTIC_VERSION;
       const entry = {
         relative, hash: hit.hash, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs,
         size: stat.size, ctimeMs: stat.ctimeMs,
-        semantic: !staleArtifactSemantic && typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
+        semantic: !staleArtifactSemantic && !staleTranscriptSemantic && typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
         semanticAliases: Array.isArray(hit.aliases) ? hit.aliases : null,
-        records: Array.isArray(hit.records) ? hit.records : null,
+        records: !staleTranscriptSemantic && Array.isArray(hit.records) ? hit.records : null,
         artifactIdentities: !staleArtifactSemantic && Array.isArray(hit.artifactIdentities) ? hit.artifactIdentities : null,
       };
       attachBytes(entry);
@@ -373,6 +403,9 @@ function readSnapshot(root, id, aliases = [], cache = null) {
       if (entry.relative === 'artifact-index/__session__.json') {
         cachedEntry.artifactSemanticVersion = ARTIFACT_INDEX_SEMANTIC_VERSION;
         if (Array.isArray(entry.artifactIdentities)) cachedEntry.artifactIdentities = [...entry.artifactIdentities];
+      }
+      if (/^projects\/[^/]+\/__session__\.jsonl$/.test(entry.relative)) {
+        cachedEntry.transcriptSemanticVersion = TRANSCRIPT_SEMANTIC_VERSION;
       }
       cache.set(entry.relative, cachedEntry);
     }
@@ -510,12 +543,14 @@ async function readSnapshotAsync(root, id, aliases = [], cache = null) {
     if (hit) {
       const staleArtifactSemantic = logical === 'artifact-index/__session__.json' &&
         hit.artifactSemanticVersion !== ARTIFACT_INDEX_SEMANTIC_VERSION;
+      const isTranscript = /^projects\/[^/]+\/__session__\.jsonl$/.test(logical);
+      const staleTranscriptSemantic = isTranscript && hit.transcriptSemanticVersion !== TRANSCRIPT_SEMANTIC_VERSION;
       entry = {
         relative, sourcePath: file, hash: hit.hash, mode: stat.mode & 0o777, mtimeMs: stat.mtimeMs,
         size: stat.size, ctimeMs: stat.ctimeMs,
-        semantic: !staleArtifactSemantic && typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
+        semantic: !staleArtifactSemantic && !staleTranscriptSemantic && typeof hit.semantic === 'string' && hit.semantic ? hit.semantic : null,
         semanticAliases: Array.isArray(hit.aliases) ? hit.aliases : null,
-        records: Array.isArray(hit.records) ? hit.records : null,
+        records: !staleTranscriptSemantic && Array.isArray(hit.records) ? hit.records : null,
         artifactIdentities: !staleArtifactSemantic && Array.isArray(hit.artifactIdentities) ? hit.artifactIdentities : null,
       };
     } else if (/^projects\/[^/]+\/__session__\.jsonl$/.test(logical)) {
@@ -541,6 +576,9 @@ async function readSnapshotAsync(root, id, aliases = [], cache = null) {
       if (logical === 'artifact-index/__session__.json') {
         cachedEntry.artifactSemanticVersion = ARTIFACT_INDEX_SEMANTIC_VERSION;
         if (Array.isArray(entry.artifactIdentities)) cachedEntry.artifactIdentities = [...entry.artifactIdentities];
+      }
+      if (/^projects\/[^/]+\/__session__\.jsonl$/.test(logical)) {
+        cachedEntry.transcriptSemanticVersion = TRANSCRIPT_SEMANTIC_VERSION;
       }
       cache.set(relative, cachedEntry);
     }
@@ -599,6 +637,9 @@ async function readSnapshotAsync(root, id, aliases = [], cache = null) {
       if (entry.relative === 'artifact-index/__session__.json') {
         cachedEntry.artifactSemanticVersion = ARTIFACT_INDEX_SEMANTIC_VERSION;
         if (Array.isArray(entry.artifactIdentities)) cachedEntry.artifactIdentities = [...entry.artifactIdentities];
+      }
+      if (/^projects\/[^/]+\/__session__\.jsonl$/.test(entry.relative)) {
+        cachedEntry.transcriptSemanticVersion = TRANSCRIPT_SEMANTIC_VERSION;
       }
       cache.set(entry.relative, cachedEntry);
     }
@@ -722,16 +763,40 @@ function compareSnapshots(left, right) {
     if (!other) { missingRight = true; continue; }
     if (other.semantic === file.semantic) continue;
     if (key === 'artifact-index/__session__.json') {
-      // 消息一致时产物索引可能只是「目标副本少几条」。这是可修复的落后，不是分支冲突；
-      // 反过来目标更全时什么都不做，避免用落后的索引覆盖掉用户最新产物。
+      // 消息逐条一致时，产物索引的差异永远不是「对话分叉」。它的语义只是索引：
+      // 两侧用不同工具打开过同一文件，宿主就会记成不同类型（file-changes / media），
+      // 同一个文件分裂成两条互不相交的身份 → 旧逻辑判成「内容已分叉」，而用户在
+      // 弹窗里看到两边消息一模一样，无从选择。只在「源严格更全」时做单调修复，
+      // 其余（目标更全 / 相等 / 各有独有）一律不动目标，避免覆盖用户更新的产物索引。
       const relation = artifactIndexRelation(file, other);
-      if (relation === 'source-ahead') { missingRight = true; indexRepair = true; continue; }
-      if (relation === 'target-ahead' || relation === 'equal') continue;
+      if (relation === 'source-ahead') { missingRight = true; indexRepair = true; }
+      continue;
     }
     return { kind: 'conflict' };
   }
   for (const key of right.files.keys()) if (!left.files.has(key)) missingLeft = true;
   return { kind: missingRight || missingLeft ? 'repair' : 'equal', missingRight, missingLeft, indexRepair };
+}
+
+// 冲突的可读原因：出问题时日志能直接指认「第几条消息 / 哪个文件」，
+// 不用再靠人工逐条对比两侧快照。
+function describeSnapshotDifference(left, right) {
+  if (!left || !right) return '一侧快照缺失';
+  if (left.transcriptKey !== right.transcriptKey) return '消息文件位置不同：' + left.transcriptKey + ' vs ' + right.transcriptKey;
+  const a = left.records;
+  const b = right.records;
+  if (!a || !b) return '一侧缺少消息文件';
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i += 1) if (a[i] !== b[i]) return '第 ' + (i + 1) + ' 条记录内容不同（共 ' + a.length + '/' + b.length + ' 条）';
+  if (a.length !== b.length) return '记录条数不同：' + a.length + ' vs ' + b.length;
+  const diffs = [];
+  for (const [key, file] of left.files) {
+    const other = right.files.get(key);
+    if (!other) diffs.push(key + '（仅源侧）');
+    else if (other.semantic !== file.semantic) diffs.push(key);
+  }
+  for (const key of right.files.keys()) if (!left.files.has(key)) diffs.push(key + '（仅目标侧）');
+  return diffs.length ? '附属文件不同：' + diffs.slice(0, 5).join(', ') : '未发现文件级差异';
 }
 
 // 产物索引的条目身份集合比较：谁更全，还是两边各有独有条目。
@@ -1362,9 +1427,12 @@ async function repairRuntimeIdentity(snapshot, options) {
 
 module.exports = {
   readSessionSizes, readSnapshot, readSnapshotAsync, readSessionFingerprintAsync, readSessionQuickFingerprintAsync, compareSnapshots, selectTargetSnapshot,
+  describeSnapshotDifference, TRANSCRIPT_SEMANTIC_VERSION,
   applySnapshot, applySnapshotAsync, repairRuntimeIdentity, pruneSyncBackups, inspectSyncBackups,
   // Exposed for the artifact-index semantic regression test.
   canonicalArtifactIndex, artifactIndexIdentities, artifactIndexRelation, ARTIFACT_INDEX_SEMANTIC_VERSION,
+  // Exposed for the transcript fingerprint regression test（本地记录 id / 外键不计入语义指纹）.
+  canonicalTranscriptRecord,
   // Exposed for the divergence resolution path (融合) and its regression test.
   mergeTranscriptBytes,
   // Exposed for the conflict resolution wizard (逐条差异) and its regression test.

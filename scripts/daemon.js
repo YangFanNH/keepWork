@@ -557,8 +557,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '1.3.6';
-const DAEMON_BUILD_ID = 'release-1.3.6-no-hidden-tools';
+const DAEMON_VERSION = '1.3.7';
+const DAEMON_BUILD_ID = 'release-1.3.7-no-hidden-tools';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -5686,7 +5686,10 @@ async function importSessionArchives(payload, targetUid, staged = false) {
 // effort only — a lost or stale entry just costs one re-read.
 //
 // 淘汰策略见 session-sync-cache.js：TTL 优先，其次按 mtime 最旧淘汰（不是插入顺序）。
-const SESSION_SYNC_CACHE_VERSION = 2;
+// 3：消息语义指纹改为「忽略本机记录 uuid / 外键」，产物索引身份改为按真实路径归一。
+// 旧缓存里的 records 是按旧算法算的，逐条判断版本位太容易漏（readSnapshot 的
+// 多个分支都要改），直接整体作废一次，保证升级后第一轮同步就按新规则比较。
+const SESSION_SYNC_CACHE_VERSION = 3;
 let sessionSyncCacheState = null;
 
 function getSessionSyncCache() {
@@ -6283,6 +6286,11 @@ async function copySessionRecord(src, targetUid, options = {}) {
           return { status: 'skipped', sourceId: src.id, targetId: reuseId, branched: false, failedFiles: 0, warning: '', sourceBytes: 0, totalBytes: 0, copiedBytes: 0 };
         }
         log(`[sessions-auto-copy] ${sourceUid.slice(0, 8)} -> ${targetUid.slice(0, 8)} lineage ${String(lineageId).slice(0, 8)} 内容冲突，复用既有成员 ${String(reuseId).slice(0, 8)}，不再新建副本`);
+        // 冲突必须带上「差在哪」：没有这行日志，假冲突（两侧内容其实一致）
+        // 只能靠人工逐条比对两侧快照来排查。
+        try {
+          log(`[sessions-auto-copy] 冲突原因 lineage ${String(lineageId).slice(0, 8)}：${sessionSync.describeSnapshotDifference(left, selection.snapshot)}`);
+        } catch (_) {}
         // 真分叉必须留痕，否则任务 30 分钟后被清理就没法再处理。
         try {
           SESSION_DIVERGENCE.record({ lineageId, sourceUid, targetUid, sourceId: src.id, targetId: reuseId });
@@ -11583,6 +11591,15 @@ async function listDivergences(pair = null) {
         SESSION_DIVERGENCE.remove(entry.lineageId);
         continue;
       }
+      // 自愈：登记簿是「发现问题那一刻」的快照。两侧后来重新一致（用户处理过、
+      // 或当初就是假冲突）时，条目必须自己消失——否则它会一直拦切号，
+      // 表现为「明明两边一模一样，却每次都弹出冲突」。抑制表只能挡 6 小时，
+      // 这里按真实内容判断，不受时间限制。
+      if (!(await divergenceStillDiverged(entry))) {
+        SESSION_DIVERGENCE.remove(entry.lineageId);
+        log(`[sessions-divergence] 两侧内容已一致，摘掉历史条目 lineage ${String(entry.lineageId).slice(0, 8)}`);
+        continue;
+      }
       const described = await describeDivergence(entry);
       if (described) list.push(described);
       // 两侧会话都已不在（软删除/被清理）：登记条目永远无法处理，直接摘掉，
@@ -11593,6 +11610,23 @@ async function listDivergences(pair = null) {
     }
   }
   return list;
+}
+
+// 只有「消息内容真的分叉」才算冲突。产物索引差异、记录 uuid 差异都在
+// session-sync 的语义指纹里归一化过，这里只看最终比较结论。
+async function divergenceStillDiverged(entry) {
+  const sourceId = String(entry.sourceId || '').trim();
+  const targetId = String(entry.targetId || '').trim();
+  if (!sourceId || !targetId || sourceId === targetId) return true;
+  try {
+    const aliases = [sourceId, targetId];
+    const left = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, sourceId, aliases, null);
+    const right = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, targetId, aliases, null);
+    return sessionSync.compareSnapshots(left, right).kind === 'conflict';
+  } catch (_) {
+    // 读不出来就别放行：宁可多拦一次，也不要静默覆盖一侧内容。
+    return true;
+  }
 }
 
 // 分叉处理后，把历史同步任务里已解决的冲突计数归零。
