@@ -21,7 +21,10 @@
 
 - **品牌重命名 WorkDaddy → keepWork**：代码逻辑不变，改的是发行标识——应用数据目录
   （`%APPDATA%\keepWork`）、原生启动器（`keepWork.exe`）、macOS 包名（`keepWork.app`）、
-  安装包与卸载器。旧数据不会自动搬迁，见 README「从 WorkDaddy 迁移」。
+  安装包与卸载器。
+- **老用户数据自动导入**：首次启动时把旧目录 `WorkDaddy` 里的账号、自动化、额度账本、
+  会话备份复制到新目录（只复制不移动、不覆盖已有文件、跳过缓存与日志），
+  完成后写 `.brand-migration.json`，之后不再重复。旧版 daemon 未退出时整轮跳过，下次启动重试。
 
 ## [1.4.1] - 2026-12-10
 

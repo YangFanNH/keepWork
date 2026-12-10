@@ -16,13 +16,13 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 2. **改任何东西都要升版本号**（`node tools/bump-version.js x.y.z`）。
    `scripts/daemon.js` 的 `DAEMON_VERSION` 是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（77 项不变量）、`node tools/run-tests.js`（24 套回归）。
+   `node tools/verify-sources.js`（78 项不变量）、`node tools/run-tests.js`（25 套回归）。
 
 ## 常用命令
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量
-npm test           # 24 套回归（约 3 秒）
+npm test           # 25 套回归（约 3 秒）
 npm run ci         # 上面两个都跑
 
 node tools/bump-version.js <new-version>        # 升版本（同步 4 个文件）
@@ -70,6 +70,10 @@ Copy-Item output/keepWork.exe . -Force   # 必须在根目录：启动器按自�
 ## 数据在哪（不在仓库里）
 
 - 应用数据：Windows `%APPDATA%\keepWork`（`meta.json`、日志、分叉登记簿 `session-diverged.json`）
+- 旧品牌目录：`<同一父目录>/WorkDaddy`。`ensureDirs` 启动时调
+  `migratePreviousBrandDataDir` 做一次性导入（只复制不移动、不覆盖、跳过缓存与日志、
+  旧 daemon 未退出就跳过），标记文件 `.brand-migration.json`。
+  改这块要守住三条：不覆盖已有文件、不删源目录、`source-running` 时不写标记。
 - 宿主数据：`%USERPROFILE%\.workbuddy`（`workbuddy.db`、`projects/`）
 - 诊断工具统一用 `tools/lib/local.js` 解析，支持 `--data` / `--wb` / `--db` 覆盖，
   **不要把绝对路径写回代码**。

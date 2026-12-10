@@ -17,7 +17,7 @@ pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
 cp    output/keepWork.exe .
 
 git config core.hooksPath tools/hooks     # 启用 pre-commit（克隆后必须做一次）
-node tools/verify-sources.js              # 应输出「全部 77 项通过」
+node tools/verify-sources.js              # 应输出「全部 78 项通过」
 ```
 
 ## 代码地图
@@ -38,8 +38,8 @@ node tools/verify-sources.js              # 应输出「全部 77 项通过」
 
 ```bash
 # 1. 起点干净
-npm run check          # 语法 + 版本号 + 77 项不变量
-npm test               # 24 套回归
+npm run check          # 语法 + 版本号 + 78 项不变量
+npm test               # 25 套回归
 
 # 2. 改代码（直接改 scripts/*.js，没有 patch 层）
 
@@ -57,7 +57,7 @@ git commit -m "fix(session-sync): rebind 期不再误判校验失败"
 
 ### 什么时候用 `verify-sources`
 
-`tools/verify-sources.js` 把每处关键修复编码成一条「源码里必须存在的特征」（目前 77 条）。
+`tools/verify-sources.js` 把每处关键修复编码成一条「源码里必须存在的特征」（目前 78 条）。
 它有两个用途：
 
 1. **官方更新后自检** —— 上游会整包覆盖 `scripts/`，跑一次就知道丢了哪几处修复；

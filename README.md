@@ -100,7 +100,7 @@ cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
 cp output/keepWork.exe .
 
-# 校验源码完整性（77 项不变量）
+# 校验源码完整性（78 项不变量）
 node tools/verify-sources.js
 ```
 
@@ -158,7 +158,7 @@ output/                  本机编译产物（不入库）
 # 语法 + 版本号 + 源码不变量（77 项）
 npm run check
 
-# 24 套回归测试（约 3 秒）
+# 25 套回归测试（约 3 秒）
 npm test
 
 # 只跑某几套
@@ -249,7 +249,20 @@ scripts/build-linux-deb.sh        # Linux deb
 | 原生启动器 | `WorkDaddyLauncher.exe` | `keepWork.exe` |
 | macOS 包名 | `WorkDaddy.app` | `keepWork.app` |
 
-**数据不会自动搬迁**：退出 keepWork 后把旧数据目录整个改名成新名字即可。
+**数据会自动导入**：keepWork 首次启动时把旧目录里还没有的内容复制过来。
+只复制、不移动，旧版仍可继续用；完成后写 `.brand-migration.json` 标记，之后不再重复。
+
+| 会导入 | 不导入 |
+|--------|--------|
+| 账号备份、`meta.json`、自动化、额度账本、主题、会话删除/同步备份 | `client-tmp`、`update`、`telemetry`、日志、运行锁、提权许可 |
+
+两条前提：
+
+1. **旧版 daemon 必须已退出**。它还在跑时整轮跳过（避免复制到写了一半的 SQLite），
+   下次启动会重试；日志里会写 `[migration] 旧版数据目录 ... 仍在使用`。
+2. 只对平台默认数据目录生效。显式设置了 `WBSWITCH_DATA_DIR` 的用户意图不明，不自动导入。
+
+目标目录里已存在的文件一律不覆盖，所以先启动过 keepWork 也没关系——缺的补上，多的不动。
 宿主侧数据（`%USERPROFILE%\.workbuddy`）不受影响。
 
 ---

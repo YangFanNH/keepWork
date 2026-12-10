@@ -34,6 +34,138 @@ const LEGACY_DATA_DIR = IS_MAC
   ? path.join(os.homedir(), 'Library', 'Application Support', 'HelloBuddy')
   : null;
 
+// ===================== 旧品牌数据导入（WorkDaddy → keepWork）=====================
+// 1.4.2 及更早版本的产品名是 WorkDaddy，数据目录同名。改名后老用户的账号、
+// 自动化、额度账本、会话删除备份都还留在旧目录里，这里做一次性导入：
+//   - 只复制，不移动、不删除：旧版仍可继续使用，回退不丢数据
+//   - 目标已存在的文件一律不覆盖，避免冲掉新版本已经写入的内容
+//   - 跳过可再生的缓存/日志/锁，以及绑定旧安装目录的提权许可
+//   - 旧版 daemon 还在跑就整轮跳过，下次启动再迁（不复制写了一半的 SQLite）
+const PREVIOUS_BRAND_DATA_DIR = path.join(plat.appSupport, 'WorkDaddy');
+const BRAND_MIGRATION_MARKER = '.brand-migration.json';
+const BRAND_MIGRATION_SKIP = new Set([
+  'client-tmp',                    // 客户端临时目录，可再生
+  'update',                        // 下载的安装包
+  'telemetry',                     // 1.3.1 起已停用
+  '.daemon.lock',                  // 旧实例的运行锁
+  'cdp-port.json',                 // 旧实例的调试端口
+  'windows-elevated-consent.json', // 绑定旧安装目录，复制过来也过不了校验
+]);
+
+function brandMigrationSkipped(name) {
+  if (BRAND_MIGRATION_SKIP.has(name)) return true;
+  if (name === BRAND_MIGRATION_MARKER) return true;
+  if (/\.log(\.\d+)?$/i.test(name)) return true;
+  if (/\.db-(shm|wal)$/i.test(name)) return true;
+  return false;
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // EPERM 说明进程存在但没权限发信号，同样算活着
+    return !!(e && e.code === 'EPERM');
+  }
+}
+
+function previousBrandDaemonRunning(dir) {
+  try {
+    const lock = JSON.parse(fs.readFileSync(path.join(dir, '.daemon.lock'), 'utf8'));
+    return pidAlive(Number(lock && lock.pid));
+  } catch (_) {
+    return false;
+  }
+}
+
+function copyMissingTree(source, target, stats, topLevel) {
+  let info;
+  try {
+    info = fs.lstatSync(source);
+  } catch (_) {
+    return;
+  }
+  if (info.isDirectory()) {
+    fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+    let names = [];
+    try {
+      names = fs.readdirSync(source);
+    } catch (_) {
+      return;
+    }
+    for (const name of names) {
+      if (topLevel && brandMigrationSkipped(name)) { stats.skipped += 1; continue; }
+      copyMissingTree(path.join(source, name), path.join(target, name), stats, false);
+    }
+    return;
+  }
+  if (!info.isFile()) { stats.skipped += 1; return; }
+  if (fs.existsSync(target)) { stats.skipped += 1; return; }
+  try {
+    fs.copyFileSync(source, target);
+    stats.files += 1;
+    stats.bytes += info.size;
+  } catch (_) {
+    stats.failed += 1;
+  }
+}
+
+/**
+ * 把 source 目录的数据导入 dataDir（幂等）。
+ *
+ * 只在平台默认数据目录上执行；显式设置了 WBSWITCH_DATA_DIR 的用户意图不明，不猜。
+ * options.sourceRunning 可覆盖「旧版是否仍在运行」的判定（测试用）。
+ */
+function migrateBrandDataDir(source, dataDir, options = {}) {
+  const log = options.log || (() => {});
+  const stats = { files: 0, bytes: 0, skipped: 0, failed: 0 };
+  const done = (reason) => ({ ...stats, source, target: dataDir, reason });
+
+  if (!source || !dataDir || samePath(source, dataDir)) return done('same-dir');
+  if (options.allowCustomDir !== true && !samePath(dataDir, PLATFORM_DATA_DIR)) return done('custom-dir');
+  if (!fs.existsSync(source)) return done('no-source');
+  if (fs.existsSync(path.join(dataDir, BRAND_MIGRATION_MARKER))) return done('done');
+
+  const running = options.sourceRunning === undefined
+    ? previousBrandDaemonRunning(source)
+    : !!options.sourceRunning;
+  if (running) {
+    log(`[migration] 旧版数据目录 ${source} 仍在使用（daemon 未退出），本次跳过；退出旧版后重启即可自动导入`);
+    return done('source-running');
+  }
+
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  copyMissingTree(source, dataDir, stats, true);
+
+  const result = done(stats.failed ? 'partial' : 'migrated');
+  try {
+    fs.writeFileSync(path.join(dataDir, BRAND_MIGRATION_MARKER), JSON.stringify({
+      version: 1,
+      from: source,
+      at: new Date().toISOString(),
+      files: stats.files,
+      bytes: stats.bytes,
+    }, null, 2));
+  } catch (_) {
+    // 标记写不进去就下次再来；已复制的内容不受影响（不会覆盖）
+  }
+  if (stats.files) {
+    log(`[migration] 已从 ${source} 导入 ${stats.files} 个文件（${(stats.bytes / 1048576).toFixed(1)} MB）`);
+  }
+  return result;
+}
+
+let brandMigrationChecked = false;
+
+/** 进程内只判定一次：启动早期调用，之后 ensureDirs 的重复调用直接跳过 */
+function migratePreviousBrandDataDir(dataDir, log = () => {}) {
+  if (brandMigrationChecked) return { files: 0, bytes: 0, skipped: 0, failed: 0, reason: 'checked' };
+  brandMigrationChecked = true;
+  return migrateBrandDataDir(PREVIOUS_BRAND_DATA_DIR, dataDir, { log });
+}
+
 // ===================== [wd-compat] WorkBuddy 5.6+ $wbEncrypted 字段信封解密适配 =====================
 // WorkBuddy 5.6 起对 workbuddy.cn 域账号启用 at-rest 字段级加密（编译期策略，无用户开关）：
 //   auth/account 文件中 nickname/phoneNumber/accessToken/refreshToken 等写为
@@ -1819,6 +1951,7 @@ function migrateLegacyDataDir(dataDir, log = () => {}) {
 }
 
 function ensureDirs(dataDir, log = () => {}) {
+  migratePreviousBrandDataDir(dataDir, log);
   migrateLegacyDataDir(dataDir, log);
   fs.mkdirSync(accountsDir(dataDir), { recursive: true, mode: 0o700 });
   try {
@@ -2267,6 +2400,10 @@ module.exports = {
   ACTIVE_PROFILE,
   defaultDataDir,
   migrateLegacyDataDir,
+  migratePreviousBrandDataDir,
+  migrateBrandDataDir,
+  PREVIOUS_BRAND_DATA_DIR,
+  BRAND_MIGRATION_MARKER,
   accountsDir,
   metaFile,
   workbuddyModelsFile,

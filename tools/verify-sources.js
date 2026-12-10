@@ -628,6 +628,14 @@ const RULES = [
     title: '清理退出标记后校验的是本次目标文件（不是全局 AUTH_FILE）',
     why: '传了自定义 file 时旧的校验读错路径，可能误报「标记仍然存在」',
   },
+  {
+    id: 'lib-brand-migration',
+    file: 'lib.js',
+    needle: 'migratePreviousBrandDataDir(dataDir, log);',
+    min: 1,
+    title: '旧品牌数据目录一次性导入（WorkDaddy → keepWork）',
+    why: '老用户升级后账号、额度账本、会话备份全留在旧目录，界面上看起来是「数据全没了」',
+  },
 ];
 
 function readSource(file) {
