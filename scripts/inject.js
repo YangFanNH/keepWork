@@ -6116,6 +6116,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var lastVersion = null;
       var hidden = true;
       var disposed = false;
+      var syncRetryCount = 0;
 
       function messageText(message, limit, preserveMarkdown) {
         var content = message && message.content;
@@ -6389,9 +6390,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         for (var ti = 0, nearest = 0; ti < turns.length; ti++) {
           if (nearest + 1 < indices.length && ti - indices[nearest] > indices[nearest + 1] - ti) nearest++;
           buttons[turns[ti].id] = rail.children[nearest];
-          // 长提示词可达数万字；CSS ellipsis 仍会排版全文，必须先限制单行预览的 DOM 文本量。
-          var row = el('button', 'wbs-message-nav-row', messageText(turns[ti].userMessage, 240) || '用户消息');
+          // 长提示词可达数万字；CSS 截断仍会排版全文，必须先限制预览的 DOM 文本量。
+          // 240 字够两行（一行约 40 字），再长用 title 兜住全文。
+          var rowText = messageText(turns[ti].userMessage, 240) || '用户消息';
+          // 文本放进内层 span 才能用 -webkit-line-clamp 精确截两行：
+          // 直接在 button 上设 clamp 不生效，固定高度又会在行中间裁出半行。
+          var row = el('button', 'wbs-message-nav-row');
+          row.appendChild(el('span', 'wbs-message-nav-row-text', rowText));
           row.type = 'button';
+          row.title = messageText(turns[ti].userMessage, 600) || rowText;
           row.setAttribute('data-wbs-message-nav-id', turns[ti].id);
           row.setAttribute('aria-describedby', detail.id);
           tooltip.appendChild(row);
@@ -6494,6 +6501,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         refreshFromStore(messageStore.getState());
       }
 
+      // 注入那一刻页面可能还没把会话骨架挂好：sync 空跑一次就再也不会自己回来
+      // （DOM 静止时没有新的 onDomChange），表现为「消息导航整条消失到下次切会话」。
+      // 绑定失败就有限次重试，成功后计数归零。
+      function scheduleSyncRetry() {
+        if (disposed || !sessState.messageNav) return;
+        if (syncRetryCount >= 8) return;
+        syncRetryCount += 1;
+        setBuildTimeout(function () {
+          if (disposed || !sessState.messageNav || hidden === false) return;
+          sync();
+        }, 1200);
+      }
       function sync() {
         if (disposed || !sessState.messageNav) return;
         if (syncTimer) return;
@@ -6508,6 +6527,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
             if (scrollElement) { scrollElement.removeEventListener('scroll', scheduleActive); scrollElement = null; }
             unbindStore();
+            scheduleSyncRetry();
             return;
           }
           var conversationChanged = nextSurface.conversationElement !== (surface && surface.conversationElement);
@@ -6523,8 +6543,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (!adapter) {
             hidden = true;
             if (root) root.style.display = 'none';
+            scheduleSyncRetry();
             return;
           }
+          syncRetryCount = 0;
           position();
           scheduleActive();
           if ((conversationChanged || scrollChanged) && resizeObserver) {
@@ -6565,11 +6587,74 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         for (var i = 0; i < turns.length; i++) if (turns[i].id === id) return turns[i];
         return null;
       }
-      function navigateToTurn(turn, preview) {
-        if (!turn || !adapter || !adapter.navigationHandle) return false;
+      // 「点了没反应」类的反馈没有日志就只能靠猜：是没命中、没找到 turn，
+      // 还是宿主的滚动接口调了却没动。window.__wbsNavDebug = true 后每一步都留痕。
+      function navLog(event, extra) {
         try {
-          adapter.navigationHandle.scrollToMessage(turn.messageId, { behavior: 'auto', block: 'start' });
-        } catch (_) { return false; }
+          if (typeof window === 'undefined' || !window.__wbsNavDebug) return;
+          console.log('[msg-nav] ' + JSON.stringify(Object.assign({ event: event }, extra || {})));
+        } catch (_) {}
+      }
+      // 宿主的 scrollToMessage 对「还没渲染出来的消息」会返回 true 却没滚动
+      // （5.13 + 11 MB 大会话实测），所以每次导航都要自己复核，并逐级换通道：
+      // scrollToMessage → scrollToRequest → DOM scrollIntoView → 明确告知用户。
+      function messageAnchorVisible(turn, scroller) {
+        if (!turn || !scroller) return false;
+        var node = null;
+        try { node = document.getElementById(turn.messageId); } catch (_) { node = null; }
+        if (!node || !node.getBoundingClientRect) return false;
+        var nodeRect = node.getBoundingClientRect();
+        var areaRect = scroller.getBoundingClientRect();
+        return nodeRect.bottom > areaRect.top + 1 && nodeRect.top < areaRect.bottom - 1;
+      }
+      function verifyScroll(turn, scroller, before, stage) {
+        setBuildTimeout(function () {
+          if (!turn || disposed) return;
+          var moved = scroller && Math.abs(scroller.scrollTop - before) > 2;
+          if (moved || messageAnchorVisible(turn, scroller)) return;
+          if (stage === 0 && turn.requestId && adapter && adapter.navigationHandle &&
+              typeof adapter.navigationHandle.scrollToRequest === 'function') {
+            try { adapter.navigationHandle.scrollToRequest(turn.requestId, { behavior: 'auto', block: 'start' }); } catch (_) {}
+            navLog('navigate-retry', { channel: 'request', id: String(turn.id).slice(0, 8) });
+            verifyScroll(turn, scroller, before, 1);
+            return;
+          }
+          if (stage <= 1) {
+            var node = null;
+            try { node = document.getElementById(turn.messageId); } catch (_) { node = null; }
+            if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' });
+            navLog('navigate-retry', { channel: 'dom', id: String(turn.id).slice(0, 8) });
+            verifyScroll(turn, scroller, before, 2);
+            return;
+          }
+          navLog('navigate-failed', { id: String(turn.id).slice(0, 8), rendered: (function () {
+            try { return !!document.getElementById(turn.messageId); } catch (_) { return false; }
+          })() });
+          if (typeof toast === 'function') toast('没能跳到这条消息（它可能还没加载完），请手动往上滚一下', true, typeof root !== 'undefined' ? root : undefined);
+        }, 280);
+      }
+      function navigateToTurn(turn, preview) {
+        var handle = adapter && adapter.navigationHandle;
+        if (!turn || !handle) {
+          navLog('navigate-skip', { turn: !!turn, adapter: !!adapter, handle: !!handle });
+          return false;
+        }
+        var scroller = null;
+        try { scroller = typeof handle.getScrollElement === 'function' ? handle.getScrollElement() : null; } catch (_) { scroller = null; }
+        if (!scroller && surface) scroller = surface.scrollElement;
+        var before = scroller ? scroller.scrollTop : 0;
+        var dispatched = true;
+        try {
+          dispatched = handle.scrollToMessage(turn.messageId, { behavior: 'auto', block: 'start' });
+        } catch (error) {
+          navLog('navigate-throw', { message: String((error && error.message) || error) });
+          return false;
+        }
+        navLog('navigate-ok', { id: String(turn.id).slice(0, 8), dispatched: dispatched });
+        // 宿主在大多数情况下是同步设置 scrollTop 的：立即读一次就能判断有没有生效，
+        // 不必等 280ms（否则「已经滚到位」也会被当成失败，反复走兜底通道）。
+        var immediate = scroller ? scroller.scrollTop : before;
+        if (Math.abs(immediate - before) <= 2) verifyScroll(turn, scroller, before, 0);
         setActive(turn.id);
         var button = buttons[turn.id];
         if (preview && button) showTooltip(turn, button);
@@ -6588,16 +6673,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return Math.round(ratio * (turns.length - 1));
       }
       function onNavPointerDown(event) {
-        if (dragPointerId != null || event.button !== 0) return;
         var button = event.target && event.target.closest ? event.target.closest('.wbs-message-nav-marker') : null;
         var turn = turnForButton(button);
+        navLog('pointerdown', {
+          mouseButton: event.button, marker: !!button, turn: turn ? String(turn.id).slice(0, 8) : null,
+          turns: turns.length, adapter: !!adapter, handle: !!(adapter && adapter.navigationHandle),
+        });
+        if (dragPointerId != null || event.button !== 0) return;
         if (!button || !turn) return;
         dragPointerId = event.pointerId;
         dragLastIndex = turns.indexOf(turn);
         root.classList.add('is-dragging');
         try { rail.setPointerCapture(event.pointerId); } catch (_) {}
-        navigateToTurn(turn, true);
-        event.preventDefault();
+        var navigated = navigateToTurn(turn, true);
+        // 只有真的导航成功才吃掉 click。否则「按下没反应、松开也没反应」，
+        // 用户完全无从判断；让 click 走到 onClick 再试一次并留下日志/提示。
+        if (navigated) event.preventDefault();
       }
       function onNavPointerMove(event) {
         if (dragPointerId == null || event.pointerId !== dragPointerId) return;
@@ -6670,6 +6761,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         var button = event.target && event.target.closest ? event.target.closest('.wbs-message-nav-marker, .wbs-message-nav-row') : null;
         var turn = turnForButton(button);
+        navLog('click', { marker: !!button, turn: turn ? String(turn.id).slice(0, 8) : null, turns: turns.length, detail: event.detail });
         if (!button || !turn) return;
         navigateToTurn(turn, false);
       }
@@ -6696,6 +6788,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       function onWindowChange(event) {
         if (event && event.target instanceof Node && root && root.contains(event.target)) { positionFlyouts(); return; }
+        // 隐藏状态下的滚轮/缩放往往意味着用户换了会话或页面刚就绪，顺手再试一次绑定。
+        if (hidden) { sync(); return; }
         position(); scheduleActive();
       }
 
@@ -21295,7 +21389,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-message-nav-tooltip.is-visible{opacity:1}.wbs-message-nav-tooltip[hidden]{display:none}',
     '.wbs-message-nav-tooltip::-webkit-scrollbar{width:6px}.wbs-message-nav-tooltip::-webkit-scrollbar-track,.wbs-message-nav-tooltip::-webkit-scrollbar-thumb{background:transparent}.wbs-message-nav-tooltip::-webkit-scrollbar-thumb{border-radius:6px}.wbs-message-nav-tooltip.is-scrolling{scrollbar-color:var(--wb-icon-secondary,#72757d) transparent}.wbs-message-nav-tooltip.is-scrolling::-webkit-scrollbar-thumb{background:var(--wb-icon-secondary,#72757d)}',
     '.wbs-message-nav-list{padding:4px}.wbs-message-nav-detail{user-select:text;-webkit-user-select:text}',
-    '.wbs-message-nav-row{display:block;width:100%;height:30px;box-sizing:border-box;padding:0 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:12px;line-height:28px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}',
+    // 两行预览：行本身只给最小高度，真正的截断靠内层 span 的 -webkit-line-clamp。
+    // 固定高度会在行中间裁出半行文字（2 倍缩放下很明显），所以不要写死 height。
+    '.wbs-message-nav-row{display:block;width:100%;min-height:46px;box-sizing:border-box;padding:5px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:12px;line-height:17px;text-align:left;overflow:hidden;cursor:pointer}',
+    '.wbs-message-nav-row-text{display:-webkit-box;overflow:hidden;text-overflow:ellipsis;white-space:normal;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:17px}',
     '.wbs-message-nav-row:hover,.wbs-message-nav-row.is-preview,.wbs-message-nav-row:focus-visible,.wbs-message-nav-row[aria-current="true"]{background:var(--wb-bg-hover,rgba(0,0,0,.06));border-color:var(--wb-border-subtle,rgba(20,24,32,.14))}.wbs-message-nav-row:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:-2px}',
     '.wbs-message-nav-role{display:table;margin-bottom:4px;padding:1px 5px;border:1px solid var(--wb-border-subtle);border-radius:4px;background:var(--wb-bg-secondary);color:var(--wb-color-text-secondary);font-size:10px;font-weight:600;line-height:1.4;white-space:nowrap}',
     '.wbs-message-nav-answer{margin-top:8px;padding-top:8px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.12))}',

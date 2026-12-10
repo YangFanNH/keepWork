@@ -7,6 +7,23 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [1.3.8] - 2026-12-10
+
+### 修复
+
+- **消息索引竖条/浮层点了不跳**：宿主 `scrollToMessage` 对「还没渲染的消息」会返回
+  `true` 却不滚动，现在点完自己复核滚动结果，并按
+  `scrollToMessage → scrollToRequest → DOM scrollIntoView` 逐级兜底；
+  全失败会明确提示，不再静默无反应。
+- `pointerdown` 只在导航成功时 `preventDefault`，失败时放行 click 再试一次
+  （此前失败会把 click 一起吞掉，用户看到的就是「点了完全没反应」）。
+- **注入后消息导航不再消失**：绑定失败自动重试（最多 8 次），
+  不用切一次会话才出现。
+- **浮层提示词改两行预览**：原来每行 30px 单行，长提示词只剩十几个字；
+  现在两行 + 悬停看全文，能认出是哪一轮。
+- 新增诊断开关 `window.__wbsNavDebug = true`：点击索引条时逐步打印
+  `[msg-nav] pointerdown / navigate-ok / navigate-retry / navigate-failed`。
+
 ## [1.3.7] - 2026-12-10
 
 ### 修复

@@ -156,6 +156,9 @@
           // messageId 保持原始 id 用于滚动定位（supports scrollToMessage(id)）；
           // turn.id 若被去重加后缀（同 id 多轮），滚动仍用原始 messageId。
           messageId: messageId,
+          // requestId 是宿主另一条锚点通道（scrollToRequest）。消息未渲染时
+          // scrollToMessage 可能返回 true 却不滚动，用它可以再试一次。
+          requestId: message.requestId ? String(message.requestId) : '',
           messageIndex: i,
           userMessage: message,
           assistantMessage: null,
