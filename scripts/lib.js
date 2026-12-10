@@ -60,6 +60,11 @@ function brandMigrationSkipped(name) {
   return false;
 }
 
+// 会话备份动辄几百 MB、上千个小文件（实测 6149 个 / 408 MB 要 18 秒）。
+// 同步搬会顶到启动器等 daemon 的 30 秒上限，所以分两段：
+// 账号/配置/账本等先同步导入，这两个目录交给后台补齐。
+const BRAND_MIGRATION_DEFERRED = ['session-delete-backups', 'session-sync-backups'];
+
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -80,7 +85,7 @@ function previousBrandDaemonRunning(dir) {
   }
 }
 
-function copyMissingTree(source, target, stats, topLevel) {
+function copyMissingTree(source, target, stats, topLevel, dryRun, skipTop) {
   let info;
   try {
     info = fs.lstatSync(source);
@@ -88,7 +93,7 @@ function copyMissingTree(source, target, stats, topLevel) {
     return;
   }
   if (info.isDirectory()) {
-    fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+    if (!dryRun) fs.mkdirSync(target, { recursive: true, mode: 0o700 });
     let names = [];
     try {
       names = fs.readdirSync(source);
@@ -96,13 +101,21 @@ function copyMissingTree(source, target, stats, topLevel) {
       return;
     }
     for (const name of names) {
-      if (topLevel && brandMigrationSkipped(name)) { stats.skipped += 1; continue; }
-      copyMissingTree(path.join(source, name), path.join(target, name), stats, false);
+      if (topLevel && (brandMigrationSkipped(name) || (skipTop && skipTop.has(name)))) {
+        stats.skipped += 1;
+        continue;
+      }
+      copyMissingTree(path.join(source, name), path.join(target, name), stats, false, dryRun, skipTop);
     }
     return;
   }
   if (!info.isFile()) { stats.skipped += 1; return; }
   if (fs.existsSync(target)) { stats.skipped += 1; return; }
+  if (dryRun) {
+    stats.files += 1;
+    stats.bytes += info.size;
+    return;
+  }
   try {
     fs.copyFileSync(source, target);
     stats.files += 1;
@@ -131,15 +144,32 @@ function migrateBrandDataDir(source, dataDir, options = {}) {
   const running = options.sourceRunning === undefined
     ? previousBrandDaemonRunning(source)
     : !!options.sourceRunning;
-  if (running) {
+  if (running && !options.force) {
     log(`[migration] 旧版数据目录 ${source} 仍在使用（daemon 未退出），本次跳过；退出旧版后重启即可自动导入`);
     return done('source-running');
   }
 
-  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  copyMissingTree(source, dataDir, stats, true);
+  // 大目录延后到后台补，避免把 daemon 启动拖过启动器的等待上限
+  const defer = options.deferHeavy
+    ? BRAND_MIGRATION_DEFERRED.filter((name) => fs.existsSync(path.join(source, name)))
+    : [];
+  const skipTop = new Set(defer);
+
+  if (!options.dryRun) fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  copyMissingTree(source, dataDir, stats, true, !!options.dryRun, skipTop);
+
+  if (options.dryRun) return { ...done('dry-run'), deferred: defer };
+  if (defer.length) return { ...done('deferred'), deferred: defer };
 
   const result = done(stats.failed ? 'partial' : 'migrated');
+  if (!stats.failed) writeBrandMigrationMarker(dataDir, source, stats);
+  if (stats.files) {
+    log(`[migration] 已从 ${source} 导入 ${stats.files} 个文件（${(stats.bytes / 1048576).toFixed(1)} MB）`);
+  }
+  return result;
+}
+
+function writeBrandMigrationMarker(dataDir, source, stats) {
   try {
     fs.writeFileSync(path.join(dataDir, BRAND_MIGRATION_MARKER), JSON.stringify({
       version: 1,
@@ -149,21 +179,58 @@ function migrateBrandDataDir(source, dataDir, options = {}) {
       bytes: stats.bytes,
     }, null, 2));
   } catch (_) {
-    // 标记写不进去就下次再来；已复制的内容不受影响（不会覆盖）
+    // 标记写不进去就下次再来；已复制的内容不受影响（不覆盖）
   }
+}
+
+/**
+ * 补齐被延后的大目录（会话备份），完成后落标记。
+ * 失败时不落标记，下次启动会重试——已有文件一律跳过，重试成本只是遍历。
+ */
+function finishBrandMigration(source, dataDir, options = {}) {
+  const log = options.log || (() => {});
+  const stats = { files: 0, bytes: 0, skipped: 0, failed: 0 };
+  if (!source || !dataDir || !fs.existsSync(source)) {
+    return { ...stats, source, target: dataDir, reason: 'no-source' };
+  }
+  if (fs.existsSync(path.join(dataDir, BRAND_MIGRATION_MARKER))) {
+    return { ...stats, source, target: dataDir, reason: 'done' };
+  }
+  for (const name of BRAND_MIGRATION_DEFERRED) {
+    const from = path.join(source, name);
+    if (!fs.existsSync(from)) continue;
+    copyMissingTree(from, path.join(dataDir, name), stats, false, false, null);
+  }
+  if (!stats.failed) writeBrandMigrationMarker(dataDir, source, stats);
   if (stats.files) {
-    log(`[migration] 已从 ${source} 导入 ${stats.files} 个文件（${(stats.bytes / 1048576).toFixed(1)} MB）`);
+    log(`[migration] 后台补齐会话备份 ${stats.files} 个文件（${(stats.bytes / 1048576).toFixed(1)} MB）`);
+  }
+  return { ...stats, source, target: dataDir, reason: stats.failed ? 'partial' : 'migrated' };
+}
+
+let brandMigrationChecked = false;
+let pendingBrandMigration = null;
+
+/**
+ * 进程内只判定一次：启动早期调用，之后 ensureDirs 的重复调用直接跳过。
+ * 大目录不在这里搬，交给 runDeferredBrandMigration 在 daemon 起来之后补。
+ */
+function migratePreviousBrandDataDir(dataDir, log = () => {}) {
+  if (brandMigrationChecked) return { files: 0, bytes: 0, skipped: 0, failed: 0, reason: 'checked' };
+  brandMigrationChecked = true;
+  const result = migrateBrandDataDir(PREVIOUS_BRAND_DATA_DIR, dataDir, { log, deferHeavy: true });
+  if (result.reason === 'deferred' && result.deferred && result.deferred.length) {
+    pendingBrandMigration = { source: PREVIOUS_BRAND_DATA_DIR, dataDir };
   }
   return result;
 }
 
-let brandMigrationChecked = false;
-
-/** 进程内只判定一次：启动早期调用，之后 ensureDirs 的重复调用直接跳过 */
-function migratePreviousBrandDataDir(dataDir, log = () => {}) {
-  if (brandMigrationChecked) return { files: 0, bytes: 0, skipped: 0, failed: 0, reason: 'checked' };
-  brandMigrationChecked = true;
-  return migrateBrandDataDir(PREVIOUS_BRAND_DATA_DIR, dataDir, { log });
+/** 后台补齐被延后的大目录；没有待办时返回 null（幂等，可重复调用） */
+function runDeferredBrandMigration(log = () => {}) {
+  if (!pendingBrandMigration) return null;
+  const { source, dataDir } = pendingBrandMigration;
+  pendingBrandMigration = null;
+  return finishBrandMigration(source, dataDir, { log });
 }
 
 // ===================== [wd-compat] WorkBuddy 5.6+ $wbEncrypted 字段信封解密适配 =====================
@@ -2399,9 +2466,12 @@ module.exports = {
   resolveAuthTarget,
   ACTIVE_PROFILE,
   defaultDataDir,
+  PLATFORM_DATA_DIR,
   migrateLegacyDataDir,
   migratePreviousBrandDataDir,
   migrateBrandDataDir,
+  finishBrandMigration,
+  runDeferredBrandMigration,
   PREVIOUS_BRAND_DATA_DIR,
   BRAND_MIGRATION_MARKER,
   accountsDir,

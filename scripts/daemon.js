@@ -95,6 +95,7 @@ const {
   defaultDataDir,
   logFile,
   ensureDirs,
+  runDeferredBrandMigration,
   readAuthFile,
   parseAuthJson,
   backupCurrent,
@@ -15400,6 +15401,15 @@ if (PROBE_CLIENT_RUNNING) {
 }
 
 ensureDirs(DATA_DIR, log);
+// 旧版会话备份几百 MB，同步搬会把启动拖过启动器的等待上限；
+// ensureDirs 已导入账号/配置，这里在 daemon 起来之后补齐备份目录。
+setTimeout(() => {
+  try {
+    runDeferredBrandMigration(log);
+  } catch (error) {
+    log('[migration] 后台补齐旧版数据失败: ' + (error && error.message || error));
+  }
+}, 2000).unref();
 if (!acquireDaemonLock()) process.exit(0);
 startClientRunningMonitor();
 // update/ 里每个安装包 28 MB，历史版本从不清理（实测 4 份共 112 MB）。

@@ -256,6 +256,16 @@ scripts/build-linux-deb.sh        # Linux deb
 |--------|--------|
 | 账号备份、`meta.json`、自动化、额度账本、主题、会话删除/同步备份 | `client-tmp`、`update`、`telemetry`、日志、运行锁、提权许可 |
 
+会话备份动辄几百 MB、上千个小文件（实测 6149 个 / 408 MB 要 18 秒），同步搬会把启动
+拖过启动器等 daemon 的 30 秒上限。所以分两段：账号与配置在启动时同步就位，
+两个备份目录由 daemon 起来后**后台补齐**，全部完成才落标记。
+
+想先看会导入什么，可以试运行（不写盘）：
+
+```bash
+node tools/migrate-brand-data.js --dry-run --force
+```
+
 两条前提：
 
 1. **旧版 daemon 必须已退出**。它还在跑时整轮跳过（避免复制到写了一半的 SQLite），

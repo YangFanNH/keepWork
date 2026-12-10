@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { migrateBrandDataDir, BRAND_MIGRATION_MARKER } = require('../scripts/lib.js');
+const { migrateBrandDataDir, finishBrandMigration, BRAND_MIGRATION_MARKER } = require('../scripts/lib.js');
 
 let pass = 0;
 let fail = 0;
@@ -136,6 +136,47 @@ console.log('场景 6：边界');
     migrateBrandDataDir(source, source, { allowCustomDir: true }).reason === 'same-dir');
   check('非默认数据目录且未显式允许 → custom-dir',
     migrateBrandDataDir(source, target).reason === 'custom-dir');
+  cleanup(source, target);
+}
+
+console.log('场景 7：大目录延后，再由 finishBrandMigration 补齐');
+{
+  const source = tmpdir('src');
+  const target = tmpdir('dst');
+  write(path.join(source, 'accounts', 'uid-a.info'), '{}');
+  write(path.join(source, 'session-delete-backups', 'd1', 's1', 'payload.json'), '{}');
+  write(path.join(source, 'session-sync-backups', 'd1', 's1.json'), '{}');
+
+  const first = migrateBrandDataDir(source, target, { allowCustomDir: true, deferHeavy: true });
+  check('首轮 reason = deferred', first.reason === 'deferred', first.reason);
+  check('延后清单含两个备份目录',
+    first.deferred.includes('session-delete-backups') && first.deferred.includes('session-sync-backups'),
+    JSON.stringify(first.deferred));
+  check('账号已同步导入', fs.existsSync(path.join(target, 'accounts', 'uid-a.info')));
+  check('备份目录尚未导入', !fs.existsSync(path.join(target, 'session-delete-backups')));
+  check('首轮不写标记', !fs.existsSync(path.join(target, BRAND_MIGRATION_MARKER)));
+
+  const second = finishBrandMigration(source, target);
+  check('补齐 reason = migrated', second.reason === 'migrated', second.reason);
+  check('删除备份已到位',
+    fs.existsSync(path.join(target, 'session-delete-backups', 'd1', 's1', 'payload.json')));
+  check('同步备份已到位',
+    fs.existsSync(path.join(target, 'session-sync-backups', 'd1', 's1.json')));
+  check('补齐后写标记', fs.existsSync(path.join(target, BRAND_MIGRATION_MARKER)));
+  cleanup(source, target);
+}
+
+console.log('场景 8：试运行不落盘');
+{
+  const source = tmpdir('src');
+  const target = tmpdir('dst');
+  write(path.join(source, 'meta.json'), '{}');
+  write(path.join(source, 'accounts', 'a.info'), '{}');
+
+  const result = migrateBrandDataDir(source, target, { allowCustomDir: true, dryRun: true });
+  check('reason = dry-run', result.reason === 'dry-run', result.reason);
+  check('统计到 2 个文件', result.files === 2, `实际 ${result.files}`);
+  check('目标目录未被写入', fs.readdirSync(target).length === 0);
   cleanup(source, target);
 }
 
