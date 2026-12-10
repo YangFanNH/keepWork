@@ -413,6 +413,14 @@ const RULES = [
     why: '长会话里 scrollToMessage 返回 true 却不滚动，点索引条只弹一句「找不到」',
   },
   {
+    id: 'inject-message-nav-prefetch',
+    file: 'inject.js',
+    needle: 'historyPrefetch',
+    min: 6,
+    title: '进入会话自动补齐历史消息（loadMoreRequests 分页预取）',
+    why: '宿主默认只给最后几条，索引条只有一两个站点、跳转还要边跳边加载',
+  },
+  {
     id: 'inject-conflict-wizard',
     file: 'inject.js',
     needle: 'wbs-wiz-',

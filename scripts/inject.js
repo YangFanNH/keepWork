@@ -6117,6 +6117,72 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var hidden = true;
       var disposed = false;
       var syncRetryCount = 0;
+      // 进入会话后把历史消息一页页拉全：宿主默认只加载最后几条（实测有的会话只给 2 条），
+      // 于是消息索引条只有一两个站点、跳转还得边跳边加载。后台静默补齐，不抢滚动位置。
+      var historyPrefetch = { conversationId: '', timer: null, rounds: 0 };
+      // 60 轮 ≈ 宿主愿意继续分页时的可接受上限：按实测每轮 1 个 request（user+assistant），
+      // 大约能补齐 120 条消息；再多就该让用户自己往上翻，避免进会话就长时间占资源。
+      var HISTORY_PREFETCH_MAX_ROUNDS = 60;
+      var HISTORY_PREFETCH_INTERVAL = 300;
+
+      function stopHistoryPrefetch() {
+        historyPrefetch.conversationId = '';
+        historyPrefetch.rounds = 0;
+        historyPrefetch.timer = null;
+      }
+
+      function prefetchStep() {
+        historyPrefetch.timer = null;
+        if (disposed || !sessState.messageNav) { navLog('prefetch-stop', { reason: 'disabled' }); return; }
+        var store = messageStore;
+        var controller = adapter && adapter.controller;
+        if (!store || !controller || typeof controller.loadMoreRequests !== 'function') {
+          navLog('prefetch-stop', { reason: 'no-controller', store: !!store, controller: !!controller });
+          return;
+        }
+        var state = store.getState();
+        if (!state || String(state.conversationId || '') !== historyPrefetch.conversationId) {
+          navLog('prefetch-stop', { reason: 'conversation-changed' });
+          return;
+        }
+        if (!state.hasMoreRequests || state.isLoadingMoreRequests) {
+          navLog('prefetch-done', { messages: state.messages.length, more: state.hasMoreRequests });
+          return;
+        }
+        if (state.streamingRequestId) {
+          // 正在生成回复时先让路：加载历史会重排消息，容易干扰流式渲染。
+          historyPrefetch.timer = setBuildTimeout(prefetchStep, 2000);
+          return;
+        }
+        if (historyPrefetch.rounds >= HISTORY_PREFETCH_MAX_ROUNDS) {
+          navLog('prefetch-limit', { rounds: historyPrefetch.rounds });
+          return;
+        }
+        historyPrefetch.rounds += 1;
+        try { controller.loadMoreRequests(); } catch (error) {
+          navLog('prefetch-error', { message: String((error && error.message) || error) });
+          return;
+        }
+        navLog('prefetch-step', { round: historyPrefetch.rounds, messages: state.messages.length });
+        historyPrefetch.timer = setBuildTimeout(prefetchStep, HISTORY_PREFETCH_INTERVAL);
+      }
+
+      function startHistoryPrefetch() {
+        if (disposed || !sessState.messageNav) return;
+        var state = messageStore && messageStore.getState ? messageStore.getState() : null;
+        if (!state) return;
+        var conversationId = String(state.conversationId || '');
+        if (!conversationId) return;
+        if (historyPrefetch.conversationId !== conversationId) {
+          historyPrefetch.conversationId = conversationId;
+          historyPrefetch.rounds = 0;
+          historyPrefetch.timer = null;
+        }
+        if (historyPrefetch.timer) return;
+        navLog('prefetch-start', { conversation: String(conversationId).slice(0, 8), messages: state.messages.length, more: state.hasMoreRequests });
+        // 会话刚挂载时宿主还在 hydrate，先等一拍再开始，避免和首屏渲染抢资源。
+        historyPrefetch.timer = setBuildTimeout(prefetchStep, 600);
+      }
 
       function messageText(message, limit, preserveMarkdown) {
         var content = message && message.content;
@@ -6472,6 +6538,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
       function unbindStore() {
         hideTooltip(true);
+        stopHistoryPrefetch();
         if (unsubscribeStore) {
           try { unsubscribeStore(); } catch (_) {}
         }
@@ -6509,7 +6576,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (syncRetryCount >= 8) return;
         syncRetryCount += 1;
         setBuildTimeout(function () {
-          if (disposed || !sessState.messageNav || hidden === false) return;
+          // 不能拿 hidden 当「已就绪」的判据：切会话的瞬间 hidden 还是上一轮的 false，
+          // 会把这个重试整个吃掉，导航于是停在旧会话上不恢复。
+          if (disposed || !sessState.messageNav) return;
           sync();
         }, 1200);
       }
@@ -6520,6 +6589,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           syncTimer = null;
           if (!sessState.messageNav) return;
           var nextSurface = WBS_COMPAT.findMessageNavigationSurface(document);
+          navLog('sync', {
+            surface: !!nextSurface,
+            conv: nextSurface && nextSurface.conversationElement && nextSurface.conversationElement.getAttribute
+              ? String(nextSurface.conversationElement.getAttribute('data-root-id') || '').slice(0, 8) : '',
+            adapter: !!(adapter && adapter.controller),
+            storeConv: messageStore && messageStore.getState ? String(messageStore.getState().conversationId || '').slice(0, 8) : '',
+            nav: sessState.messageNav,
+          });
           if (!nextSurface) {
             hidden = true;
             surface = null;
@@ -6547,6 +6624,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             return;
           }
           syncRetryCount = 0;
+          startHistoryPrefetch();
           position();
           scheduleActive();
           if ((conversationChanged || scrollChanged) && resizeObserver) {
