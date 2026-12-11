@@ -15025,6 +15025,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var PANEL_MIN_HEIGHT = 420;
     var PANEL_DEFAULT_WIDTH = 960;
     var PANEL_DEFAULT_HEIGHT = 720;
+    var PANEL_EDGE_MARGIN = 22;
+    // 头部（拖拽区）必须露出的宽度。以前只保证「面板有 80px 在屏内」，可那 80px
+    // 恰好是品牌按钮（拖拽逻辑显式排除 button），用户看到的是「卡在边上、点哪都没
+    // 反应、也拖不动」。要能拖回来，必须让标题文字跟着露出来。
+    var PANEL_HEAD_GRAB_WIDTH = 200;
+    var PANEL_MIN_VISIBLE_HEIGHT = 96;
     var panelGeometry = { left: null, top: null, width: PANEL_DEFAULT_WIDTH, height: PANEL_DEFAULT_HEIGHT, maximized: false, restore: null };
     var panelResizeState = null;
     var panelDragState = null;
@@ -15124,6 +15130,56 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return bottom > 0 ? Math.round(bottom) : HOST_TOP_CHROME_FALLBACK;
     }
 
+    // 面板实际露在视口里的部分：判断「记住的坐标还站不站得住」全靠它。
+    function panelVisibleSize(left, top, width, height, vw, vh) {
+      return {
+        width: Math.max(0, Math.round(Math.min(vw, left + width) - Math.max(0, left))),
+        height: Math.max(0, Math.round(Math.min(vh, top + height) - Math.max(0, top))),
+      };
+    }
+
+    // 记住的坐标只有在「头部抓得到、内容看得见」时才算可用。
+    // 双屏切回单屏 / 拔掉外接屏 / 缩放比例变化后，旧坐标会指向已经不存在的区域，
+    // 只夹紧成一条窄边是最糟的结果：看得见一点点，却既读不到也拖不回来。
+    function panelGeometryUsable(left, top, width, height, vw, vh) {
+      if (left == null || top == null) return false;
+      var visible = panelVisibleSize(left, top, width, height, vw, vh);
+      return visible.width >= Math.min(width, PANEL_HEAD_GRAB_WIDTH)
+        && visible.height >= Math.min(height, PANEL_MIN_VISIBLE_HEIGHT);
+    }
+
+    // 机器人此刻在视口里的右下角。面板一打开机器人就 display:none（rect 归零），
+    // 所以优先读隐藏前的内联 right/bottom —— 那正是 applyFabPosition 写入的坐标。
+    function fabBoxInViewport(vw, vh) {
+      var fallback = { right: PANEL_EDGE_MARGIN, bottom: PANEL_EDGE_MARGIN };
+      var fab = root.querySelector('.wbs-fab');
+      if (!fab) return fallback;
+      var rect = fab.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return { right: Math.round(vw - rect.right), bottom: Math.round(vh - rect.bottom) };
+      }
+      var inlineRight = parseFloat(fab.style.right);
+      var inlineBottom = parseFloat(fab.style.bottom);
+      if (isFinite(inlineRight) && isFinite(inlineBottom)) {
+        return { right: inlineRight, bottom: inlineBottom };
+      }
+      return fallback;
+    }
+
+    // 面板从哪展开：文档一直写的是「面板右下角与机器人右下角重叠」。
+    // 机器人被拖到别处时面板跟着它出现，再由下面的夹紧保证整块留在可视区。
+    function panelHomeGeometry(width, height, vw, vh, topLimit) {
+      var box = fabBoxInViewport(vw, vh);
+      var left = Math.round(vw - box.right - width);
+      var top = Math.round(vh - box.bottom - height);
+      var maxLeft = Math.max(0, vw - width - PANEL_EDGE_MARGIN);
+      var maxTop = Math.max(topLimit, vh - height - PANEL_EDGE_MARGIN);
+      return {
+        left: Math.max(0, Math.min(left, maxLeft)),
+        top: Math.max(topLimit, Math.min(top, maxTop)),
+      };
+    }
+
     function clampPanelGeometry() {
       var vw = Math.max(320, window.innerWidth || 1280);
       var vh = Math.max(320, window.innerHeight || 800);
@@ -15142,23 +15198,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       panelGeometry.height = Math.max(PANEL_MIN_HEIGHT, Math.min(panelGeometry.height, vh));
       var width = panelGeometry.width;
       var height = panelGeometry.height;
-      if (panelGeometry.left == null || panelGeometry.top == null) {
-        // 首次打开：靠右下角，与旧行为一致，但用新的默认尺寸。
-        panelGeometry.left = Math.max(0, vw - width - 22);
-        panelGeometry.top = Math.max(0, vh - height - 22);
-      }
-      // 至少保留 80px 在屏幕内，保证标题栏永远抓得到。
-      panelGeometry.left = Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80));
       // 顶边不能压住宿主窗口栏：否则菜单 / 搜索 / 分享 / 最小化·最大化·关闭全部点不动。
       var topLimit = Math.min(hostTopChromeBottom(), Math.max(0, vh - height - 8));
-      panelGeometry.top = Math.max(topLimit, Math.min(panelGeometry.top, vh - 44));
+      // 首次打开，或者记住的坐标已经不可用（双屏切单屏 / 窗口缩小 / 缩放变化），
+      // 都贴着机器人重新展开 —— 用户是从机器人这里点开面板的，面板就该出现在这里。
+      // 实测反例：1707×912 的单屏窗口里存着 left=1585、width=960，面板只剩右侧
+      // 122px 一条边，正好压在品牌按钮上 → 「躲在角落、拖不动、跟悬浮窗没关系」。
+      if (!panelGeometryUsable(panelGeometry.left, panelGeometry.top, width, height, vw, vh)) {
+        var home = panelHomeGeometry(width, height, vw, vh, topLimit);
+        panelGeometry.left = home.left;
+        panelGeometry.top = home.top;
+      }
+      // 允许半挂出屏幕，但头部（拖拽区）必须留够宽度，否则用户再也拖不回来。
+      panelGeometry.left = Math.max(-(width - PANEL_HEAD_GRAB_WIDTH), Math.min(panelGeometry.left, vw - PANEL_HEAD_GRAB_WIDTH));
+      panelGeometry.top = Math.max(topLimit, Math.min(panelGeometry.top, vh - PANEL_MIN_VISIBLE_HEIGHT));
       // 还原目标也一并夹紧：存的时候窗口可能更大，直接照搬会把面板「还原」到屏幕外。
       var restore = panelGeometry.restore;
       if (restore) {
         restore.width = Math.max(PANEL_MIN_WIDTH, Math.min(finiteOr(restore.width, width), vw));
         restore.height = Math.max(PANEL_MIN_HEIGHT, Math.min(finiteOr(restore.height, height), vh));
-        restore.left = Math.max(-(restore.width - 80), Math.min(finiteOr(restore.left, 0), vw - 80));
-        restore.top = Math.max(topLimit, Math.min(finiteOr(restore.top, 0), vh - 44));
+        restore.left = Math.max(-(restore.width - PANEL_HEAD_GRAB_WIDTH), Math.min(finiteOr(restore.left, 0), vw - PANEL_HEAD_GRAB_WIDTH));
+        restore.top = Math.max(topLimit, Math.min(finiteOr(restore.top, 0), vh - PANEL_MIN_VISIBLE_HEIGHT));
       }
     }
 
@@ -16360,7 +16420,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 让同一轮 subscriber 回调仍能识别 6004/14018，而不保存原始错误正文。
     var acErrorSnapshots = Object.create(null);
     var acRateLimitRecorded = Object.create(null);
-    var acCurrentUidPromise = null;
     var acRunning = false;
     var acStatusTimer = null;
     var acMulti = {
@@ -17056,6 +17115,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       } catch (_) { return null; }
     }
 
+    // 上报必须用「此刻」的当前账号。早前这里把首次 /api/current 的结果永久缓存，
+    // 只要账号切换没有整页重载（假退出 / 无感登录等路径），后续所有限流记录都会记到
+    // 上一个账号头上 —— 多账号互相串账、真正被限流的账号反而没有标识。
+    // 每次上报重新问一次 daemon（本机回环请求，只在真触发限流时发生）。
+    function acReportingUid() {
+      return api('/api/current').then(function (current) {
+        var uid = String(current && current.uid || '').trim();
+        if (!uid) throw new Error('Current account is not ready');
+        return uid;
+      });
+    }
+
     function acRecordModelRateLimit(snapshot) {
       if (!snapshot) return;
       var code = Number(snapshot.errorCode);
@@ -17065,12 +17136,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var signature = [snapshot.conversationId, snapshot.assistantId, modelId, code, snapshot.errorResetAt || ''].join('|');
       if (acRateLimitRecorded[signature]) return;
       acRateLimitRecorded[signature] = 'pending';
-      if (!acCurrentUidPromise) acCurrentUidPromise = api('/api/current').then(function (current) {
-        var uid = String(current && current.uid || '').trim();
-        if (!uid) throw new Error('Current account is not ready');
-        return uid;
-      }).catch(function (error) { acCurrentUidPromise = null; throw error; });
-      acCurrentUidPromise.then(function (uid) {
+      acReportingUid().then(function (uid) {
         return api('/api/model-rate-limit', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -20895,7 +20961,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               state.accounts[j].activityStreak = a.activityStreak;
             }
             if (Object.prototype.hasOwnProperty.call(a, 'todayUsage')) state.accounts[j].todayUsage = a.todayUsage;
-            state.accounts[j].modelRateLimits = Array.isArray(a.modelRateLimits) ? a.modelRateLimits : [];
+            // 读取 SQLite 失败时 daemon 不会带这个字段：此时保留上一次的标识，
+            // 否则整页标签会一起消失，看起来像「限制抓不到了」。
+            if (Array.isArray(a.modelRateLimits)) state.accounts[j].modelRateLimits = a.modelRateLimits;
             byUid[a.uid] = state.accounts[j];
             break;
           }

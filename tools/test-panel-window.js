@@ -125,10 +125,35 @@ console.log('场景 5：尺寸记忆与越界保护');
     /var restore = panelGeometry\.restore;[\s\S]{0,400}?restore\.width = Math\.max\(PANEL_MIN_WIDTH/.test(inject));
   check('窗口缩小时重新夹紧', /window\.addEventListener\('resize'[\s\S]{0,160}?applyPanelGeometry\(\)/.test(inject));
   check('打开面板时按当前视口夹紧一次', /if \(panelGeometry\) applyPanelGeometry\(\)/.test(inject));
-  check('至少保留 80px 在屏内（标题栏抓得到）',
-    inject.includes('Math.max(-(width - 80), Math.min(panelGeometry.left, vw - 80))'));
-  check('顶部不会拖出屏幕', inject.includes('Math.min(panelGeometry.top, vh - 44)'));
+  check('头部拖拽区必须露够宽度（只露 80px 时正好压在品牌按钮上，拖不动）',
+    /PANEL_HEAD_GRAB_WIDTH = 200/.test(inject)
+    && inject.includes('Math.max(-(width - PANEL_HEAD_GRAB_WIDTH), Math.min(panelGeometry.left, vw - PANEL_HEAD_GRAB_WIDTH))'));
+  check('顶边不会把标题栏拖出屏幕',
+    inject.includes('Math.min(panelGeometry.top, vh - PANEL_MIN_VISIBLE_HEIGHT)'));
   check('localStorage 异常不阻断（隐私模式）', /function savePanelGeometry\(\) \{[\s\S]{0,120}?try \{/.test(inject));
+}
+
+console.log('场景 5c：双屏切回单屏后必须重新安放（面板躲在角落、拖不动的根因）');
+{
+  // 实测：1707×912 的单屏窗口里 localStorage 存着 left=1585 / width=960，
+  // 面板只剩右侧 122px 一条边；那条边恰好是品牌按钮（拖拽逻辑排除 button），
+  // 于是「看不见内容、点哪都没反应、也拖不回来」，而且与悬浮球完全脱节。
+  check('会判断记住的坐标是否还站得住', /function panelGeometryUsable/.test(inject));
+  check('可用性同时看头部宽度与可见高度',
+    /visible\.width >= Math\.min\(width, PANEL_HEAD_GRAB_WIDTH\)/.test(inject)
+    && /visible\.height >= Math\.min\(height, PANEL_MIN_VISIBLE_HEIGHT\)/.test(inject));
+  check('不可用时贴着悬浮球重新展开',
+    /if \(!panelGeometryUsable\(panelGeometry\.left/.test(inject)
+    && /panelHomeGeometry\(width, height, vw, vh, topLimit\)/.test(inject));
+  check('面板右下角贴机器人右下角（文件头写的原始设计）',
+    /function panelHomeGeometry[\s\S]{0,420}?vw - box\.right - width/.test(inject)
+    && /vh - box\.bottom - height/.test(inject));
+  check('机器人隐藏后仍能拿到坐标（优先读内联 right/bottom）',
+    /function fabBoxInViewport[\s\S]{0,760}?parseFloat\(fab\.style\.right\)/.test(inject));
+  check('贴回时整块留在可视区（不会又贴到屏外）',
+    /var maxLeft = Math\.max\(0, vw - width - PANEL_EDGE_MARGIN\)/.test(inject)
+    && /var maxTop = Math\.max\(topLimit, vh - height - PANEL_EDGE_MARGIN\)/.test(inject));
+  check('没有机器人时退化为右下角留边', /var fallback = \{ right: PANEL_EDGE_MARGIN, bottom: PANEL_EDGE_MARGIN \}/.test(inject));
 }
 
 console.log('场景 5b：顶边不压住宿主窗口栏');

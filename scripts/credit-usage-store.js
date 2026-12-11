@@ -376,6 +376,20 @@ function createCreditUsageStore(options = {}) {
     const reason = reasonCode === null || reasonCode === undefined ? null : Number(reasonCode);
     if (reason !== null && !Number.isSafeInteger(reason)) throw new Error('限流 code 无效');
     if (reason !== 6000 && reason !== 6004) throw new Error('不支持的模型限制 code');
+    // 同一账号+模型只留最近一条。新的解封时间比已存的更早时不覆盖：
+    // 那条新记录要么是同步过来的旧错误，要么是迟到的重复上报，覆盖会把真正的
+    // 限制时间缩短，用户会以为「马上就能继续用」，实际仍然被限。
+    const previous = await db.all(
+      `SELECT reset_at FROM model_rate_limit_records
+       WHERE profile_id = ? AND uid = ? AND model_id = ?`,
+      [profileId, accountUid, id]
+    );
+    if (previous.length && previous[0].reset_at !== null && previous[0].reset_at !== undefined) {
+      const previousReset = Number(previous[0].reset_at);
+      if (reset === null || (Number.isSafeInteger(previousReset) && reset < previousReset)) {
+        return { saved: false, reason: 'older-than-existing', resetAt: previousReset };
+      }
+    }
     await db.run(
       `INSERT INTO model_rate_limit_records
          (profile_id, uid, model_id, model_name, reset_at, observed_at, source, reason_code)
@@ -389,26 +403,7 @@ function createCreditUsageStore(options = {}) {
       [profileId, accountUid, id, name, reset, observed, String(source || '').slice(0, 80), reason]
     );
     try { fs.chmodSync(dbPath, 0o600); } catch (_) {}
-  }
-
-  async function hasModelRateLimitElsewhere({ uid, modelId, resetAt, reasonCode, now }) {
-    await initialize();
-    const accountUid = validIdentity(uid, 'uid');
-    const id = validIdentity(modelId, 'model id');
-    const reset = Number(resetAt);
-    if (!Number.isSafeInteger(reset) || reset < 0) throw new Error('限流解封时间无效');
-    const reason = reasonCode === null || reasonCode === undefined ? 6004 : Number(reasonCode);
-    if (reason !== 6000 && reason !== 6004) throw new Error('限流 code 无效');
-    const timestamp = Number(now === undefined ? Date.now() : now);
-    if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new Error('限流查询时间无效');
-    const rows = await db.all(
-      `SELECT 1
-       FROM model_rate_limit_records
-       WHERE profile_id = ? AND uid <> ? AND model_id = ? AND reset_at = ? AND reason_code = ? AND reset_at > ?
-       LIMIT 1`,
-      [profileId, accountUid, id, reset, reason, timestamp]
-    );
-    return rows.length > 0;
+    return { saved: true };
   }
 
   async function listModelRateLimits(uids, now) {
@@ -457,7 +452,6 @@ function createCreditUsageStore(options = {}) {
     saveHistoryUsage,
     saveDailyCheckin,
     saveModelRateLimit,
-    hasModelRateLimitElsewhere,
     listModelRateLimits,
   };
 }
