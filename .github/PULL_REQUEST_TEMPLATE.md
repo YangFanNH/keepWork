@@ -18,10 +18,11 @@
 node tools/check-syntax.js
 node tools/check-version.js
 node tools/verify-sources.js
+node tools/check-packaging.js
 node tools/run-tests.js
 ```
 
-- [ ] 以上四条全部通过（或说明哪条为什么过不了）
+- [ ] 以上五条全部通过（或说明哪条为什么过不了）
 - [ ] 修缺陷时补了能复现的断言（哪个 `tools/test-*.js`、第几项）
 - [ ] 面板/交互改动附了截图或 CDP 实测输出
 
