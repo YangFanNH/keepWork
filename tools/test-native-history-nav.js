@@ -49,6 +49,9 @@ try {
   check('keepWork 栏用品牌蓝与系统栏区分',
     inject.includes('--wbs-nav-accent:#4c8dff') &&
     inject.includes('border-top:2px solid #4c8dff'));
+  check('面板使用独立蓝白渐变，不混宿主绿色底',
+    inject.includes('rgba(226,237,255,.98)') &&
+    !inject.includes('color-mix(in srgb,#4c8dff 4%,color-mix(in srgb,var(--wb-bg-popover'));
   check('索引条不再隐藏 WorkBuddy 原生栏',
     !inject.includes('html[data-wbs-hide-native-history-nav]'));
 
