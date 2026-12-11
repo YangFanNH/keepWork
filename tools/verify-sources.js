@@ -716,6 +716,38 @@ const RULES = [
     title: '面板/关于页图标是新品牌蓝底 K',
     why: 'SVG 资源被换回旧机器人时，ICO 新、面板旧，品牌不一致',
   },
+  {
+    id: 'host-compat-tested-versions',
+    file: 'host-compat.js',
+    needle: "var TESTED = ['5.12.3', '5.13.0']",
+    min: 1,
+    title: '宿主实测版本清单（兼容判定的唯一真源）',
+    why: '清单丢了或被改错，角标要么永不出现，要么对着已验证的宿主天天告警',
+  },
+  {
+    id: 'host-compat-classify',
+    file: 'host-compat.js',
+    needle: 'function classifyHostVersion',
+    min: 1,
+    title: '宿主版本分级判定（ok / untested / unsupported / unknown）',
+    why: '读不到版本时必须判 unknown 且不提示，否则人人都在看一个无法关闭的假警告',
+  },
+  {
+    id: 'daemon-inject-host-compat',
+    file: 'daemon.js',
+    needle: 'hostCompatScript',
+    min: 2,
+    title: 'host-compat.js 随面板一起注入',
+    why: '判定模块没被注入时面板拿不到 API，宿主版本对不上也不会有任何提示',
+  },
+  {
+    id: 'inject-host-compat-badge',
+    file: 'inject.js',
+    needle: 'wbs-host-compat',
+    min: 2,
+    title: '面板标题右侧的宿主版本常驻角标',
+    why: '宿主次版本一变，右侧栏/会话跳转/停止判定会静默失效；没有角标用户只会以为是 keepWork 坏了',
+  },
 ];
 
 function readSource(file) {

@@ -558,8 +558,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '2.3.3';
-const DAEMON_BUILD_ID = 'release-2.3.3-public-repo';
+const DAEMON_VERSION = '2.4.0';
+const DAEMON_BUILD_ID = 'release-2.4.0-public-repo';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -4939,6 +4939,8 @@ function buildInjectScript() {
   const markdownScript = fs.readFileSync(path.join(__dirname, 'markdown-preview.js'), 'utf8');
   const toastScript = fs.readFileSync(path.join(__dirname, 'toast-runtime.js'), 'utf8');
   const compatScript = fs.readFileSync(path.join(__dirname, 'workbuddy-compat.js'), 'utf8');
+  // 宿主版本兼容判定：面板据此渲染常驻角标（宿主次版本一变，选择器可能静默失效）
+  const hostCompatScript = fs.readFileSync(path.join(__dirname, 'host-compat.js'), 'utf8');
   let injectScript = fs.readFileSync(path.join(__dirname, 'inject.js'), 'utf8');
   const anchor = 'return { destroy: lifecycle.destroy, alive: lifecycle.alive };';
   if (!injectScript.includes(anchor)) {
@@ -4966,7 +4968,7 @@ function buildInjectScript() {
     Object.defineProperty(Element.prototype,'__wbsInsertAdjacentHTML',{configurable:true,
       value:function(position,v){return adjacent.call(this,position,html(v));}});
   })();\n` : '';
-  let source = (PROFILE.kind === 'codebuddy' ? rendererBridgeSource() : '') + toastScript + '\n' + compatScript + '\n' + injectScript;
+  let source = (PROFILE.kind === 'codebuddy' ? rendererBridgeSource() : '') + toastScript + '\n' + compatScript + '\n' + hostCompatScript + '\n' + injectScript;
   if (PROFILE.kind === 'codebuddy') source = source.replace(/\.innerHTML\b/g, '.__wbsHTML').replace(/\binnerHTML\s*:/g, '__wbsHTML:').replace(/\.outerHTML\b/g, '.__wbsOuterHTML').replace(/\.insertAdjacentHTML\b/g, '.__wbsInsertAdjacentHTML');
   // Keep the sanitizer outside the legacy innerHTML sink rewrite.
   return (trustedTypesBootstrap + markdownScript + '\n' + source)

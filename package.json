@@ -1,6 +1,6 @@
 {
   "name": "keepwork",
-  "version": "2.3.3",
+  "version": "2.4.0",
   "private": true,
   "description": "WorkBuddy 的多账号 / 会话同步 / 额度看板增强工具：本机回环 CDP 注入，不改官方安装包",
   "keywords": [

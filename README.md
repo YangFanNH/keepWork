@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.3.3-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.4.0-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -10,7 +10,7 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 它不替换宿主文件——启动 WorkBuddy 时打开本机回环 CDP 端口，把面板注入渲染进程，
 所有能力都收在面板的八个页签里。容器外的宿主代码一行不动，卸载即完全还原。
 
-当前版本 **2.3.3**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
+当前版本 **2.4.0**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
 
 ---
 
@@ -30,6 +30,11 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 面板本身：可拖拽 / 拉伸 / 最大化并记住尺寸，悬浮球任意放置，事件不外泄到宿主（不会点穿）；
 右侧对话栏**原生优先**——宿主自带导航栏出现时用原生的，不出现才用 keepWork 的消息索引补位，
 进会话后还会静默把只加载了最后几条的历史按页补全。
+
+**宿主版本对不上会明说**：面板的选择器与判定都是按 WorkBuddy 5.12.3 / 5.13.0 实测出来的，
+宿主换了次版本不会报错、只会「点不动 / 一直显示旧值」。所以标题左侧会常驻一枚角标
+（如「宿主 5.14.0 未验证」），点开写明哪几项可能失效；主版本不同则标红「不支持」。
+读不到版本时不打扰——没有依据的常驻警告等于没有警告。
 
 ---
 
@@ -88,7 +93,7 @@ cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 # 原生启动器自己编译（Go ≥ 1.24），产物进 output/ 后自动同步到根目录
 pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
 
-# 校验源码完整性（88 项不变量）
+# 校验源码完整性（92 项不变量）
 node tools/verify-sources.js
 ```
 
@@ -119,8 +124,8 @@ node tools/verify-sources.js
 ## 开发
 
 ```bash
-npm run check      # 语法 + 版本号 + 88 项源码不变量 + 打包完整性
-npm test           # 27 套回归（秒级）
+npm run check      # 语法 + 版本号 + 92 项源码不变量 + 打包完整性
+npm test           # 28 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 node tools/run-tests.js session          # 只跑文件名含 session 的几套
@@ -281,6 +286,8 @@ node tools/migrate-brand-data.js --dry-run --force
 - 内置 Node 运行时（84 MB）与原生启动器不入库：运行时从发行包补齐，启动器用
   `scripts/build-windows-native.ps1` 编译（需要 Go ≥ 1.24）
 - 官方更新会整包覆盖 `scripts/`，覆盖后跑 `node tools/verify-sources.js` 就知道丢了哪几处修复
+- 宿主升到未实测的次版本时，右侧栏检测、会话跳转、消息导航、「仍在生成」判定可能静默失效；
+  面板标题会亮出角标，但真的修好只能跟版本重新实测（清单在 `scripts/host-compat.js`）
 - 自动更新已停用（`UPDATE_SOURCES` 为空），升级靠手动替换；要托管更新时把源写回该数组
 - 公开任务发现与收藏已移除，自动化任务只能手动导入 JSON
 - `inject.js` 是压缩过的单行代码，编辑时别让格式化工具重排

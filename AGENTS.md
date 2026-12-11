@@ -16,14 +16,14 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 2. **改任何东西都要升版本号**（`node tools/bump-version.js x.y.z`）。
    `scripts/daemon.js` 的 `DAEMON_VERSION` 是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（88 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
-   `node tools/run-tests.js`（27 套回归）。
+   `node tools/verify-sources.js`（92 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（28 套回归）。
 
 ## 常用命令
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
-npm test           # 27 套回归（秒级）
+npm test           # 28 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 node tools/bump-version.js <new-version>        # 升版本（同步 4 个文件）
@@ -73,6 +73,7 @@ pwsh -File scripts/build-windows-native.ps1 `
 | 额度/积分 | `credit-*.js` + `credit-usage-store.js` | 账本按天全量结算，别改成增量叠加 |
 | 账号/凭据 | `lib.js` + `profiles.js` | 版本化布局、ACL、lineage 互斥；**凭据路径跟随官方迁移**（5.13.0 起 `~/.workbuddy/auth/`，`resolveAuthFile` 按 `lastRefreshTime` 选真在用的那份） |
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
+| 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处；只放行实测 minor，读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
 
 ## 数据在哪（不在仓库里）
 

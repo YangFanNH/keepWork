@@ -3117,6 +3117,40 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     if (!match && WBS_PROFILE_IS_AI) match = /(?:^|\s)WorkBuddy\/(\d+(?:\.\d+){1,3})(?=\s|$)/i.exec(String(userAgent || ''));
     return match ? match[1] : '';
   }
+  // 宿主版本兼容：把判定结果同时写到标题角标与关于页说明（scope 传 root 或 aboutPane）。
+  // 读不到版本、或宿主在实测范围内时什么也不显示——常驻提示必须只在真对不上时出现。
+  function wbsHostCompatApply(scope) {
+    if (!scope || typeof scope.querySelector !== 'function') return null;
+    var compatApi = typeof window !== 'undefined' ? window.__wbsHostCompat : null;
+    if (!compatApi || typeof compatApi.classifyHostVersion !== 'function') return null;
+    var text = null;
+    try {
+      text = compatApi.describeHostCompat(
+        compatApi.classifyHostVersion(wbsClientVersion(navigator.userAgent)),
+        WBS_LANGUAGE === 'en' ? 'en' : 'zh'
+      );
+    } catch (_) { return null; }
+    var chip = scope.querySelector('#wbs-host-compat');
+    if (chip && text && text.label) {
+      chip.textContent = text.label;
+      chip.title = text.title;
+      chip.setAttribute('aria-label', text.title);
+      chip.className = 'wbs-host-compat ' + text.level;
+      chip.style.display = 'inline-flex';
+    }
+    var note = scope.querySelector('#wbs-about-host');
+    if (note) {
+      if (text && text.label) {
+        note.textContent = text.title;
+        note.className = 'wbs-about-host ' + text.level;
+        note.style.display = 'block';
+      } else {
+        note.textContent = '';
+        note.style.display = 'none';
+      }
+    }
+    return text && text.label ? text : null;
+  }
   var WBS_LANGUAGE = (function () {
     try {
       var saved = localStorage.getItem(WBS_LANGUAGE_KEY);
@@ -5087,6 +5121,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '<span class="wbs-brand-copy"><span class="wbs-title">' + WBS_PANEL_TITLE + '</span><span class="wbs-version-line" id="wbs-version-line"></span></span>',
       '</button>',
       '<span class="wbs-health-status" id="wbs-health-status" aria-live="polite"></span>',
+      '<button class="wbs-host-compat" id="wbs-host-compat" type="button" style="display:none"></button>',
       '</div></div>',
       '</div>',
       '<div class="wbs-head-actions">',
@@ -5128,6 +5163,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var pluginVersion = WBS_VERSION && WBS_VERSION.indexOf('__WBS_') !== 0 ? WBS_VERSION : '';
       versionLine.textContent = CAPS.apiTransport === 'cdp' ? '(v' + pluginVersion + ' for ' + WBS_BRAND + ')' : wbVersion ? wbVersion + (pluginVersion ? ' (' + pluginVersion + ')' : '') : (pluginVersion ? '(' + pluginVersion + ')' : '');
     }
+    // 宿主版本对不上时，标题右侧常驻一枚角标；关于页再给一段完整说明。
+    // 面板的选择器与 aria-label 判定是按实测版本写的，宿主动了次版本不会报错，
+    // 只会「点不动 / 一直显示旧值」——不给提示的话，用户只会以为是 keepWork 坏了。
+    wbsHostCompatApply(root);
+    (function () {
+      var chip = root.querySelector('#wbs-host-compat');
+      if (!chip) return;
+      chip.addEventListener('click', function () {
+        var aboutTab = root.querySelector('.wbs-tab[data-tab="about"]');
+        if (aboutTab) aboutTab.click();
+      });
+    })();
     listen(window, 'keepwork:automation-toast', function (event) {
       var detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
       if (detail.message || detail.action === 'dismiss') receiveToast(detail);
@@ -13813,6 +13860,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-pcard wbs-about-hero">' +
           '<div class="wbs-about-name-row"><span class="wbs-about-brand"><img class="wbs-about-logo" src="' + WBS_LOGO + '" alt="" width="32" height="32"><span class="wbs-about-name" id="wbs-about-name">' + WBS_BRAND + '</span></span><span class="wbs-about-ver" id="wbs-about-ver">' + esc('') + '</span></div>' +
           '<span class="wbs-about-badge" id="wbs-about-badge">本机回环 CDP 注入 · 不改官方安装包</span>' +
+          '<div class="wbs-about-host" id="wbs-about-host" style="display:none" role="status"></div>' +
           '<div class="wbs-about-desc">一个基于 <b>Chrome DevTools Protocol (CDP)</b> 的 WorkBuddy 桌面端增强工具。零侵入、零重签名——只把界面组件注入到正在运行的 WorkBuddy 渲染进程里。</div>' +
         '</div>' +
         '<div class="wbs-pcard wbs-settings-card wbs-language-card">' +
@@ -13841,6 +13889,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               '<button type="button" class="wbs-modal-btn" id="wbs-client-temp-clean" disabled>下次启动清理</button></div>' +
           '</div>' : '') +
         '';
+
+      // 宿主版本对不上时，关于页也给一段完整说明（标题角标点进来就看到）
+      wbsHostCompatApply(aboutPane);
 
       // 回拉 /api/about 填充信息（失败时保留硬编码占位）
       var ver = aboutPane.querySelector('#wbs-about-ver');
@@ -21630,6 +21681,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fab-health-dot{position:absolute;top:-5px;left:-5px;width:14px;height:14px;border-radius:50%;background:#8b8f98;border:2px solid #141416;box-shadow:0 1px 3px rgba(0,0,0,.5);z-index:3}',
     '.wbs-fab-health-dot.running{background:#4da3ff}.wbs-fab-health-dot.blocked{background:#ffb03a}.wbs-fab-health-dot.error{background:#ef6262}.wbs-fab-health-dot.suspected{background:#f08a3c}.wbs-fab-health-dot.stopped{background:#9ca3af}',
     '.wbs-health-status{display:none;align-items:center;min-height:18px;padding:2px 7px;border-radius:999px;font-size:10px;line-height:14px;white-space:nowrap;color:var(--wb-color-text-secondary,#666);background:var(--wb-bg-tertiary,#f2f2f2)}',
+    '.wbs-host-compat{display:none;align-items:center;gap:4px;max-width:126px;min-height:18px;padding:2px 7px;border-radius:999px;border:1px solid rgba(245,158,11,.55);background:rgba(255,176,32,.16);color:var(--wb-color-text-primary,#1f1f1f);font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;font-family:inherit}',
+    '.wbs-host-compat::before{content:"";flex:0 0 auto;width:5px;height:5px;border-radius:50%;background:#f59e0b}',
+    '.wbs-host-compat:hover{background:rgba(255,176,32,.26)}',
+    '.wbs-host-compat.unsupported{border-color:rgba(239,68,68,.6);background:rgba(239,98,98,.14)}',
+    '.wbs-host-compat.unsupported::before{background:#ef4444}',
+    '.wbs-host-compat.unsupported:hover{background:rgba(239,98,98,.22)}',
     '.wbs-health-status.running,.wbs-health-status.blocked,.wbs-health-status.error,.wbs-health-status.suspected,.wbs-health-status.stopped{display:inline-flex}',
     '.wbs-health-status.running{color:#2369a8;background:rgba(77,163,255,.14)}.wbs-health-status.blocked{color:#9a5b00;background:rgba(255,176,58,.18)}.wbs-health-status.error{color:#a52828;background:rgba(239,98,98,.16)}.wbs-health-status.suspected{color:#9a4d0a;background:rgba(240,138,60,.17)}.wbs-health-status.stopped{color:var(--wb-color-text-secondary,#666)}',
     'html.cb-dark .wbs-health-status.running,html[data-theme="dark"] .wbs-health-status.running{color:#b9dcff;background:rgba(77,163,255,.22)}html.cb-dark .wbs-health-status.blocked,html[data-theme="dark"] .wbs-health-status.blocked{color:#ffd58d;background:rgba(255,176,58,.24)}html.cb-dark .wbs-health-status.error,html[data-theme="dark"] .wbs-health-status.error{color:#ffb3b3;background:rgba(239,98,98,.25)}html.cb-dark .wbs-health-status.suspected,html[data-theme="dark"] .wbs-health-status.suspected{color:#ffc18d;background:rgba(240,138,60,.24)}',
@@ -22447,6 +22504,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-about-name{font-size:18px;font-weight:700;letter-spacing:.3px;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-about-tag{font-size:12.5px;color:var(--wb-icon-tertiary,#888);text-align:center;line-height:1.5}',
     '.wbs-about-badge{font-size:11px;font-weight:600;color:var(--wb-button-primary-bg,#1f1f1f);background:rgba(0,0,0,.05);border:1px solid rgba(0,0,0,.08);padding:3px 10px;border-radius:999px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}',
+    '.wbs-about-host{font-size:11px;line-height:1.55;text-align:left;margin-top:2px;padding:6px 9px;border-radius:8px;border:1px solid rgba(245,158,11,.5);background:rgba(255,176,32,.12);color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-about-host.unsupported{border-color:rgba(239,68,68,.55);background:rgba(239,98,98,.1)}',
     '.wbs-about-desc{font-size:11.5px;line-height:1.6;color:var(--wb-icon-tertiary,#777);text-align:center;padding:2px 6px 0}',
     '.wbs-about-desc b{color:var(--wb-color-text-primary,#1f1f1f);font-weight:600}',
     '.wbs-about-name-row{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}',
