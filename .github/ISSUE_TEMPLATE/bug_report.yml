@@ -13,7 +13,7 @@ body:
     attributes:
       label: keepWork 版本
       description: 面板「关于」页里的版本号与构建号
-      placeholder: 例如 1.3.0 / release-1.3.0-repo-ready
+      placeholder: 形如 x.y.z / release-x.y.z-（见面板「关于」页，别手抄错）
     validations:
       required: true
 

@@ -16,13 +16,14 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 2. **改任何东西都要升版本号**（`node tools/bump-version.js x.y.z`）。
    `scripts/daemon.js` 的 `DAEMON_VERSION` 是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（88 项不变量）、`node tools/run-tests.js`（27 套回归）。
+   `node tools/verify-sources.js`（88 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（27 套回归）。
 
 ## 常用命令
 
 ```bash
-npm run check      # 语法 + 版本号 + 源码不变量
-npm test           # 27 套回归（约 4 秒）
+npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
+npm test           # 27 套回归（约 7 秒）
 npm run ci         # 上面两个都跑
 
 node tools/bump-version.js <new-version>        # 升版本（同步 4 个文件）
