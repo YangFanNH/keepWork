@@ -23,7 +23,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
-npm test           # 27 套回归（约 7 秒）
+npm test           # 27 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 node tools/bump-version.js <new-version>        # 升版本（同步 4 个文件）
