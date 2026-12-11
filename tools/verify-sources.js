@@ -693,6 +693,14 @@ const RULES = [
     why: '原生栏只在 5 轮以上挂载；没有备用时短会话完全没有右侧导航，有开关时又容易出现双栏',
   },
   {
+    id: 'inject-nav-brand-color',
+    file: 'inject.js',
+    needle: '--wbs-nav-accent',
+    min: 2,
+    title: 'keepWork 右侧栏用品牌蓝，与 WorkBuddy 原生中性色区分',
+    why: '两栏视觉相同，用户分不清当前看到的是原生栏还是 keepWork 备用栏',
+  },
+  {
     id: 'inject-fab-brand-icon',
     file: 'inject.js',
     needle: 'wbs-fab-logo',

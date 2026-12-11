@@ -5358,11 +5358,60 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     /* ———— 会话模块（session）：暂存提示词、会话消息索引 & 快捷短语 ————
      * 暂存提示词/快捷短语由 daemon 持久化。右侧对话栏不再提供开关：
-     * WorkBuddy 自带的 conversation-history-navigation 出现时优先用原生的，
-     * 不出现（少于 5 轮、窗口偏窄）时由 keepWork 的消息索引在同样位置接管。 */
-    var nativeHistoryNavPresent = null;
+     * WorkBuddy 自带的 conversation-history-navigation 出现时优先用原生的；
+     * 默认先收起 keepWork 索引，等一个宽限期确认原生确实不出现后再补位，
+     * 避免页面刚加载/切会话时两条栏同时闪一下。 */
+    var nativeHistoryNavPresent = false;
+    var fallbackVisible = false;
+    var fallbackTimer = null;
+    var FALLBACK_GRACE_MS = 4500;
     function messageNavOn() {
-      return !nativeHistoryNavPresent;
+      return fallbackVisible;
+    }
+    var nativeNavObserver = null;
+    function stopNativeNavObserver() {
+      if (!nativeNavObserver) return;
+      nativeNavObserver.disconnect();
+      nativeNavObserver = null;
+    }
+    // 备用栏可见时盯住 body 的新增节点：原生栏一挂载就同步收起 keepWork 索引，
+    // MutationObserver 在绘制前执行，避免两条栏同帧出现。
+    function startNativeNavObserver() {
+      if (nativeNavObserver || typeof MutationObserver !== 'function' || !document.body) return;
+      nativeNavObserver = new MutationObserver(function () {
+        if (!fallbackVisible || !hasNativeHistoryNavigation()) return;
+        nativeHistoryNavPresent = true;
+        if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+        setFallbackVisible(false);
+        try { console.log('[WBS] 检测到 WorkBuddy 原生右侧栏，已收起 keepWork 备用栏'); } catch (_) {}
+      });
+      nativeNavObserver.observe(document.body, { childList: true, subtree: true });
+    }
+    registerDisposer(stopNativeNavObserver);
+    function setFallbackVisible(next) {
+      if (fallbackVisible === next) {
+        if (next) startNativeNavObserver();
+        return;
+      }
+      fallbackVisible = next;
+      if (next) startNativeNavObserver();
+      else stopNativeNavObserver();
+      if (messageNavigation) messageNavigation.setEnabled(next);
+    }
+    function restartFallbackClock() {
+      if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+      setFallbackVisible(false);
+      if (nativeHistoryNavPresent) return;
+      fallbackTimer = setBuildTimeout(function () {
+        fallbackTimer = null;
+        if (nativeHistoryNavPresent) return;
+        if (hasNativeHistoryNavigation()) {
+          nativeHistoryNavPresent = true;
+          setFallbackVisible(false);
+          return;
+        }
+        setFallbackVisible(true);
+      }, FALLBACK_GRACE_MS);
     }
     // 会话用量开关使用 renderer localStorage，默认开启，不依赖 daemon 状态。
     var FORK_ENABLED_KEY = 'keepwork.session.forkEnabled';
@@ -6070,7 +6119,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     // 会话消息导航：完整索引来自 controller.messageStore，DOM 仅用于判断当前可见位置。
-    function createMessageNavigation() {
+    function createMessageNavigation(options) {
+      options = options || {};
       var surface = null;
       var adapter = null;
       var messageStore = null;
@@ -6099,6 +6149,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var renderedSignature = '';
       var lastMessages = null;
       var lastVersion = null;
+      var lastConversationId = null;
       var hidden = true;
       var disposed = false;
       var syncRetryCount = 0;
@@ -6530,8 +6581,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         adapter = null;
         lastMessages = null;
         lastVersion = null;
+        lastConversationId = null;
         turns = [];
         renderedSignature = '';
+      }
+
+      function noteConversation(state) {
+        var id = state && state.conversationId != null ? String(state.conversationId) : '';
+        if (!id) return;
+        if (lastConversationId === null) { lastConversationId = id; return; }
+        if (id === lastConversationId) return;
+        lastConversationId = id;
+        if (options.onConversationChanged) options.onConversationChanged();
       }
 
       function bindAdapter(nextAdapter) {
@@ -6544,10 +6605,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         messageStore = nextStore || null;
         if (!messageStore) return;
         unsubscribeStore = messageStore.subscribe(function (state, previousState) {
+          noteConversation(state);
           if (previousState && state && state.messages === previousState.messages &&
               state.version === previousState.version) return;
           refreshFromStore(state);
         });
+        noteConversation(messageStore.getState());
         refreshFromStore(messageStore.getState());
       }
 
@@ -6953,23 +7016,34 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return { sync: sync, setEnabled: setEnabled, updateLayout: position };
     }
     // 宿主只在「5 轮以上 + 窗口足够宽」时才挂载 conversation-history-navigation，
-    // 且可能在新会话里晚于注入出现。优先用原生栏；原生不出现时 keepWork 的索引
-    // 在同样的右侧位置接管。没有开关，探测结果直接决定谁显示。
+    // 且可能在新会话里晚于注入出现。默认先不显示 keepWork 索引，等 4.5 秒确认
+    // 原生栏确实没出现再补位；原生栏一旦出现立即收起 keepWork 索引，保证不双栏。
     function hasNativeHistoryNavigation() {
       var node = document.querySelector('.conversation-history-navigation');
       return !!(node && node.getBoundingClientRect().width > 0);
     }
     nativeHistoryNavPresent = hasNativeHistoryNavigation();
-    var messageNavigation = createMessageNavigation();
+    var messageNavigation = createMessageNavigation({
+      // 切会话：先收起备用栏并重新计时，避免上一会话的栏跨会话闪现。
+      // 用 0ms 延后，避免在 store 通知栈里 unsubscribe 自己。
+      onConversationChanged: function () { setBuildTimeout(restartFallbackClock, 0); },
+    });
+    if (nativeHistoryNavPresent) setFallbackVisible(false);
+    else restartFallbackClock();
     setBuildInterval(function () {
       var present = hasNativeHistoryNavigation();
       if (present === nativeHistoryNavPresent) return;
       nativeHistoryNavPresent = present;
-      if (messageNavigation) messageNavigation.setEnabled(messageNavOn());
+      if (present) {
+        if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+        setFallbackVisible(false);
+      } else {
+        restartFallbackClock();
+      }
       try {
-        console.log('[WBS] 右侧对话栏切换为' + (present ? ' WorkBuddy 自带' : ' keepWork 备用'));
+        console.log('[WBS] 右侧对话栏切换为' + (present ? ' WorkBuddy 自带' : ' 等待 keepWork 备用'));
       } catch (_) {}
-    }, 1000);
+    }, 500);
     var forkBusy = false;
     var forkSyncTimer = null;
     var forkTooltip = el('span', 'wbs-telemetry-tooltip wbs-fork-tooltip');
@@ -21503,15 +21577,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fork-button:disabled{opacity:.45;cursor:default}',
     'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
     'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
-    '.wbs-message-nav-root{position:fixed;width:40px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-message-nav-root{--wbs-nav-accent:#4c8dff;--wbs-nav-accent-strong:#1e3fa8;position:fixed;width:40px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-message-nav-rail{display:flex;width:40px;height:100%;box-sizing:border-box;flex-direction:column;align-items:flex-end;justify-content:flex-start;gap:0;overflow:hidden;padding:6px 6px 6px 0;border:0;border-radius:10px;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:auto;touch-action:none;cursor:pointer;scrollbar-width:none;transition:background-color .18s ease,box-shadow .18s ease}',
-    '.wbs-message-nav-rail:hover,.wbs-message-nav-rail:focus-within{background:color-mix(in srgb,var(--wb-bg-popover,#fff) 42%,transparent);box-shadow:0 5px 18px rgba(24,28,36,.10);backdrop-filter:blur(14px) saturate(1.12);-webkit-backdrop-filter:blur(14px) saturate(1.12)}',
+    '.wbs-message-nav-rail:hover,.wbs-message-nav-rail:focus-within{background:color-mix(in srgb,#4c8dff 10%,transparent);box-shadow:0 5px 18px rgba(30,63,168,.14);backdrop-filter:blur(14px) saturate(1.12);-webkit-backdrop-filter:blur(14px) saturate(1.12)}',
     '.wbs-message-nav-rail::-webkit-scrollbar{display:none}',
-    '.wbs-message-nav-marker{display:flex;width:40px;height:var(--wbs-message-nav-marker-height,12px);min-height:var(--wbs-message-nav-marker-height,12px);box-sizing:border-box;flex:0 0 var(--wbs-message-nav-marker-height,12px);align-items:center;justify-content:flex-end;padding:0 6px 0 0;border:0;border-radius:4px;background:transparent;color:var(--wb-color-text-secondary,#72757d);cursor:pointer;outline:none;transition:color .15s ease}',
+    '.wbs-message-nav-marker{display:flex;width:40px;height:var(--wbs-message-nav-marker-height,12px);min-height:var(--wbs-message-nav-marker-height,12px);box-sizing:border-box;flex:0 0 var(--wbs-message-nav-marker-height,12px);align-items:center;justify-content:flex-end;padding:0 6px 0 0;border:0;border-radius:4px;background:transparent;color:var(--wbs-nav-accent,#4c8dff);cursor:pointer;outline:none;transition:color .15s ease}',
     '.wbs-message-nav-marker:focus-visible{box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-accent-blue,#4f86ff) 62%,transparent)}',
-    '.wbs-message-nav-dot{display:block;width:14px;height:2px;border-radius:1px;background:currentColor;opacity:.38;transition:width .16s ease,opacity .16s ease}',
-    '.wbs-message-nav-marker:hover .wbs-message-nav-dot,.wbs-message-nav-marker.is-active .wbs-message-nav-dot{width:24px;opacity:1}',
-    '.wbs-message-nav-tooltip{position:fixed;max-height:min(400px,80vh);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;padding:6px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.14));border-radius:12px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 92%,transparent);color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 12px 34px rgba(20,24,32,.18),inset 0 1px 0 rgba(255,255,255,.38);backdrop-filter:blur(22px) saturate(1.24);-webkit-backdrop-filter:blur(22px) saturate(1.24);pointer-events:auto;opacity:0;transform:translateX(4px);transition:opacity .16s ease,transform .16s ease}',
+    '.wbs-message-nav-dot{display:block;width:14px;height:2px;border-radius:1px;background:currentColor;opacity:.46;transition:width .16s ease,opacity .16s ease}',
+    '.wbs-message-nav-marker:hover .wbs-message-nav-dot,.wbs-message-nav-marker.is-active .wbs-message-nav-dot{width:24px;opacity:1;background:linear-gradient(90deg,#4c8dff,#1e3fa8)}',
+    '.wbs-message-nav-tooltip{position:fixed;max-height:min(400px,80vh);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;padding:6px;border:1px solid color-mix(in srgb,#4c8dff 34%,var(--wb-border-subtle,rgba(20,24,32,.14)));border-top:2px solid #4c8dff;border-radius:12px;background:color-mix(in srgb,#4c8dff 4%,color-mix(in srgb,var(--wb-bg-popover,#fff) 92%,transparent));color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 12px 34px rgba(30,63,168,.2),inset 0 1px 0 rgba(255,255,255,.38);backdrop-filter:blur(22px) saturate(1.24);-webkit-backdrop-filter:blur(22px) saturate(1.24);pointer-events:auto;opacity:0;transform:translateX(4px);transition:opacity .16s ease,transform .16s ease}',
     '.wbs-message-nav-tooltip.is-visible{opacity:1;transform:none}.wbs-message-nav-tooltip[hidden]{display:none}',
     '.wbs-message-nav-tooltip::-webkit-scrollbar{width:6px}.wbs-message-nav-tooltip::-webkit-scrollbar-track,.wbs-message-nav-tooltip::-webkit-scrollbar-thumb{background:transparent}.wbs-message-nav-tooltip::-webkit-scrollbar-thumb{border-radius:6px}.wbs-message-nav-tooltip.is-scrolling{scrollbar-color:var(--wb-icon-secondary,#72757d) transparent}.wbs-message-nav-tooltip.is-scrolling::-webkit-scrollbar-thumb{background:var(--wb-icon-secondary,#72757d)}',
     '.wbs-message-nav-list{padding:2px}.wbs-message-nav-detail{display:none!important;user-select:text;-webkit-user-select:text}',
@@ -21519,7 +21593,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 固定高度会在行中间裁出半行文字（2 倍缩放下很明显），所以不要写死 height。
     '.wbs-message-nav-row{display:block;width:100%;min-height:36px;box-sizing:border-box;padding:6px 9px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12.5px;line-height:18px;text-align:left;overflow:hidden;cursor:pointer}',
     '.wbs-message-nav-row-text{display:-webkit-box;overflow:hidden;text-overflow:ellipsis;white-space:normal;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:18px}',
-    '.wbs-message-nav-row:hover,.wbs-message-nav-row.is-preview,.wbs-message-nav-row:focus-visible,.wbs-message-nav-row[aria-current="true"]{background:var(--wb-bg-hover,rgba(0,0,0,.06));border-color:var(--wb-border-subtle,rgba(20,24,32,.14))}.wbs-message-nav-row:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:-2px}',
+    '.wbs-message-nav-row:hover,.wbs-message-nav-row.is-preview,.wbs-message-nav-row:focus-visible,.wbs-message-nav-row[aria-current="true"]{background:color-mix(in srgb,#4c8dff 10%,transparent);border-color:color-mix(in srgb,#4c8dff 28%,transparent)}.wbs-message-nav-row[aria-current="true"]{box-shadow:inset 2px 0 0 #4c8dff}.wbs-message-nav-row:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:-2px}',
     '.wbs-message-nav-role{display:table;margin-bottom:4px;padding:1px 5px;border:1px solid var(--wb-border-subtle);border-radius:4px;background:var(--wb-bg-secondary);color:var(--wb-color-text-secondary);font-size:10px;font-weight:600;line-height:1.4;white-space:nowrap}',
     '.wbs-message-nav-answer{margin-top:8px;padding-top:8px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.12))}',
     '.wbs-message-nav-prompt{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;word-break:break-word;letter-spacing:0}',
@@ -21539,6 +21613,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     'html.cb-dark .wbs-message-nav-rail,html[data-theme="dark"] .wbs-message-nav-rail,body[data-vscode-theme-name*="dark" i] .wbs-message-nav-rail{background:color-mix(in srgb,var(--wb-bg-popover,#202126) 14%,transparent);border-color:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}',
     'html.cb-dark .wbs-message-nav-rail:hover,html.cb-dark .wbs-message-nav-rail:focus-within,html[data-theme="dark"] .wbs-message-nav-rail:hover,html[data-theme="dark"] .wbs-message-nav-rail:focus-within,body[data-vscode-theme-name*="dark" i] .wbs-message-nav-rail:hover,body[data-vscode-theme-name*="dark" i] .wbs-message-nav-rail:focus-within{background:color-mix(in srgb,var(--wb-bg-popover,#202126) 44%,transparent);border-color:var(--wb-border-subtle,rgba(255,255,255,.12));box-shadow:0 6px 20px rgba(0,0,0,.28);backdrop-filter:blur(14px) saturate(1.12);-webkit-backdrop-filter:blur(14px) saturate(1.12)}',
     'html.cb-dark .wbs-message-nav-tooltip,html[data-theme="dark"] .wbs-message-nav-tooltip,body[data-vscode-theme-name*="dark" i] .wbs-message-nav-tooltip{background:color-mix(in srgb,var(--wb-bg-popover,#202126) 70%,transparent);border-color:var(--wb-border-subtle,rgba(255,255,255,.14));color:var(--wb-color-text-primary,#f2f3f5);box-shadow:0 14px 38px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08)}',
+    /* 深色/毛玻璃主题下保留 keepWork 蓝色顶边，和系统的中性色栏区分。 */
+    'html.cb-dark .wbs-message-nav-tooltip,html[data-theme="dark"] .wbs-message-nav-tooltip,html[data-wbs-theme-id="nebula"] .wbs-message-nav-tooltip,body[data-vscode-theme-name*="dark" i] .wbs-message-nav-tooltip{border-top-color:#4c8dff}',
     // 毛玻璃主题下移出即隐藏底色与模糊，鼠标点击留下的焦点不会让背景常驻。
     'html[data-wbs-theme-id="nebula"] .wbs-message-nav-rail:not(:hover){background:transparent;border-color:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}',
     'html[data-wbs-theme-id="nebula"] .wbs-message-nav-marker{background:transparent;border-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}',

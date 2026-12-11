@@ -32,16 +32,23 @@ try {
   check('不再提供宿主右侧对话栏开关',
     !inject.includes('nativeHistoryNavEnabled') && !inject.includes('wbs-sess-native-nav'));
   check('原生栏出现时 keepWork 索引让位',
-    /function messageNavOn\(\)\s*\{\s*return !nativeHistoryNavPresent;\s*\}/.test(inject));
+    /function messageNavOn\(\)\s*\{\s*return fallbackVisible;\s*\}/.test(inject));
+  check('默认先隐藏，宽限期后才补位',
+    inject.includes('FALLBACK_GRACE_MS') && inject.includes('restartFallbackClock'));
+  check('原生栏挂载时同帧收起备用栏',
+    inject.includes('MutationObserver') && inject.includes('已收起 keepWork 备用栏'));
   check('探测原生栏是否真的挂载',
     inject.includes("document.querySelector('.conversation-history-navigation')") &&
     inject.includes('getBoundingClientRect().width > 0'));
   check('原生栏变化时切换 keepWork 备用栏',
-    /nativeHistoryNavPresent = present;[\s\S]{0,300}messageNavigation\.setEnabled\(messageNavOn\(\)\)/.test(inject));
+    /nativeHistoryNavPresent = present;[\s\S]{0,400}(setFallbackVisible\(false\)|restartFallbackClock\(\))/.test(inject));
   check('keepWork 索引贴会话区右边缘',
     inject.includes('rightEdge - NAV_RAIL_WIDTH - 12') && inject.includes('var NAV_RAIL_WIDTH = 40'));
   check('浮层从右侧栏向左展开',
     inject.includes('rootRect.left - gap - listWidth'));
+  check('keepWork 栏用品牌蓝与系统栏区分',
+    inject.includes('--wbs-nav-accent:#4c8dff') &&
+    inject.includes('border-top:2px solid #4c8dff'));
   check('索引条不再隐藏 WorkBuddy 原生栏',
     !inject.includes('html[data-wbs-hide-native-history-nav]'));
 

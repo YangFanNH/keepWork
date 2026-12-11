@@ -17,7 +17,7 @@ pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
 cp    output/keepWork.exe .
 
 git config core.hooksPath tools/hooks     # 启用 pre-commit（克隆后必须做一次）
-node tools/verify-sources.js              # 应输出「全部 87 项通过」
+node tools/verify-sources.js              # 应输出「全部 88 项通过」
 ```
 
 ## 代码地图
@@ -38,7 +38,7 @@ node tools/verify-sources.js              # 应输出「全部 87 项通过」
 
 ```bash
 # 1. 起点干净
-npm run check          # 语法 + 版本号 + 87 项不变量
+npm run check          # 语法 + 版本号 + 88 项不变量
 npm test               # 27 套回归
 
 # 2. 改代码（直接改 scripts/*.js，没有 patch 层）
