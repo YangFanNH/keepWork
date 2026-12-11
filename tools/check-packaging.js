@@ -42,6 +42,11 @@ function readLocalRequires(file) {
   const re = /require\(\s*['"]\.\/([A-Za-z0-9._-]+(?:\.js|\.json)?)['"]\s*\)/g;
   let m;
   while ((m = re.exec(src))) out.push(m[1]);
+  // 注入脚本走的是 readFileSync(path.join(__dirname, 'x.js'))，不是 require ——
+  // 只看 require 会漏掉整条注入链（inject.js / workbuddy-compat.js / host-compat.js …），
+  // 于是「新增一个注入模块但忘了写进 mac 清单」这类问题查不出来（2026-12-11 实测踩到）。
+  const injectedRe = /readFileSync\(\s*path\.join\(\s*__dirname\s*,\s*'([A-Za-z0-9._-]+\.js)'\s*\)/g;
+  while ((m = injectedRe.exec(src))) out.push(m[1]);
   return out;
 }
 
