@@ -1222,6 +1222,18 @@ function normalizeAutoContinueError(error) {
 
 // Cap statistics have their own read-only subscription. Auto-continue may be
 // disabled or detach a finished reply before its terminal error arrives.
+// 会话 store 里的模型字段有两种形态（字符串 id，或 {id,name} 对象），
+// 直接 String() 会得到 "[object Object]" 并被当成模型 id 记进库，所以统一收口。
+function modelIdFromSessionState(state) {
+  var value = state && state.model;
+  if (typeof value === 'string' && value) return value.slice(0, 160);
+  if (value && typeof value === 'object') {
+    var nested = value.id || value.slug || value.name;
+    if (nested) return String(nested).slice(0, 160);
+  }
+  return String((state && state.modelId) || '').slice(0, 160);
+}
+
 function createModelRateLimitObserver(options) {
   var bindings = new Map();
   var alive = true;
@@ -1229,11 +1241,13 @@ function createModelRateLimitObserver(options) {
     if (!alive) return;
     try {
       var state = controller.sessionStore.getState() || {};
+      var limitedNow = false;
       [state.error, state.warning].forEach(function (error) {
         var normalized = normalizeAutoContinueError(error);
         if (!normalized || (normalized.code !== 6004 && normalized.code !== 6000)) return;
-        var modelId = normalized.requestModelId || String(state.model || state.modelId || '');
+        var modelId = normalized.requestModelId || modelIdFromSessionState(state);
         if (!modelId) return;
+        limitedNow = true;
         binding.latest = {
           conversationId: String(controller.conversationId || ''),
           assistantId: String(error.requestId || ''),
@@ -1245,6 +1259,14 @@ function createModelRateLimitObserver(options) {
           errorResetAt: normalized.resetAt,
         };
       });
+      // 正向证据：这一轮既没有限制错误、又确实在跑（会话处于运行中）→ 模型正被服务，
+      // 之前那条限制已经不成立。真限流时 error 会先落进 store，之后写入的记录观察
+      // 时间更新，不会被这次清除带走（daemon 侧按 observed_at 比较）。
+      if (!limitedNow && typeof options.recordHealthy === 'function') {
+        var busy = !!(state.isBusy || state.isRunActive || state.isTurnActive || state.isSending || state.isPending);
+        var runningModel = modelIdFromSessionState(state);
+        if (busy && runningModel) options.recordHealthy({ modelId: runningModel, at: Date.now() });
+      }
       // Keep the sanitized cap after WorkBuddy clears a transient error, so a
       // temporary local API failure can retry on the next discovery heartbeat.
       if (binding.latest) options.record(binding.latest);
@@ -17133,6 +17155,33 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
 
+    // 「我们已经能用这个模型了」是比错误文本更强的证据：同一账号、同一模型正在
+    // 出 token，说明那条「频率限制/用量限制」早就不成立。实测就是这样：05:06:42
+    // 记下一条 6004「解封 22:17:33」，同一账号 18 秒后就成功用了同一个模型，
+    // 但标识会一直挂到解封时间（8 小时）。
+    var acHealthyReported = Object.create(null);
+    var AC_HEALTHY_REPORT_MS = 60000;
+    function acRecordHealthyModel(snapshot) {
+      if (!snapshot || !snapshot.modelId) return;
+      var modelId = String(snapshot.modelId).slice(0, 160);
+      var at = Number(snapshot.at) || Date.now();
+      // 订阅回调很密（每个 token 都可能触发），同一模型 60s 内只报一次。
+      if (at - (acHealthyReported[modelId] || 0) < AC_HEALTHY_REPORT_MS) return;
+      acHealthyReported[modelId] = at;
+      acReportingUid().then(function (uid) {
+        return api('/api/model-rate-limit/healthy', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ uid: uid, modelId: modelId, at: at }),
+        }).then(function (result) {
+          // 真的清掉了才需要刷新账号卡：面板开着时标识要立刻消失。
+          if (result && result.cleared) {
+            try { window.dispatchEvent(new Event('keepwork:accounts-updated')); } catch (_) {}
+          }
+        });
+      }).catch(function () { delete acHealthyReported[modelId]; });
+    }
+
     function acRecordModelRateLimit(snapshot) {
       if (!snapshot) return;
       var code = Number(snapshot.errorCode);
@@ -21568,6 +21617,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           ? WBS_COMPAT.findConversationControllers(document) : [];
       },
       record: acRecordModelRateLimit,
+      recordHealthy: acRecordHealthyModel,
       setInterval: setBuildInterval,
       clearInterval: function (timer) { clearInterval(timer); },
     });

@@ -485,6 +485,14 @@ const RULES = [
     why: '跨账号「重复上报」判定会吞掉第二个账号的标识；更早的解封时间覆盖会把真正限制时间缩短',
   },
   {
+    id: 'inject-rate-limit-healthy-clear',
+    file: 'inject.js',
+    needle: 'function acRecordHealthyModel',
+    min: 1,
+    title: '同一模型跑通了就清掉旧限制标识（正向证据）',
+    why: '一次瞬时 6004 会被记成「解封 8 小时后」，可用户 18 秒后就成功用了同一模型，标识却一直挂着',
+  },
+  {
     id: 'daemon-task-flag-align',
     file: 'daemon.js',
     needle: 'async function alignSessionTaskFlags',

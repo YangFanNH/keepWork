@@ -100,6 +100,43 @@ const MODEL = 'deepseek-v4.1-flash';
     }
   }
 
+  console.log('场景 5：能用了就该消失（成功使用 = 限制已解除）');
+  {
+    check('渲染进程会上报「这一轮跑通了」', /function acRecordHealthyModel/.test(inject)
+      && /recordHealthy: acRecordHealthyModel/.test(inject)
+      && /if \(!limitedNow && typeof options\.recordHealthy === 'function'\)/.test(inject));
+    check('成功信号只在「在跑且没有限制错误」时发出',
+      /var busy = !!\(state\.isBusy \|\| state\.isRunActive \|\| state\.isTurnActive \|\| state\.isSending \|\| state\.isPending\)/.test(inject));
+    check('同一模型 60s 内只报一次（订阅回调很密）',
+      /AC_HEALTHY_REPORT_MS = 60000/.test(inject));
+    check('daemon 有正向清除接口', /'\/api\/model-rate-limit\/healthy'/.test(daemon));
+    check('清除只针对「观察时间更早」的记录（后到的错误不会被抹掉）',
+      /AND observed_at < \?/.test(store) && /observed_at < \?/.test(store));
+    check('按模型 id 或显示名都能匹配（大小写无关）',
+      /LOWER\(model_id\) = LOWER\(\?\) OR LOWER\(model_name\) = LOWER\(\?\)/.test(store));
+
+    const dbPath = path.join(os.tmpdir(), `wd-model-healthy-${process.pid}-${Date.now()}.db`);
+    const local = createCreditUsageStore({ dbPath, profileId: 'workbuddy-cn' });
+    const observed = Date.now() - 60000;
+    const reset = Date.now() + 8 * 3600e3;
+    await local.saveModelRateLimit({ uid: UID_A, modelId: MODEL, modelName: MODEL, resetAt: reset, observedAt: observed, source: 'renderer-error', reasonCode: 6004 });
+    const stale = await local.clearModelRateLimit({ uid: UID_A, modelId: MODEL, before: observed - 1000 });
+    check('成功信号早于记录时不清（不能凭旧成功抹掉新限制）', stale.cleared === 0, JSON.stringify(stale));
+    const fresh = await local.clearModelRateLimit({ uid: UID_A, modelId: MODEL, before: observed + 1000 });
+    check('成功信号晚于记录时清掉', fresh.cleared === 1, JSON.stringify(fresh));
+    const listed = await local.listModelRateLimits([UID_A], Date.now());
+    check('清掉后不再返回该模型', !(listed[UID_A] || []).length, JSON.stringify(listed));
+
+    // 显示名与 id 不一致也要能清（会话 store 里给的是显示名的情况）
+    await local.saveModelRateLimit({ uid: UID_B, modelId: MODEL, modelName: 'DeepSeek V4.1 Flash', resetAt: reset, observedAt: observed, source: 'renderer-error', reasonCode: 6004 });
+    const byName = await local.clearModelRateLimit({ uid: UID_B, modelId: 'deepseek v4.1 flash', before: observed + 1000 });
+    check('按显示名（大小写不同）也能清', byName.cleared === 1, JSON.stringify(byName));
+
+    for (const suffix of ['', '-wal', '-shm']) {
+      try { fs.unlinkSync(dbPath + suffix); } catch (_) {}
+    }
+  }
+
   console.log('');
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   process.exit(fail ? 1 : 0);

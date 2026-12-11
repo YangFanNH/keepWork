@@ -558,8 +558,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '2.4.2';
-const DAEMON_BUILD_ID = 'release-2.4.2-public-repo';
+const DAEMON_VERSION = '2.4.3';
+const DAEMON_BUILD_ID = 'release-2.4.3-public-repo';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -12668,6 +12668,33 @@ function handleApi(req, res) {
       } catch (error) {
         log('[model-rate-limit] WARN 写入失败: storage-error');
         return json(res, 400, { ok: false, error: error.message });
+      }
+    });
+  }
+
+  // 正向证据：客户端在同一账号、同一模型上跑通了一轮（有 token 在流），
+  // 这条限制就已经不成立。只清「观察时间早于这次成功」的记录：
+  // 后到的错误时间戳更新，仍会照常写入，不会被这次清除抹掉。
+  if (req.method === 'POST' && p === '/api/model-rate-limit/healthy') {
+    return readBody(req).then(async (body) => {
+      try {
+        const uid = String(body && body.uid || '').trim();
+        const modelId = String(body && body.modelId || '').trim();
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
+        if (!/^[^\x00-\x1F\x7F]{1,160}$/.test(modelId)) return json(res, 400, { ok: false, error: '模型 ID 无效' });
+        const at = body && body.at === null ? null : Number(body && body.at);
+        const now = Date.now();
+        if (!Number.isSafeInteger(at) || at < now - 3600e3 || at > now + 60e3) {
+          return json(res, 400, { ok: false, error: '成功观察时间无效' });
+        }
+        const result = await CREDIT_USAGE_STORE.clearModelRateLimit({ uid, modelId, before: at });
+        if (result && result.cleared !== 0) {
+          log('[model-rate-limit] 已按成功使用清除记录: model=' + modelId + ' cleared=' + String(result.cleared));
+        }
+        return json(res, 200, { ok: true, cleared: result ? result.cleared : null });
+      } catch (error) {
+        log('[model-rate-limit] WARN 清除失败: ' + redactDiagnosticText(error && error.message || error, 200));
+        return json(res, 400, { ok: false, error: '模型限制清除失败' });
       }
     });
   }

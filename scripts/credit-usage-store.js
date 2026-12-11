@@ -406,6 +406,24 @@ function createCreditUsageStore(options = {}) {
     return { saved: true };
   }
 
+  // 正向证据清除：客户端在同一账号、同一模型上已经跑成功（有 token 在流），
+  // 说明那条限制早已不成立。只清「观察时间早于这次成功」的记录，后到的错误照常写入
+  // —— 否则「先清后写」的顺序会把刚发生的限制抹掉。
+  async function clearModelRateLimit({ uid, modelId, before }) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const id = validIdentity(modelId, 'model id');
+    const timestamp = Number(before);
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new Error('清除时间无效');
+    const result = await db.run(
+      `DELETE FROM model_rate_limit_records
+       WHERE profile_id = ? AND uid = ? AND observed_at < ?
+         AND (LOWER(model_id) = LOWER(?) OR LOWER(model_name) = LOWER(?))`,
+      [profileId, accountUid, timestamp, id, id]
+    );
+    return { cleared: result && result.changes == null ? null : Number(result.changes) };
+  }
+
   async function listModelRateLimits(uids, now) {
     await initialize();
     const accountUids = Array.from(new Set((Array.isArray(uids) ? uids : []).map((uid) => validIdentity(uid, 'uid'))));
@@ -452,6 +470,7 @@ function createCreditUsageStore(options = {}) {
     saveHistoryUsage,
     saveDailyCheckin,
     saveModelRateLimit,
+    clearModelRateLimit,
     listModelRateLimits,
   };
 }
