@@ -746,6 +746,14 @@ func matchingWorkBuddyProcessesForTarget(profile string, target workBuddyTarget)
 	if len(target.ProcessNames) > 0 {
 		expectedNames = target.ProcessNames
 	}
+	versionedAppName := versionedWorkBuddyAppName(target.Binary)
+	if target.Binary == "" {
+		// 没有配置 target 时只能按 profile 的主程序名推导；5.13+ 的真实进程
+		// 是 <名字>-app.exe，不能只认 stub。
+		if app := versionedWorkBuddyAppName(workBuddyImage(profile)); app != "" {
+			expectedNames = append(expectedNames, app)
+		}
+	}
 	matched := make([]processRecord, 0)
 	for _, record := range records {
 		nameMatches := false
@@ -755,15 +763,80 @@ func matchingWorkBuddyProcessesForTarget(profile string, target workBuddyTarget)
 				break
 			}
 		}
-		pathMatches := target.Binary == "" || (record.Path != "" &&
-			samePath(filepath.Dir(record.Path), filepath.Dir(target.Binary)) &&
-			strings.EqualFold(filepath.Base(record.Path), record.Name))
+		if versionedAppName != "" && strings.EqualFold(record.Name, versionedAppName) {
+			nameMatches = true
+		}
+		pathMatches := target.Binary == ""
+		if target.Binary != "" {
+			// 安装根的 stub 与 versions/<ver>/<名字>-app.exe 都属于同一安装；
+			// 其他安装目录（含另一个 WorkBuddy 副本）保持不匹配，避免误杀。
+			pathMatches = workBuddyInstallRoot(target.Binary, record.Path) != "" &&
+				strings.EqualFold(filepath.Base(record.Path), record.Name)
+		}
 		identityMatches := target.Binary != "" || codeBuddyBinaryMatches(profile, record.Path)
 		if nameMatches && pathMatches && identityMatches {
 			matched = append(matched, record)
 		}
 	}
 	return matched, nil
+}
+
+// WorkBuddy 5.13+：安装根的 WorkBuddy.exe 只是 stub，真正的 Electron 主程序是
+// versions/<版本>/WorkBuddy-app.exe。两个进程都视为同一安装。
+func versionedWorkBuddyAppName(binary string) string {
+	if strings.TrimSpace(binary) == "" || !strings.EqualFold(filepath.Ext(binary), ".exe") {
+		return ""
+	}
+	base := filepath.Base(binary)
+	return strings.TrimSuffix(base, filepath.Ext(base)) + "-app.exe"
+}
+
+// workBuddyInstallRoot 返回进程所属的安装根（stub 所在目录）。只接受两种形态：
+//  1. 与 stub 同目录的同名进程；
+//  2. <安装根>\versions\<版本>\<stub 同名>-app.exe。
+//
+// 其他路径一律返回空，调用方据此 fail-closed。
+func workBuddyInstallRoot(targetBinary, processPath string) string {
+	if strings.TrimSpace(processPath) == "" {
+		return ""
+	}
+	if strings.TrimSpace(targetBinary) == "" {
+		// 没有配置 target 时，用进程路径反推安装根：版本化 app 的上一级是
+		// versions\<版本>，再上一级才是安装根。
+		dir := filepath.Dir(processPath)
+		versionsDir := filepath.Dir(dir)
+		if strings.EqualFold(filepath.Base(versionsDir), "versions") &&
+			strings.HasSuffix(strings.ToLower(filepath.Base(processPath)), "-app.exe") {
+			return filepath.Dir(versionsDir)
+		}
+		return dir
+	}
+	installDir := filepath.Dir(targetBinary)
+	if samePath(filepath.Dir(processPath), installDir) {
+		return installDir
+	}
+	relative, err := filepath.Rel(installDir, processPath)
+	if err != nil || filepath.IsAbs(relative) || strings.HasPrefix(relative, "..") {
+		return ""
+	}
+	parts := strings.Split(relative, string(filepath.Separator))
+	if len(parts) != 3 || !strings.EqualFold(parts[0], "versions") {
+		return ""
+	}
+	appName := parts[2]
+	ext := filepath.Ext(appName)
+	if !strings.EqualFold(ext, ".exe") {
+		return ""
+	}
+	stem := strings.TrimSuffix(appName, ext)
+	if !strings.HasSuffix(strings.ToLower(stem), "-app") {
+		return ""
+	}
+	expectedStub := stem[:len(stem)-len("-app")] + ".exe"
+	if !strings.EqualFold(filepath.Base(targetBinary), expectedStub) {
+		return ""
+	}
+	return installDir
 }
 
 func matchingWorkBuddyProcesses(profile string) ([]processRecord, error) {
@@ -995,27 +1068,34 @@ func promptStopPreviousBrand(appDir, profile string) bool {
 	return true
 }
 
-func uniqueRunningWorkBuddyPath(profile string, matches []processRecord) (string, error) {
-	paths := make([]string, 0, len(matches))
+func uniqueWorkBuddyInstallRoot(profile string, target workBuddyTarget, matches []processRecord) (string, error) {
+	roots := make([]string, 0, len(matches))
 	for _, match := range matches {
 		if strings.TrimSpace(match.Path) == "" {
 			return "", fmt.Errorf("PID %d WorkBuddy executable path is unavailable", match.PID)
 		}
+		root := workBuddyInstallRoot(target.Binary, match.Path)
+		if root == "" {
+			return "", fmt.Errorf("PID %d WorkBuddy is outside the verified install root", match.PID)
+		}
 		found := false
-		for _, existing := range paths {
-			if samePath(existing, match.Path) {
+		for _, existing := range roots {
+			if samePath(existing, root) {
 				found = true
 				break
 			}
 		}
 		if !found {
-			paths = append(paths, match.Path)
+			roots = append(roots, root)
 		}
 	}
-	if len(paths) != 1 {
+	if len(roots) != 1 {
 		return "", fmt.Errorf("发现多个 %s 安装目录中的 WorkBuddy 进程，已拒绝批量结束", productName(profile))
 	}
-	return paths[0], nil
+	if target.Binary != "" && !samePath(roots[0], filepath.Dir(target.Binary)) {
+		return "", fmt.Errorf("WorkBuddy 进程不属于目标安装目录，已拒绝结束")
+	}
+	return roots[0], nil
 }
 
 func terminateWorkBuddyTarget(profile string, target workBuddyTarget) int {
@@ -1036,16 +1116,14 @@ func terminateWorkBuddyTarget(profile string, target workBuddyTarget) int {
 	if len(matches) == 0 {
 		return 0
 	}
-	expectedPath, err := uniqueRunningWorkBuddyPath(profile, matches)
-	if err != nil {
+	if _, err := uniqueWorkBuddyInstallRoot(profile, target, matches); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return exitIdentityMismatch
 	}
+	// 每个 PID 都按 CIM 快照里的真实路径再验证并结束：stub 在安装根，
+	// 版本化主程序在 versions/<ver>/，二者路径不同，不能共用一个 expectedPath。
 	for _, match := range matches {
-		if !samePath(match.Path, expectedPath) {
-			continue
-		}
-		if _, code, stopErr := terminateExactProcess(int(match.PID), expectedPath, "WorkBuddy"); stopErr != nil {
+		if _, code, stopErr := terminateExactProcess(int(match.PID), match.Path, "WorkBuddy"); stopErr != nil {
 			fmt.Fprintln(os.Stderr, stopErr)
 			return code
 		}

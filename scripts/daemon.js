@@ -558,8 +558,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '2.1.0';
-const DAEMON_BUILD_ID = 'release-2.1.0-no-hidden-tools';
+const DAEMON_VERSION = '2.2.0';
+const DAEMON_BUILD_ID = 'release-2.2.0-no-hidden-tools';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -2843,7 +2843,7 @@ function safeClientRunning() {
 function lightClientRunning() {
   try {
     if (IS_WIN) {
-      const names = [...PROFILE_BINARY_NAMES];
+      const names = [...PROFILE_QUERY_PROCESS_NAMES];
       let probed = false;
       for (const name of names) {
         const result = spawnSync('tasklist', ['/FI', `IMAGENAME eq ${name}`, '/NH', '/FO', 'CSV'], {
@@ -3092,9 +3092,17 @@ const PROFILE_BINARY_NAMES = new Set((
   PROFILE.binaryNames || (PROFILE.id === 'workbuddy-ai' ? ['workbuddyai.exe'] :
     PROFILE.id === 'workbuddy-cn' ? ['workbuddy.exe'] : ['codebuddy.exe'])
 ).map((name) => String(name).toLowerCase()));
+// WorkBuddy 5.13+ 的真实主程序是 versions/<ver>/<名字>-app.exe；只查 stub 会把
+// 正在运行的宿主当成“没启动”。查询集合包含 app 名，安装/启动仍只用 stub。
+const PROFILE_APP_PROCESS_NAMES = new Set(
+  PROFILE.kind === 'workbuddy'
+    ? [...PROFILE_BINARY_NAMES].map((name) => name.replace(/\.exe$/i, '-app.exe'))
+    : []
+);
+const PROFILE_QUERY_PROCESS_NAMES = new Set([...PROFILE_BINARY_NAMES, ...PROFILE_APP_PROCESS_NAMES]);
 
 function queryWindowsWorkBuddyProcesses() {
-  const names = [...PROFILE_BINARY_NAMES].map((name) => `\"${name}\"`).join(',');
+  const names = [...PROFILE_QUERY_PROCESS_NAMES].map((name) => `\"${name}\"`).join(',');
   const helper = path.join(__dirname, 'windows-process-boundary.ps1');
   const command = buildNativeProcessQuery(helper,
     `$names=@(${names}); Get-CimInstance Win32_Process -Filter (($names | ForEach-Object { "Name='$_'" }) -join ' OR ') -ErrorAction Stop | Where-Object { $names -contains $_.Name }`);
@@ -3123,7 +3131,9 @@ function resolveWorkBuddyBinary() {
   };
   const { execFileSync } = require('child_process');
   const psCmd = (cmd) => execFileSync('powershell', ['-NoProfile', '-Command', cmd], { encoding: 'utf8', timeout: 8000, windowsHide: true });
-  const runningBin = selectRunningProfileBinary(PROFILE_BINARY_NAMES, queryWindowsWorkBuddyProcesses());
+  const runningBin = selectRunningProfileBinary(
+    PROFILE_BINARY_NAMES, queryWindowsWorkBuddyProcesses(), fs.realpathSync.native, { allowVersionedApp: true }
+  );
   const configuredTarget = readWorkBuddyTarget({ dataDir: DATA_DIR, profileId: PROFILE.id });
   const configuredBin = tryFile(configuredTarget.binary);
   if (configuredTarget.configured && !configuredBin) {
@@ -3276,7 +3286,8 @@ function verifiedWindowsWorkBuddyProcesses(binary) {
   if (!binary) throw new Error('未找到 WorkBuddy 可执行文件，无法验证运行中的进程');
   const processes = queryWindowsWorkBuddyProcesses();
   const verified = filterVerifiedWindowsProcesses(
-    binary, processes, fs.realpathSync.native, PROFILE.customTarget ? PROFILE_BINARY_NAMES : null
+    binary, processes, fs.realpathSync.native, PROFILE.customTarget ? PROFILE_BINARY_NAMES : null,
+    { allowVersionedApp: true }
   );
   if (processes.length !== verified.length) {
     throw new Error('存在当前 profile 进程，但没有进程属于已验证安装目录；登录信息未修改');

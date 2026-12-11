@@ -8,6 +8,10 @@ const ALLOWED_WORKBUDDY_PROCESS_NAMES = new Set([
   'workbuddy.exe',
   'workbuddyai.exe',
   'codebuddy.exe',
+  // WorkBuddy 5.13+：安装根目录的 WorkBuddy.exe 只是 stub，真正的 Electron
+  // 主程序在 versions/<ver>/WorkBuddy-app.exe。两者都属于同一安装。
+  'workbuddy-app.exe',
+  'workbuddyai-app.exe',
 ]);
 
 function detectWindowsPrivilege(run = spawnSync) {
@@ -161,6 +165,38 @@ function sameWindowsFilePath(a, b) {
     path.win32.normalize(String(b)).toLowerCase();
 }
 
+// WorkBuddy 5.13+ 把真正的 Electron 主程序放进 versions/<版本>/<名字>-app.exe，
+// 安装根的 <名字>.exe 只负责拉起它。给定安装根（stub 路径）时，返回该 app 对应的
+// 安装根；不是同一安装下的版本化主程序则返回空串。用于把 app 进程归回安装目录，
+// 避免只认 stub 名称而漏掉正在运行的宿主。
+function workBuddyInstallRoot(expectedBinary, executablePath) {
+  const expected = path.win32.normalize(String(expectedBinary || ''));
+  const actual = path.win32.normalize(String(executablePath || ''));
+  if (!expected || !actual || !path.win32.isAbsolute(expected) || !path.win32.isAbsolute(actual)) return '';
+  const installDir = path.win32.dirname(expected);
+  if (sameWindowsPath(path.win32.dirname(actual), installDir)) return installDir;
+  const relative = path.win32.relative(installDir, actual);
+  if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return '';
+  const parts = relative.split(/[\\/]+/).filter(Boolean);
+  if (parts.length !== 3 || parts[0].toLowerCase() !== 'versions') return '';
+  const appName = parts[2];
+  const stem = appName.replace(/-app\.exe$/i, '');
+  if (stem === appName) return '';
+  // stub 名称必须和 app 名称对得上（WorkBuddy-app.exe ↔ WorkBuddy.exe）。
+  if (path.win32.basename(expected).toLowerCase() !== (stem + '.exe').toLowerCase()) return '';
+  return installDir;
+}
+
+function versionedWorkBuddyStubPath(executablePath) {
+  const executable = path.win32.normalize(String(executablePath || ''));
+  const versionDir = path.win32.dirname(executable);
+  const versionsDir = path.win32.dirname(versionDir);
+  if (path.win32.basename(versionsDir).toLowerCase() !== 'versions') return '';
+  const stubName = path.win32.basename(executable).replace(/-app\.exe$/i, '.exe');
+  if (stubName === path.win32.basename(executable)) return '';
+  return path.win32.join(path.win32.dirname(versionsDir), stubName);
+}
+
 function assertSameProcessIdentity(original, current) {
   const requirements = { requireCommandLine: true, requireCurrentOwner: true, requireNativeArguments: true };
   const before = validateProcessRecord(original, requirements);
@@ -177,13 +213,17 @@ function assertSameProcessIdentity(original, current) {
   return after;
 }
 
-function filterVerifiedWindowsProcesses(expectedBinary, processes, realpath = fs.realpathSync.native, allowedProcessNames = null) {
+function filterVerifiedWindowsProcesses(expectedBinary, processes, realpath = fs.realpathSync.native, allowedProcessNames = null, options = {}) {
   const expected = resolveWindowsExecutable(expectedBinary, realpath);
   const expectedDir = path.win32.dirname(expected);
   const expectedName = path.win32.basename(expected).toLowerCase();
   const allowedNames = allowedProcessNames
     ? new Set(Array.from(allowedProcessNames, (name) => String(name).toLowerCase()))
     : new Set([expectedName]);
+  if (options.allowVersionedApp) {
+    // 5.13+ 的版本化主程序与 stub 同名不同名：WorkBuddy.exe → WorkBuddy-app.exe。
+    allowedNames.add(expectedName.replace(/\.exe$/i, '-app.exe'));
+  }
   if (!allowedNames.has(expectedName) || Array.from(allowedNames).some((name) => !/^[^\\/:*?"<>|\0]+\.exe$/i.test(name)) ||
       (!allowedProcessNames && !ALLOWED_WORKBUDDY_PROCESS_NAMES.has(expectedName))) {
     throw new Error('Expected executable is not a WorkBuddy-family binary');
@@ -204,7 +244,12 @@ function filterVerifiedWindowsProcesses(expectedBinary, processes, realpath = fs
     if (path.win32.basename(executable).toLowerCase() !== name) {
       throw new Error(`Executable name does not match CIM Name for PID ${process.ProcessId}`);
     }
-    if (!sameWindowsPath(path.win32.dirname(executable), expectedDir)) continue;
+    const sameInstall = sameWindowsPath(path.win32.dirname(executable), expectedDir);
+    const versionedInstall = options.allowVersionedApp && workBuddyInstallRoot(expected, executable);
+    if (!sameInstall && !versionedInstall) continue;
+    // 版本化目录只接受 <安装根>\versions\<版本>\<同名>-app.exe；workBuddyInstallRoot
+    // 已校验目录层级与 stub 名称，这里再确认进程名确实是 app 名。
+    if (!sameInstall && name !== expectedName.replace(/\.exe$/i, '-app.exe')) continue;
     verified.push({ ...process, ExecutablePath: executable });
   }
   return verified;
@@ -215,13 +260,15 @@ function selectVerifiedProcessPids(expectedBinary, processes, realpath = fs.real
     .map((process) => process.ProcessId);
 }
 
-function selectRunningProfileBinary(profileNames, processes, realpath = fs.realpathSync.native) {
+function selectRunningProfileBinary(profileNames, processes, realpath = fs.realpathSync.native, options = {}) {
   const names = profileNames instanceof Set ? profileNames : new Set(profileNames || []);
   const binaries = new Map();
   for (const item of Array.isArray(processes) ? processes : []) {
     const process = validateProcessRecord(item);
     const name = process.Name.toLowerCase();
-    if (!names.has(name)) continue;
+    const isInstallName = names.has(name);
+    const isVersionedAppName = Boolean(options.allowVersionedApp) && /-app\.exe$/i.test(name);
+    if (!isInstallName && !isVersionedAppName) continue;
     let executable;
     try { executable = resolveWindowsExecutable(process.ExecutablePath, realpath); } catch (error) {
       if (error && error.code === 'ENOENT') continue;
@@ -230,7 +277,14 @@ function selectRunningProfileBinary(profileNames, processes, realpath = fs.realp
     if (path.win32.basename(executable).toLowerCase() !== name) {
       throw new Error(`Executable name does not match CIM Name for PID ${process.ProcessId}`);
     }
-    binaries.set(executable.toLowerCase(), executable);
+    let selected = executable;
+    if (!isInstallName) {
+      // 版本化主程序不是安装入口；返回同目录的 stub，调用方才能继续用它启动/校验。
+      const stub = versionedWorkBuddyStubPath(executable);
+      if (!stub || !names.has(path.win32.basename(stub).toLowerCase())) continue;
+      selected = stub;
+    }
+    binaries.set(selected.toLowerCase(), selected);
   }
   if (binaries.size > 1) throw new Error('检测到当前 profile 在多个安装目录运行，无法安全选择目标');
   return binaries.size ? Array.from(binaries.values())[0] : null;
@@ -408,4 +462,6 @@ module.exports = {
   selectPreferredDiscoveredBinary,
   selectUniqueDiscoveredBinary,
   selectVerifiedProcessPids,
+  versionedWorkBuddyStubPath,
+  workBuddyInstallRoot,
 };

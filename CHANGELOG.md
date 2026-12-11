@@ -7,6 +7,31 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.2.0] - 2026-12-11
+
+### 新增
+
+- **适配 WorkBuddy 5.13 的版本化安装布局**：`WorkBuddy.exe` 只是启动器，真实主程序在
+  `versions/<版本>/WorkBuddy-app.exe`。keepWork 现在把两者归为同一安装：进程探测、
+  CDP 端口兜底、精确结束与重启都认 `-app.exe`，不会再因为「只认 WorkBuddy.exe」而
+  误判宿主没启动。
+- **手动先开 WorkBuddy 也能继续启动 keepWork**：检测到宿主已在运行但没有调试端口时，
+  先精确结束当前安装的唯一实例，等单实例锁真正释放后再以 CDP 模式拉起；如果 stub
+  启动后被残留锁吞掉（exit=0 且无进程），会在几秒内自动重试一次，不再空等 60 秒超时。
+- **宿主右侧对话栏开关**（设置 → 会话 → 宿主右侧对话栏）：WorkBuddy 自带的
+  `conversation-history-navigation` 只在 5 轮以上、窗口足够宽时出现，和 keepWork 的
+  会话消息索引重叠。默认探测到就隐藏；打开开关则保留原生栏并自动收起 keepWork 索引。
+- 新增回归：`test-versioned-workbuddy-process`（13 项）、`test-native-history-nav`（15 项），
+  以及 8 条 `verify-sources` 不变量。
+
+### 修复
+
+- **关于页仍显示旧机器人图标**：图标已改成蓝底白 K，但关于页把旧 SVG 硬编码成了
+  base64，换文件不会生效。现在改为注入 `WBS_LOGO`，并同步重建 macOS `.icns` 与
+  1024 前景 PNG；`scripts/make-icon.py` 改为调用 `tools/make-ico.js --all`。
+- **5.13 进程查询漏判**：daemon 的 CIM / tasklist 轻量探测、启动器 CIM 查询都补上
+  `WorkBuddy-app.exe`，状态页、切换闸门、一键恢复不再把运行中的宿主当成未启动。
+
 ## [2.1.0] - 2026-12-10
 
 ### 新增

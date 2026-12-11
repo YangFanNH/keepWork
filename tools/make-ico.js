@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * 生成 Windows 应用图标（scripts/assets/keepWork.ico）。
+ * 生成 keepWork 品牌图标（Windows ICO / macOS ICNS / 1024 前景 PNG）。
  *
  * 为什么不用 ImageMagick / rsvg：仓库要能在任何机器上重建图标，
  * 这里只用 Node 内置能力——按每个目标尺寸原生渲染（不是缩放大图），
@@ -11,7 +11,9 @@
  * 与旧版 WorkDaddy 的机器人头像刻意区分。
  *
  * 用法：
- *   node tools/make-ico.js                     # 写 scripts/assets/keepWork.ico
+ *   node tools/make-ico.js                     # 只写 scripts/assets/keepWork.ico
+ *   node tools/make-ico.js --all               # ICO + ICNS + keepwork-icon-foreground.png
+ *   node tools/make-ico.js --icns out.icns     # 额外导出 ICNS
  *   node tools/make-ico.js --preview out.png   # 额外导出 256px 预览图
  */
 
@@ -21,6 +23,8 @@ const zlib = require('node:zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT_ICO = path.join(ROOT, 'scripts', 'assets', 'keepWork.ico');
+const OUT_ICNS = path.join(ROOT, 'scripts', 'assets', 'keepWork.icns');
+const OUT_FOREGROUND = path.join(ROOT, 'scripts', 'assets', 'keepwork-icon-foreground.png');
 const SIZES = [16, 24, 32, 48, 64, 128, 256];
 const SS = 4; // 每像素 4×4 子采样
 
@@ -195,11 +199,57 @@ function toPng(size, rgba) {
   ]);
 }
 
+// ---- ICNS（PNG 压缩条目；macOS 10.7+ 原生支持）----
+const ICNS_ENTRIES = [
+  ['icp4', 16], ['icp5', 32], ['icp6', 64],
+  ['ic07', 128], ['ic08', 256], ['ic09', 512], ['ic10', 1024],
+  ['ic11', 32], ['ic12', 64], ['ic13', 256], ['ic14', 512],
+];
+
+function buildIcns() {
+  const pngCache = new Map();
+  const entries = [];
+  for (const [type, size] of ICNS_ENTRIES) {
+    let data = pngCache.get(size);
+    if (!data) {
+      data = toPng(size, render(size));
+      pngCache.set(size, data);
+    }
+    const header = Buffer.alloc(8);
+    header.write(type, 0, 4, 'latin1');
+    header.writeUInt32BE(data.length + 8, 4);
+    entries.push(Buffer.concat([header, data]));
+  }
+  const body = Buffer.concat(entries);
+  const header = Buffer.alloc(8);
+  header.write('icns', 0, 4, 'latin1');
+  header.writeUInt32BE(body.length + 8, 4);
+  return Buffer.concat([header, body]);
+}
+
 // ---- 主流程 ----
 const rendered = SIZES.map((size) => ({ size, rgba: render(size) }));
 fs.mkdirSync(path.dirname(OUT_ICO), { recursive: true });
 fs.writeFileSync(OUT_ICO, buildIco(rendered.map((r) => ({ size: r.size, data: bmpEntry(r.size, r.rgba) }))));
 console.log(`已生成 ${path.relative(ROOT, OUT_ICO)}（${SIZES.join('/')}，${fs.statSync(OUT_ICO).size} 字节）`);
+
+const all = process.argv.includes('--all');
+const icnsIndex = process.argv.indexOf('--icns');
+const icnsOut = all
+  ? OUT_ICNS
+  : icnsIndex > 0 && process.argv[icnsIndex + 1] && !process.argv[icnsIndex + 1].startsWith('--')
+    ? path.resolve(process.argv[icnsIndex + 1])
+    : '';
+if (icnsOut) {
+  fs.mkdirSync(path.dirname(icnsOut), { recursive: true });
+  fs.writeFileSync(icnsOut, buildIcns());
+  console.log(`已生成 ${path.relative(ROOT, icnsOut)}（${fs.statSync(icnsOut).size} 字节）`);
+}
+
+if (all) {
+  fs.writeFileSync(OUT_FOREGROUND, toPng(1024, render(1024)));
+  console.log(`已生成 ${path.relative(ROOT, OUT_FOREGROUND)}（1024×1024，${fs.statSync(OUT_FOREGROUND).size} 字节）`);
+}
 
 const previewIndex = process.argv.indexOf('--preview');
 if (previewIndex > 0 && process.argv[previewIndex + 1]) {

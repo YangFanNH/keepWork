@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.1.0-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.2.0-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -12,7 +12,7 @@ WorkBuddy 桌面端的**多账号 / 会话同步 / 额度看板**增强工具。
 把一个小面板注入宿主窗口，所有能力都在这个面板里完成。容器外的宿主代码一行不动，
 卸载即完全还原。
 
-当前版本 **2.1.0**（宿主 WorkBuddy 5.12.3 实测；5.13.0 起的凭据布局已适配）。
+当前版本 **2.2.0**（宿主 WorkBuddy 5.13.0 实测；5.12.3 与更早的 5.x 同样支持）。
 
 ---
 
@@ -99,7 +99,7 @@ cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 # 原生启动器自己编译（需要 Go ≥ 1.24），产物进 output/ 后自动同步到根目录
 pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
 
-# 校验源码完整性（78 项不变量）
+# 校验源码完整性（86 项不变量）
 node tools/verify-sources.js
 ```
 
@@ -150,17 +150,18 @@ output/                  本机编译产物（不入库）
 
 未入库：`scripts/runtime/`（内置 Node）、`scripts/node_modules/`、`output/`（编译产物）、
 `keepWork.exe`、`*.dat`、打包输出 `release/`，规则见 `.gitignore`。
-图标源 `scripts/assets/keepWork.ico` 与 `keepWork.icns` 一样入库，构建时嵌进 exe。
+图标源 `scripts/assets/keepWork.ico` 与 `keepWork.icns` 一样入库，构建时嵌进 exe；
+`node tools/make-ico.js --all` 会同时重建 ICO、ICNS 与 1024 前景 PNG。
 
 ---
 
 ## 开发
 
 ```bash
-# 语法 + 版本号 + 源码不变量（77 项）
+# 语法 + 版本号 + 源码不变量（86 项）
 npm run check
 
-# 25 套回归测试（约 3 秒）
+# 27 套回归测试（约 4 秒）
 npm test
 
 # 只跑某几套

@@ -16,13 +16,13 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 2. **改任何东西都要升版本号**（`node tools/bump-version.js x.y.z`）。
    `scripts/daemon.js` 的 `DAEMON_VERSION` 是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（78 项不变量）、`node tools/run-tests.js`（25 套回归）。
+   `node tools/verify-sources.js`（86 项不变量）、`node tools/run-tests.js`（27 套回归）。
 
 ## 常用命令
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量
-npm test           # 25 套回归（约 3 秒）
+npm test           # 27 套回归（约 4 秒）
 npm run ci         # 上面两个都跑
 
 node tools/bump-version.js <new-version>        # 升版本（同步 4 个文件）
@@ -61,6 +61,9 @@ pwsh -File scripts/build-windows-native.ps1 `
 | 想改 | 去哪 | 注意 |
 |------|------|------|
 | 面板 UI / 交互 | `scripts/inject.js` | 1.6 MB，别格式化；改完跑 `test-session-panel-ux` / `test-panel-window` |
+| 宿主启动 / 重启 | `win-launcher.js` + `windows-native/main.go` + `windows-process-boundary.js` | **5.13+ 真实进程是 `versions/<ver>/WorkBuddy-app.exe`，`WorkBuddy.exe` 只是 stub**；两边必须都按安装根识别，改完跑 `test-versioned-workbuddy-process` |
+| 品牌图标 | `tools/make-ico.js` | 唯一真源；`node tools/make-ico.js --all` 生成 ICO/ICNS/前景 PNG。关于页 logo 走 `WBS_LOGO` 注入，**别再硬编码 base64** |
+| 宿主右侧对话栏 | `inject.js` 的 `data-wbs-hide-native-history-nav` | 原生栏只在 5 轮+宽窗口挂载；选择器别绑定 `aside`，改完跑 `test-native-history-nav` |
 | HTTP API | `scripts/daemon.js` 里的 `req.url` 分发 | API 契约在 `inject.js` 与 `tools/test-*.js` 里都有断言 |
 | 会话内容同步 | `session-sync.js` + `session-sync-cache.js` | 指纹比较的语义见 `test-artifact-index-semantics` |
 | 分组 | `session-space-sync.js` | 三向合并，缺 base 时的规则要守住 |

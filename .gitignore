@@ -81,3 +81,7 @@ desktop.ini
 # ---------- 工具临时产物 ----------
 # tools/verify-*.js 生成的 UI 验证截图
 /tools/.ui-verify*.png
+
+# Python 缓存
+__pycache__/
+*.pyc

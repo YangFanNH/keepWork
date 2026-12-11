@@ -36,6 +36,7 @@ const {
   sameWindowsPath,
   selectRunningProfileBinary,
   selectPreferredDiscoveredBinary,
+  versionedWorkBuddyStubPath,
 } = require('./windows-process-boundary.js');
 let WINDOWS_PRIVILEGE = 'standard';
 if (process.platform === 'win32') {
@@ -112,6 +113,14 @@ const INJECT_RETRY_DELAY_MS = 1000;
 const PROFILE_BINARY_NAME_LIST = PROFILE.binaryNames || (PROFILE.id === 'workbuddy-ai' ? ['workbuddyai.exe'] :
   PROFILE.id === 'workbuddy-cn' ? ['workbuddy.exe'] : ['codebuddy.exe']);
 const PROFILE_PROCESS_NAMES = new Set(PROFILE_BINARY_NAME_LIST.map((name) => String(name).toLowerCase()));
+// WorkBuddy 5.13+ 的真实 Electron 主程序在 versions/<ver>/<名字>-app.exe；
+// CIM 查询必须同时带上它，否则宿主已在运行时会被误判为“没在跑”。
+const PROFILE_APP_PROCESS_NAMES = new Set(
+  PROFILE.kind === 'workbuddy'
+    ? [...PROFILE_PROCESS_NAMES].map((name) => name.replace(/\.exe$/i, '-app.exe'))
+    : []
+);
+const PROFILE_QUERY_PROCESS_NAMES = new Set([...PROFILE_PROCESS_NAMES, ...PROFILE_APP_PROCESS_NAMES]);
 const PROFILE_BINARY_NAMES = new Set(PROFILE_BINARY_NAME_LIST.map((name) => String(name).toLowerCase()));
 
 function log(...args) {
@@ -426,7 +435,7 @@ function powershellLiteral(value) {
 // 通过 CIM 查询当前 profile 主程序的路径、父 PID 和命令行；命令行正文绝不写入日志/Sentry。
 function getWorkBuddyProcesses() {
   if (process.platform !== 'win32') return [];
-  const names = [...PROFILE_PROCESS_NAMES].map((name) => `\"${name}\"`).join(',');
+  const names = [...PROFILE_QUERY_PROCESS_NAMES].map((name) => `\"${name}\"`).join(',');
   const command = buildNativeProcessQuery(
     path.join(SCRIPTS_DIR, 'windows-process-boundary.ps1'),
     `$names=@(${names}); Get-CimInstance Win32_Process -Filter (($names | ForEach-Object { "Name='$_'" }) -join ' OR ') -ErrorAction Stop | Where-Object { $names -contains $_.Name }`
@@ -457,7 +466,8 @@ function workBuddyProcesses(binary = null) {
   const processes = getWorkBuddyProcesses().filter((process) => !isPrewarmProcess(process));
   if (!binary) return processes;
   const verified = filterVerifiedWindowsProcesses(
-    binary, processes, fs.realpathSync.native, PROFILE.customTarget ? PROFILE_BINARY_NAMES : null
+    binary, processes, fs.realpathSync.native, PROFILE.customTarget ? PROFILE_BINARY_NAMES : null,
+    { allowVersionedApp: true }
   );
   if (processes.length !== verified.length) {
     throw new Error('存在当前 profile 进程，但没有进程属于已验证安装目录，请先手动退出后重试');
@@ -466,7 +476,7 @@ function workBuddyProcesses(binary = null) {
 }
 
 // 只读诊断：tasklist 结果仅写入失败快照，绝不进入任何 taskkill 参数或退出判定。
-function tasklistProcessIds(names = PROFILE_PROCESS_NAMES) {
+function tasklistProcessIds(names = PROFILE_QUERY_PROCESS_NAMES) {
   const ids = new Set();
   for (const name of names) {
     try {
@@ -612,7 +622,9 @@ function findWorkBuddy() {
   };
   const runningBin = selectRunningProfileBinary(
     [...PROFILE_BINARY_NAMES],
-    getWorkBuddyProcesses().filter((process) => !isPrewarmProcess(process))
+    getWorkBuddyProcesses().filter((process) => !isPrewarmProcess(process)),
+    fs.realpathSync.native,
+    { allowVersionedApp: true }
   );
   const envBin = tryFile(process.env.WBSWITCH_WORKBUDDY_BIN);
   if (process.env.WBSWITCH_WORKBUDDY_BIN && !envBin) {
@@ -1075,6 +1087,24 @@ async function waitForWorkBuddyExit(timeoutMs = 10000, binary = null) {
   return !workBuddyRunning(binary);
 }
 
+// 5.13+ 的 WorkBuddy.exe 只是 stub：精确结束版本化主程序后，单实例锁可能还要
+// 一小会儿才释放。等“已验证进程真的一个不剩”再启动，否则新 stub 会把启动请求
+// 交给正在退出的旧实例，自己 exit=0，CDP 永远等不到。
+async function waitForVerifiedWorkBuddyExit(binary, timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    let running = true;
+    try {
+      running = workBuddyRunning(binary);
+    } catch (error) {
+      log('等待 WorkBuddy 退出时进程查询失败（继续重试）: ' + error.message);
+    }
+    if (!running) return true;
+    await sleep(300);
+  }
+  try { return !workBuddyRunning(binary); } catch (_) { return false; }
+}
+
 function exitSnapshot(binary = null) {
   return {
     binary: binary ? path.basename(binary) : null,
@@ -1406,7 +1436,14 @@ function findWorkBuddyNative() {
       const rows = JSON.parse(String(result.stdout || '[]'));
       if (Array.isArray(rows)) {
         summary.nativeProcessCount = rows.length;
-        for (const row of rows) add(row && row.path, 'explicit');
+        for (const row of rows) {
+          const appPath = row && row.path;
+          add(appPath, 'explicit');
+          const stub = versionedWorkBuddyStubPath(appPath);
+          if (stub && PROFILE_BINARY_NAMES.has(path.win32.basename(stub).toLowerCase())) {
+            add(stub, 'explicit');
+          }
+        }
       }
     }
   } catch (error) {
@@ -1662,6 +1699,7 @@ async function waitForWorkBuddyCdpNative(binary) {
     });
   } catch (_) {}
   let restartedAfterHandoff = false;
+  let retriedEmptyHandoff = false;
   let retriedAfterUpdate = false;
   let installationChanged = false;
   let launchInstallation = null;
@@ -1733,6 +1771,16 @@ async function waitForWorkBuddyCdpNative(binary) {
       stopNativeWorkBuddy();
       await sleep(1000);
       start();
+      continue;
+    }
+    if (!retriedEmptyHandoff && !retriedAfterUpdate && !restartedAfterHandoff && handoffExited && !nativeWorkBuddyRunning()) {
+      // 旧实例刚退出时启动 stub，可能被残留的单实例锁吞掉：stub 自己 exit=0，
+      // 但没有任何版本化主程序在跑。等锁释放后重来一次，别把 60 秒全耗在等端口。
+      retriedEmptyHandoff = true;
+      log('WorkBuddy 启动进程已退出且没有运行实例，等待单实例锁释放后重试一次');
+      await waitForVerifiedWorkBuddyExit(binary, 6000);
+      await sleep(1500);
+      start();
     }
   }
   return false;
@@ -1746,7 +1794,7 @@ function nativeLaunchFailed(state) {
 }
 
 function nativeStartupExitCode(error) {
-  return error && [11, 12, 13, 14, 15].includes(error.exitCode) ? error.exitCode : 4;
+  return error && [10, 11, 12, 13, 14, 15].includes(error.exitCode) ? error.exitCode : 4;
 }
 
 async function nativeStartupMain() {
@@ -1775,8 +1823,18 @@ async function nativeStartupMain() {
 
   if (nativeWorkBuddyRunning()) {
     log('WorkBuddy 已运行但没有 CDP，按当前 profile 的唯一真实路径精确重启');
+    logProcessDiagnostics(wb, '重启前进程快照');
     stopNativeWorkBuddy();
-    await sleep(1000);
+    // 只 sleep 1 秒不够：stub 退出后单实例锁仍在，新启动会被旧实例吞掉。
+    if (!(await waitForVerifiedWorkBuddyExit(wb, 12000))) {
+      const error = new Error('WorkBuddy 仍在退出，短时间内无法安全重启。请手动完全退出 WorkBuddy 后重试');
+      error.exitCode = 10;
+      throw error;
+    }
+    log('WorkBuddy 已完全退出，准备以 CDP 模式重新启动');
+    // 进程退出到单实例锁释放之间有一个很短的窗口；先让出 800ms，
+    // 避免新 stub 刚好撞上残留锁又被吞掉。
+    await sleep(800);
   }
 
   const ok = await waitForWorkBuddyCdpNative(wb);

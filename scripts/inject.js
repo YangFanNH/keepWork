@@ -1875,7 +1875,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     for (var ni = 0; ni < nav.length; ni++) nav[ni].remove();
     var ss = document.querySelectorAll('#wbs-style');
     for (var j = 0; j < ss.length; j++) ss[j].remove();
-    if (document.documentElement) document.documentElement.removeAttribute('data-wbs-message-nav');
+    if (document.documentElement) {
+      document.documentElement.removeAttribute('data-wbs-message-nav');
+      document.documentElement.removeAttribute('data-wbs-hide-native-history-nav');
+    }
     var dbg = document.querySelectorAll('#wbs-diag-badge, #wbs-debug-panel');
     for (var k = 0; k < dbg.length; k++) dbg[k].remove();
     // [CodeBuddy IDE 状态栏] 清理 IDE 模式注入的浮层 root 与原生菜单去重样式，确保 reinjection 幂等
@@ -2578,7 +2581,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '发现新版本': 'New version available', '立即更新': 'Update now', '有新版本可用，点击更新。': 'A new version is available. Click Update.', '有新版': 'New version', '新版': 'New version', '更新': 'Update', '任务已更新': 'Task updated', '更新自动化任务？': 'Update automation task?', '确认用公开仓库中的新版覆盖本地任务？': 'Replace the local task with the newer public version?', '覆盖': 'Replace', '用量统计会随会话完成逐步更新。': 'Usage totals update as sessions finish.', '下载中…': 'Downloading…', '正在打开…': 'Opening…', '安装程序已打开': 'Installer opened', '打开安装程序': 'Open installer', '安装中…': 'Installing…', '重启中…': 'Restarting…', '已完成': 'Completed', '重试更新': 'Retry update',
     '安全传输': 'Secure transfer', '选择内容': 'Select content', '选择账号': 'Select accounts', '选择目标账号': 'Select target account', '选择目标账号…': 'Select a target account…', '密码': 'Password', '请输入密码': 'Enter password', '密码不能为空': 'Password cannot be empty', '请至少选择一项': 'Select at least one item', '处理中…': 'Processing…', '新版文件请输入密码': 'Enter the password for the new file', '新版文件必须输入密码；旧版导出文件可留空。': 'New files require a password; older exports may be left blank.', '新版文件请输入密码；已有的相同短语会自动跳过。': 'Enter the password for the new file; duplicate phrases are skipped.',
     '电脑休眠': 'Computer sleep', '允许电脑休眠': 'Allow computer sleep', '持续禁止休眠': 'Keep awake', '所有会话结束允许休眠': 'Allow sleep when all sessions end', '系统默认，空闲后正常休眠': 'System default; sleep normally when idle', '保持唤醒，防黑屏锁屏': 'Stay awake to prevent screen lock', '任一会话运行中都保持唤醒': 'Stay awake while any session is running', '允许显示器休眠': 'Allow display sleep', '禁止休眠时，是否允许显示器单独黑屏': 'When sleep is blocked, allow the display to turn off',
-    '权限免打扰': 'Permission quiet mode', '异常中断会话': 'Continue interrupted sessions', '决策弹窗': 'Decision prompts', '用弹窗提问': 'Ask with a dialog', '确认弹窗自动允许': 'Auto-allow confirmation dialogs', '自动同步所有会话': 'Auto-sync all sessions', '会话消息索引': 'Message index', '引用消息文本': 'Quote message text', '选择登录方式': 'Choose a login method', '假退出': 'Soft logout', '无感登录': 'Seamless login',
+    '权限免打扰': 'Permission quiet mode', '异常中断会话': 'Continue interrupted sessions', '决策弹窗': 'Decision prompts', '用弹窗提问': 'Ask with a dialog', '确认弹窗自动允许': 'Auto-allow confirmation dialogs', '自动同步所有会话': 'Auto-sync all sessions', '会话消息索引': 'Message index', '宿主右侧对话栏': 'Host right-side chat bar', 'WorkBuddy 自带的消息导航；默认隐藏避免双栏': 'Built-in WorkBuddy message navigator; hidden by default to avoid duplicate rails', '开启后显示 WorkBuddy 自带的右侧对话栏（仅在 5 轮以上、窗口足够宽时出现）；关闭则由 keepWork 的会话消息索引接管': 'Show WorkBuddy’s built-in right-side chat bar (only appears after 5+ turns and on wide windows); when off, keepWork’s message index takes over', '引用消息文本': 'Quote message text', '选择登录方式': 'Choose a login method', '假退出': 'Soft logout', '无感登录': 'Seamless login',
     '未设置': 'Not set', '当前使用中': 'Currently active', '停止生成': 'Stop generating', '正常重启': 'Restart normally', '清空日志': 'Clear log', '开发者工具': 'Developer tools', '隐藏功能': 'Hidden feature', '卡死': 'Stuck', '任务': 'Task', '空间': 'Workspace', '全部': 'All', '今天': 'Today', '近 7 天': 'Last 7 days', '近 30 天': 'Last 30 days', '企业配额': 'Enterprise quota', '积分到期分布': 'Credit expiry distribution',
     '连接新服务…': 'Connecting to service…', '等待中': 'Waiting', '运行中': 'Running', '空闲': 'Idle', '已中断': 'Interrupted', '已停止': 'Stopped', '未确认': 'Unconfirmed', '等待确认': 'Waiting for confirmation', '等待新回复': 'Waiting for a new reply', '等待会话': 'Waiting for session', '等待允许': 'Waiting for approval', '整理中': 'Organizing', '恢复中': 'Restoring', '即将完成…': 'Finishing…', '已继续': 'Continued', '检测到会话异常中断，即将自动发送「': 'An interrupted session was detected. Sending “', '自动发送失败，请手动点击发送': 'Automatic send failed. Please click Send manually', '底层发送失败，请手动发送': 'Underlying send failed. Please send manually',
     '导入中…': 'Importing…', ' 个任务': ' task(s)', '导入任务': 'Import tasks', '导出任务': 'Export tasks', '请先勾选要导出的任务': 'Select tasks to export first', '选择 JSON 或 ZIP 任务文件': 'Choose a JSON or ZIP task file', '读取任务文件…': 'Reading task file…', '任务导出成功': 'Tasks exported', '导入失败': 'Import failed', '导出失败': 'Export failed', '可导入': 'Ready to import', '已存在，将跳过': 'Already exists; skipped', '不兼容，无法导入': 'Incompatible; cannot import', '导入后保持停用，可在任务列表中启用。相同 ID 的任务会跳过。': 'Imported tasks stay disabled until you enable them. Existing task IDs are skipped.', '任务文件不能超过 8 MiB': 'Task files must not exceed 8 MiB', '缺少必填参数': 'Required inputs are missing', '需要更新 keepWork': 'Requires a newer keepWork version', '不支持当前客户端或系统': 'Unsupported client or platform', '文件不是自动化任务 JSON': 'Not an automation task JSON file', '任务格式或能力不受支持': 'Unsupported task format or capabilities',
@@ -5361,6 +5364,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
      * 暂存提示词/快捷短语由 daemon 持久化；消息索引开关保存在渲染器 localStorage。
      * stash 按钮显隐受「暂存提示词」开关影响；explore 按钮与面板选项受「快捷短语」开关/列表影响。 */
     var MESSAGE_NAV_ENABLED_KEY = 'keepwork.session.messageNavigationEnabled';
+    // 宿主自带右侧对话栏（conversation-history-navigation）：5 轮以上、窗口足够宽
+    // 才出现，和 keepWork 的会话消息索引功能重叠。默认隐藏；用户想看原生栏时再打开。
+    var NATIVE_HISTORY_NAV_ENABLED_KEY = 'keepwork.session.nativeHistoryNavEnabled';
     // 会话用量开关使用 renderer localStorage，默认开启，不依赖 daemon 状态。
     var FORK_ENABLED_KEY = 'keepwork.session.forkEnabled';
     var FORK_OPEN_KEY = 'keepwork.session.pendingForkOpen.' + PROFILE_ID;
@@ -5369,6 +5375,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function writeMessageNavigationEnabled(enabled) {
       try { localStorage.setItem(MESSAGE_NAV_ENABLED_KEY, enabled ? '1' : '0'); } catch (_) {}
+    }
+    function readNativeHistoryNavEnabled() {
+      try { return localStorage.getItem(NATIVE_HISTORY_NAV_ENABLED_KEY) === '1'; } catch (_) { return false; }
+    }
+    function writeNativeHistoryNavEnabled(enabled) {
+      try { localStorage.setItem(NATIVE_HISTORY_NAV_ENABLED_KEY, enabled ? '1' : '0'); } catch (_) {}
+    }
+    function messageNavOn() {
+      return !!sessState.messageNav && !sessState.nativeHistoryNav;
     }
     function readForkEnabled() {
       try { return localStorage.getItem(FORK_ENABLED_KEY) !== '0'; } catch (_) { return true; }
@@ -5379,6 +5394,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var sessState = {
       stash: true,
       messageNav: readMessageNavigationEnabled(),
+      nativeHistoryNav: readNativeHistoryNavEnabled(),
       usageSummary: conversationUsageEnabled,
       fork: readForkEnabled(),
       phrase: true,
@@ -5401,12 +5417,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var pane0 = enhancePane;
       var swS = pane0 && pane0.querySelector('#wbs-sess-stash');
       var swN = pane0 && pane0.querySelector('#wbs-sess-message-nav');
+      var swHN = pane0 && pane0.querySelector('#wbs-sess-native-nav');
       var swU = pane0 && pane0.querySelector('#wbs-sess-usage-summary');
       var swF = pane0 && pane0.querySelector('#wbs-sess-fork');
       var swP = pane0 && pane0.querySelector('#wbs-sess-phrase');
       var area = pane0 && pane0.querySelector('#wbs-qp-area');
       if (swS) swS.checked = !!sessState.stash;
       if (swN) swN.checked = !!sessState.messageNav;
+      if (swHN) swHN.checked = !!sessState.nativeHistoryNav;
       if (swU) swU.checked = !!conversationUsageEnabled;
       if (swF) swF.checked = !!sessState.fork;
       if (swP) swP.checked = !!sessState.phrase;
@@ -6077,11 +6095,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     // 官方导航由 React 管理，直接删除会让切会话时的卸载抛出 removeChild NotFoundError。
     // 只通过 CSS 隐藏，保留父子关系；新建的导航自动匹配，关闭开关或销毁注入时恢复。
+    // 选择器不绑定具体标签（aside/div/nav），官方换根节点也不会漏。
     function setOfficialConversationHistoryNavigationHidden(hidden) {
       var html = document.documentElement;
       if (!html) return;
-      if (hidden) html.setAttribute('data-wbs-message-nav', '');
-      else html.removeAttribute('data-wbs-message-nav');
+      if (hidden) {
+        html.setAttribute('data-wbs-hide-native-history-nav', '');
+        html.setAttribute('data-wbs-message-nav', ''); // 兼容旧样式/旧注入
+      } else {
+        html.removeAttribute('data-wbs-hide-native-history-nav');
+        html.removeAttribute('data-wbs-message-nav');
+      }
     }
 
     // 会话消息导航：完整索引来自 controller.messageStore，DOM 仅用于判断当前可见位置。
@@ -6133,7 +6157,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
       function prefetchStep() {
         historyPrefetch.timer = null;
-        if (disposed || !sessState.messageNav) { navLog('prefetch-stop', { reason: 'disabled' }); return; }
+        if (disposed || !messageNavOn()) { navLog('prefetch-stop', { reason: 'disabled' }); return; }
         var store = messageStore;
         var controller = adapter && adapter.controller;
         if (!store || !controller || typeof controller.loadMoreRequests !== 'function') {
@@ -6168,7 +6192,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
 
       function startHistoryPrefetch() {
-        if (disposed || !sessState.messageNav) return;
+        if (disposed || !messageNavOn()) return;
         var state = messageStore && messageStore.getState ? messageStore.getState() : null;
         if (!state) return;
         var conversationId = String(state.conversationId || '');
@@ -6512,7 +6536,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
 
       function refreshFromStore(state) {
-        if (!sessState.messageNav || !messageStore || disposed) return;
+        if (!messageNavOn() || !messageStore || disposed) return;
         var messageState = state && Array.isArray(state.messages) ? state : messageStore.getState();
         if (!messageState || !Array.isArray(messageState.messages)) return;
         if (messageState.messages === lastMessages && messageState.version === lastVersion) return;
@@ -6572,22 +6596,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // （DOM 静止时没有新的 onDomChange），表现为「消息导航整条消失到下次切会话」。
       // 绑定失败就有限次重试，成功后计数归零。
       function scheduleSyncRetry() {
-        if (disposed || !sessState.messageNav) return;
+        if (disposed || !messageNavOn()) return;
         if (syncRetryCount >= 8) return;
         syncRetryCount += 1;
         setBuildTimeout(function () {
           // 不能拿 hidden 当「已就绪」的判据：切会话的瞬间 hidden 还是上一轮的 false，
           // 会把这个重试整个吃掉，导航于是停在旧会话上不恢复。
-          if (disposed || !sessState.messageNav) return;
+          if (disposed || !messageNavOn()) return;
           sync();
         }, 1200);
       }
       function sync() {
-        if (disposed || !sessState.messageNav) return;
+        if (disposed || !messageNavOn()) return;
         if (syncTimer) return;
         syncTimer = setBuildTimeout(function () {
           syncTimer = null;
-          if (!sessState.messageNav) return;
+          if (!messageNavOn()) return;
           var nextSurface = WBS_COMPAT.findMessageNavigationSurface(document);
           navLog('sync', {
             surface: !!nextSurface,
@@ -6595,7 +6619,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               ? String(nextSurface.conversationElement.getAttribute('data-root-id') || '').slice(0, 8) : '',
             adapter: !!(adapter && adapter.controller),
             storeConv: messageStore && messageStore.getState ? String(messageStore.getState().conversationId || '').slice(0, 8) : '',
-            nav: sessState.messageNav,
+            nav: messageNavOn(),
           });
           if (!nextSurface) {
             hidden = true;
@@ -6645,7 +6669,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
 
       function setEnabled(enabled) {
-        setOfficialConversationHistoryNavigationHidden(enabled);
         if (enabled) {
           sync();
           return;
@@ -6951,13 +6974,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 或者变化全发生在还没绑上的节点里）。只在自己处于隐藏状态时每 3 秒重试一次，
       // 开销可以忽略，但能保证「导航消失后总会自己回来」。
       var navHeartbeat = setBuildInterval(function () {
-        if (disposed || !sessState.messageNav) return;
+        if (disposed || !messageNavOn()) return;
         if (!hidden) return;
         sync();
       }, 3000);
       registerDisposer(function () { clearInterval(navHeartbeat); });
-      setOfficialConversationHistoryNavigationHidden(sessState.messageNav);
-      sync();
+      setOfficialConversationHistoryNavigationHidden(!sessState.nativeHistoryNav);
+      setEnabled(messageNavOn());
       registerDisposer(function () {
         setOfficialConversationHistoryNavigationHidden(false);
         disposed = true;
@@ -6973,6 +6996,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return { sync: sync, setEnabled: setEnabled, updateLayout: position };
     }
     var messageNavigation = createMessageNavigation();
+    // 原生右侧栏与 keepWork 消息索引互斥：开原生就收起 keepWork 的，反之隐藏原生。
+    function applyNativeHistoryNavigationPreference() {
+      setOfficialConversationHistoryNavigationHidden(!sessState.nativeHistoryNav);
+      if (messageNavigation) messageNavigation.setEnabled(messageNavOn());
+    }
+    // 宿主只在「5 轮以上 + 窗口足够宽」时才挂载 conversation-history-navigation，
+    // 且可能在新会话里晚于注入出现。轻量轮询探测，首次出现时按当前偏好隐藏/保留，
+    // 同时留一条 console 证据，方便用户确认到底是哪一侧的栏。
+    var nativeHistoryNavPresent = null;
+    setBuildInterval(function () {
+      var present = !!document.querySelector('.conversation-history-navigation');
+      if (present === nativeHistoryNavPresent) return;
+      nativeHistoryNavPresent = present;
+      if (!present) return;
+      setOfficialConversationHistoryNavigationHidden(!sessState.nativeHistoryNav);
+      try {
+        console.log('[WBS] 检测到宿主右侧对话栏：' + (sessState.nativeHistoryNav ? '保留（用户选择原生）' : '已隐藏'));
+      } catch (_) {}
+    }, 2000);
     var forkBusy = false;
     var forkSyncTimer = null;
     var forkTooltip = el('span', 'wbs-telemetry-tooltip wbs-fork-tooltip');
@@ -13626,6 +13668,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-switch" title="在会话左侧显示消息索引"><input type="checkbox" id="wbs-sess-message-nav"><span class="wbs-switch-slider"></span></label>' +
         '</div>' +
         '<div class="wbs-nd-row">' +
+        '<span class="wbs-nd-title">宿主右侧对话栏</span>' +
+        '<span class="wbs-nd-hint">WorkBuddy 自带的消息导航；默认隐藏避免双栏</span>' +
+        '<label class="wbs-switch" title="开启后显示 WorkBuddy 自带的右侧对话栏（仅在 5 轮以上、窗口足够宽时出现）；关闭则由 keepWork 的会话消息索引接管"><input type="checkbox" id="wbs-sess-native-nav"><span class="wbs-switch-slider"></span></label>' +
+        '</div>' +
+        '<div class="wbs-nd-row">' +
         '<span class="wbs-nd-title">会话用量汇总</span>' +
         '<span class="wbs-nd-hint">在会话底部显示 Token、积分和模型汇总</span>' +
         '<label class="wbs-switch" title="在会话底部显示 Token、积分和模型汇总"><input type="checkbox" id="wbs-sess-usage-summary"><span class="wbs-switch-slider"></span></label>' +
@@ -13758,7 +13805,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           '<div class="wbs-update-bar" id="wbs-update-bar" style="display:none;height:6px;border-radius:3px;background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 22%,transparent);overflow:hidden;margin-top:8px"><i id="wbs-update-bar-fill" style="display:block;height:100%;width:0;border-radius:3px;background:var(--wb-button-primary-bg,#1f1f1f);transition:width .6s ease"></i></div>' +
         '</div>' +
         '<div class="wbs-pcard wbs-about-hero">' +
-          '<div class="wbs-about-name-row"><span class="wbs-about-brand"><img class="wbs-about-logo" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHZpZXdCb3g9IjAgMCAxMDI0IDEwMjQiIGZpbGw9Im5vbmUiPgogIDwhLS0gU3F1YXJlIG1hc3RlciwgYmFzZWQgb24gdGhlIHdlYnNpdGUncyBvcmlnaW5hbCBmbG9hdGluZyByb2JvdC4gLS0+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJhY2tncm91bmQiIHgxPSIxNjAiIHkxPSIwIiB4Mj0iODkwIiB5Mj0iMTEwMCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjMzQzNjNkIi8+PHN0b3Agb2Zmc2V0PSIuNSIgc3RvcC1jb2xvcj0iIzE3MTgxZCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzA1MDUwNiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ic2hlbGwtc2lkZSIgeDE9IjQ5MCIgeTE9IjMxNSIgeDI9Ijg4NSIgeTI9IjkxMCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjZTNlNmRhIi8+PHN0b3Agb2Zmc2V0PSIuNDgiIHN0b3AtY29sb3I9IiNiNWJkYWUiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM4Yjk3ODUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8cmFkaWFsR3JhZGllbnQgaWQ9InNoZWxsIiBjeD0iMCIgY3k9IjAiIHI9IjEiIGdyYWRpZW50VHJhbnNmb3JtPSJ0cmFuc2xhdGUoMzAxIDM5MSkgcm90YXRlKDQ4KSBzY2FsZSg3NjIgOTA5KSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjZmZmZWY3Ii8+PHN0b3Agb2Zmc2V0PSIuNDgiIHN0b3AtY29sb3I9IiNlZWVlZTkiLz48c3RvcCBvZmZzZXQ9Ii44MyIgc3RvcC1jb2xvcj0iI2RjZTBkNCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2I3YzBhYyIvPgogICAgPC9yYWRpYWxHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYW50ZW5uYSIgeDE9IjQ2MSIgeTE9IjE1NyIgeDI9IjUwNiIgeTI9IjMxMiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjZmZmZWY3Ii8+PHN0b3Agb2Zmc2V0PSIuNiIgc3RvcC1jb2xvcj0iI2VlZWVlOSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2JhYzNiMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iZXllcyIgeDE9IjI4MCIgeTE9IjQyMCIgeDI9IjU1OCIgeTI9IjYxMCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjNDY1NDQzIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNjg3MjY3Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJyaW0iIHgxPSIzMTEiIHkxPSIyOTUiIHgyPSI3OTYiIHkyPSI4NzgiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iI2ZmZiIgc3RvcC1vcGFjaXR5PSIuODUiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjA0Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGZpbHRlciBpZD0icm9ib3Qtc2hhZG93IiB4PSItMzAlIiB5PSItMzAlIiB3aWR0aD0iMTcwJSIgaGVpZ2h0PSIxODAlIj4KICAgICAgPGZlRHJvcFNoYWRvdyBkeD0iOCIgZHk9IjI3IiBzdGREZXZpYXRpb249IjIyIiBmbG9vZC1jb2xvcj0iIzI0MzMxZiIgZmxvb2Qtb3BhY2l0eT0iLjI1Ii8+CiAgICA8L2ZpbHRlcj4KICA8L2RlZnM+CiAgPGRlZnM+PGNsaXBQYXRoIGlkPSJhcHAtbWFzayI+PHBhdGggZD0iTTM2MCAwSDY2NEM3OTAgMCA4NTMgMCA5MDEgMjRDOTQ0IDQ2IDk3OCA4MCAxMDAwIDEyM0MxMDI0IDE3MSAxMDI0IDIzNCAxMDI0IDM2MFY2NjRDMTAyNCA3OTAgMTAyNCA4NTMgMTAwMCA5MDFDOTc4IDk0NCA5NDQgOTc4IDkwMSAxMDAwQzg1MyAxMDI0IDc5MCAxMDI0IDY2NCAxMDI0SDM2MEMyMzQgMTAyNCAxNzEgMTAyNCAxMjMgMTAwMEM4MCA5NzggNDYgOTQ0IDI0IDkwMUMwIDg1MyAwIDc5MCAwIDY2NFYzNjBDMCAyMzQgMCAxNzEgMjQgMTIzQzQ2IDgwIDgwIDQ2IDEyMyAyNEMxNzEgMCAyMzQgMCAzNjAgMFoiLz48L2NsaXBQYXRoPjwvZGVmcz4KICA8ZyBjbGlwLXBhdGg9InVybCgjYXBwLW1hc2spIj4KICA8cmVjdCB3aWR0aD0iMTAyNCIgaGVpZ2h0PSIxMDI0IiBmaWxsPSJ1cmwoI2JhY2tncm91bmQpIi8+CiAgPCEtLSBLZWVwIHRoZSBjb21wYWN0IHJvdW5kZWQtc3F1YXJlIHNoZWxsLCBzaW5nbGUgYW50ZW5uYSwgYW5kIHR3byB1cHJpZ2h0IGV5ZXMuIC0tPgogIDxnIHRyYW5zZm9ybT0icm90YXRlKDggNTEyIDU0MCkiIGZpbHRlcj0idXJsKCNyb2JvdC1zaGFkb3cpIj4KICAgIDxyZWN0IHg9IjQ0OCIgeT0iMjAxIiB3aWR0aD0iNDciIGhlaWdodD0iMTI0IiByeD0iMjMuNSIgZmlsbD0idXJsKCNhbnRlbm5hKSIvPgogICAgPGNpcmNsZSBjeD0iNDcxLjUiIGN5PSIxODgiIHI9IjQyIiBmaWxsPSJ1cmwoI2FudGVubmEpIi8+CiAgICA8cmVjdCB4PSIxNTUiIHk9IjMxNCIgd2lkdGg9IjcyNSIgaGVpZ2h0PSI2MDQiIHJ4PSIxNTUiIGZpbGw9InVybCgjc2hlbGwtc2lkZSkiLz4KICAgIDxyZWN0IHg9IjExNiIgeT0iMjkyIiB3aWR0aD0iNzIwIiBoZWlnaHQ9IjYwNCIgcng9IjE1NCIgZmlsbD0idXJsKCNzaGVsbCkiLz4KICAgIDxyZWN0IHg9IjEyMCIgeT0iMjk2IiB3aWR0aD0iNzEyIiBoZWlnaHQ9IjU5NiIgcng9IjE1MCIgc3Ryb2tlPSJ1cmwoI3JpbSkiIHN0cm9rZS13aWR0aD0iOCIvPgogICAgPCEtLSBTaGlmdCB0aGUgb3JpZ2luYWwgZXllcyB1cCBhbmQgbGVmdCBpbnN0ZWFkIG9mIGNoYW5naW5nIHRoZSBjaGFyYWN0ZXIuIC0tPgogICAgPHJlY3QgeD0iMjU5IiB5PSI0MzAiIHdpZHRoPSI5OSIgaGVpZ2h0PSIxNTgiIHJ4PSI0OS41IiBmaWxsPSIjZmZmIiBmaWxsLW9wYWNpdHk9Ii42Ii8+CiAgICA8cmVjdCB4PSIyNTkiIHk9IjQyNSIgd2lkdGg9Ijk5IiBoZWlnaHQ9IjE1OCIgcng9IjQ5LjUiIGZpbGw9InVybCgjZXllcykiLz4KICAgIDxyZWN0IHg9IjQ2OSIgeT0iNDMwIiB3aWR0aD0iMTA4IiBoZWlnaHQ9IjE2MiIgcng9IjU0IiBmaWxsPSIjZmZmIiBmaWxsLW9wYWNpdHk9Ii42Ii8+CiAgICA8cmVjdCB4PSI0NjkiIHk9IjQyNSIgd2lkdGg9IjEwOCIgaGVpZ2h0PSIxNjIiIHJ4PSI1NCIgZmlsbD0idXJsKCNleWVzKSIvPgogIDwvZz4KICA8L2c+Cjwvc3ZnPgo=" alt="" width="32" height="32"><span class="wbs-about-name" id="wbs-about-name">' + WBS_BRAND + '</span></span><span class="wbs-about-ver" id="wbs-about-ver">' + esc('') + '</span></div>' +
+          '<div class="wbs-about-name-row"><span class="wbs-about-brand"><img class="wbs-about-logo" src="' + WBS_LOGO + '" alt="" width="32" height="32"><span class="wbs-about-name" id="wbs-about-name">' + WBS_BRAND + '</span></span><span class="wbs-about-ver" id="wbs-about-ver">' + esc('') + '</span></div>' +
           '<span class="wbs-about-badge" id="wbs-about-badge">本机回环 CDP 注入 · 不改官方安装包</span>' +
           '<div class="wbs-about-desc">一个基于 <b>Chrome DevTools Protocol (CDP)</b> 的 WorkBuddy 桌面端增强工具。零侵入、零重签名——只把界面组件注入到正在运行的 WorkBuddy 渲染进程里。</div>' +
         '</div>' +
@@ -18298,8 +18345,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (swN) swN.addEventListener('change', function () {
         sessState.messageNav = !!this.checked;
         writeMessageNavigationEnabled(sessState.messageNav);
-        if (messageNavigation) messageNavigation.setEnabled(sessState.messageNav);
+        applyNativeHistoryNavigationPreference();
       });
+      var swHN = pane2.querySelector('#wbs-sess-native-nav');
+      if (swHN) {
+        swHN.checked = !!sessState.nativeHistoryNav;
+        swHN.addEventListener('change', function () {
+          sessState.nativeHistoryNav = !!this.checked;
+          writeNativeHistoryNavEnabled(sessState.nativeHistoryNav);
+          applyNativeHistoryNavigationPreference();
+        });
+      }
       var swU = pane2.querySelector('#wbs-sess-usage-summary');
       if (swU) {
         swU.checked = conversationUsageEnabled;
@@ -21536,8 +21592,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fork-button:disabled{opacity:.45;cursor:default}',
     'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
     'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
-    /* 会话消息索引：跟随官方消息视口定位，tooltip 使用主题感知的毛玻璃表面 */
-    'html[data-wbs-message-nav] aside.conversation-history-navigation{display:none!important}',
+    /* 宿主右侧对话栏：默认隐藏；不绑定具体标签，官方换根节点也不会漏 */
+    'html[data-wbs-hide-native-history-nav] .conversation-history-navigation,html[data-wbs-message-nav] .conversation-history-navigation{display:none!important}',
     '.wbs-message-nav-root{position:fixed;width:24px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-message-nav-rail{display:flex;width:24px;height:100%;box-sizing:border-box;flex-direction:column;align-items:center;justify-content:flex-start;gap:0;overflow:hidden;padding:6px 0;border:1px solid transparent;border-radius:8px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 16%,transparent);box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:auto;touch-action:none;cursor:pointer;scrollbar-width:none;transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease,backdrop-filter .18s ease}',
     '.wbs-message-nav-rail:hover,.wbs-message-nav-rail:focus-within{border-color:color-mix(in srgb,var(--wb-border-subtle,#d9dadd) 72%,transparent);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 48%,transparent);box-shadow:0 5px 18px rgba(24,28,36,.10);backdrop-filter:blur(14px) saturate(1.12);-webkit-backdrop-filter:blur(14px) saturate(1.12)}',

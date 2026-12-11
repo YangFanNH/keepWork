@@ -28,6 +28,34 @@ func TestStartupFailureMessagesPreserveFailureCategory(t *testing.T) {
 	}
 }
 
+func TestVersionedWorkBuddyInstallRoot(t *testing.T) {
+	install := `D:\Program Files\WorkBuddy`
+	stub := filepath.Join(install, "WorkBuddy.exe")
+	for _, test := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{"stub", stub, install},
+		{"versioned app", filepath.Join(install, "versions", "5.13.0", "WorkBuddy-app.exe"), install},
+		{"other install", `E:\Portable\WorkBuddy\versions\5.13.0\WorkBuddy-app.exe`, ""},
+		{"wrong app name", filepath.Join(install, "versions", "5.13.0", "WorkBuddyAI-app.exe"), ""},
+		{"nested under versions", filepath.Join(install, "versions", "5.13.0", "nested", "WorkBuddy-app.exe"), ""},
+		{"outside versions", filepath.Join(install, "bin", "WorkBuddy-app.exe"), ""},
+	} {
+		got := workBuddyInstallRoot(stub, test.path)
+		if !samePath(got, test.want) {
+			t.Errorf("%s: root=%q, want %q", test.name, got, test.want)
+		}
+	}
+	if got := versionedWorkBuddyAppName(stub); !strings.EqualFold(got, "WorkBuddy-app.exe") {
+		t.Errorf("versioned app name=%q", got)
+	}
+	if got := versionedWorkBuddyAppName(`D:\WorkBuddy\WorkBuddyAI.exe`); !strings.EqualFold(got, "WorkBuddyAI-app.exe") {
+		t.Errorf("AI versioned app name=%q", got)
+	}
+}
+
 func TestProcessNameDiffersRequiresPositiveMismatch(t *testing.T) {
 	for _, test := range []struct {
 		name string
