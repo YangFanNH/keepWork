@@ -14881,12 +14881,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       if (!open && typeof closeAccountNotePopover === 'function') closeAccountNotePopover();
       state.open = open;
+      if (open) {
+        // 关闭期间窗口可能被缩放/移动过，打开时按当前视口夹紧一次。
+        // 必须赶在显示之前：先摆位置再显示，避免先闪一下上一次的坐标。
+        // 这一刻机器人还 visible（下一行才隐藏），rect 是可信的 —— 面板要贴它展开。
+        if (panelGeometry) applyPanelGeometry();
+      }
       panel.classList.toggle('show', open);
       fab.classList.toggle('hidden', open); // 打开时隐藏按钮
-      if (open) {
-        // 关闭期间窗口可能被缩放/移动过，重新打开时按当前视口夹紧一次。
-        if (panelGeometry) applyPanelGeometry();
-      } else {
+      if (!open) {
         // 关面板时顺手收掉手势：否则 body 上的 user-select:none 会残留在宿主页面上。
         resetPanelGesture();
       }
@@ -15434,7 +15437,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var onWindow = signal ? { capture: true, signal: signal } : true;
 
       readPanelGeometry();
-      applyPanelGeometry();
+      // 注入时机器人可能还没定位（首屏 positionFab 是 600ms 后的定时任务），这时
+      // 「贴机器人」算出来只是默认右下角，还会被当成可用坐标带进后续判断。
+      // 面板没打开就只读不定位；真正的摆位交给 setOpen（那时机器人已就位）。
+      if (panel.classList.contains('show')) applyPanelGeometry();
       resetPanelGesture();
 
       var head = panel.querySelector('.wbs-head');

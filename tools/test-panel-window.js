@@ -67,7 +67,7 @@ console.log('场景 2b：手势必须能收尾（黏鼠标 / 面板点不动的�
   check('最大化前清手势（否则最大化按钮自己都点不动）',
     /function togglePanelMaximize[\s\S]{0,240}?resetPanelGesture\(\)/.test(inject));
   check('关面板时清手势（body 的 user-select:none 不残留）',
-    /\} else \{[\s\S]{0,200}?resetPanelGesture\(\);/.test(inject));
+    /if \(!open\) \{[\s\S]{0,200}?resetPanelGesture\(\);/.test(inject));
   check('重新注入不叠监听 / 不叠手柄',
     /__wbsWindowAbort[\s\S]{0,260}?controller\.abort\(\)/.test(inject)
     && /querySelectorAll\('\.wbs-resize-handle'\)/.test(inject));
@@ -154,6 +154,10 @@ console.log('场景 5c：双屏切回单屏后必须重新安放（面板躲在�
     /var maxLeft = Math\.max\(0, vw - width - PANEL_EDGE_MARGIN\)/.test(inject)
     && /var maxTop = Math\.max\(topLimit, vh - height - PANEL_EDGE_MARGIN\)/.test(inject));
   check('没有机器人时退化为右下角留边', /var fallback = \{ right: PANEL_EDGE_MARGIN, bottom: PANEL_EDGE_MARGIN \}/.test(inject));
+  check('先摆好位置再显示（不闪上一次的坐标）',
+    /if \(open\) \{[\s\S]{0,260}?applyPanelGeometry\(\);[\s\S]{0,120}?panel\.classList\.toggle\('show', open\)/.test(inject));
+  check('注入时面板没打开就不定位（否则会把默认右下角当成用户坐标）',
+    /if \(panel\.classList\.contains\('show'\)\) applyPanelGeometry\(\);/.test(inject));
 }
 
 console.log('场景 5b：顶边不压住宿主窗口栏');
