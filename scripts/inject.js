@@ -2888,8 +2888,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '同步到其他账号': 'Sync to another account',
     '不能删除当前登录的账号（请先退出登录或切换到其他账号）': 'Cannot delete the currently logged-in account (log out or switch to another account first)',
     '删除登录文件后仍然存在': 'The login file still exists after deletion',
-    '诊断设置由 KEEPWORK_TELEMETRY 环境变量控制': 'Diagnostics are controlled by the KEEPWORK_TELEMETRY environment variable',
-    '保存遥测设置失败:': 'Failed to save telemetry settings:',
     '账号选择必须是数组': 'Account selection must be an array', '选择的账号过多': 'Too many accounts selected', '请至少选择一个账号': 'Select at least one account',
     '仅支持删除自定义壁纸（custom-*.webp）': 'Only custom wallpapers (custom-*.webp) can be deleted', '壁纸不存在:': 'Wallpaper not found:',
     '蒙版已保存但应用失败:': 'Overlay saved but failed to apply:', '模糊设置已保存但应用失败:': 'Blur setting saved but failed to apply:',
@@ -9059,7 +9057,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       registerDisposer(function () { hide(); popup.remove(); });
     }
 
-    var OFFICIAL_GROWTH_TARGET = '/profile/growth-center?fromSource=gwzcw.15291246.15291246.15291246&utm_medium=cpc&utm_id=gwzcw.15291246.15291246.15291246';
+    var OFFICIAL_GROWTH_TARGET = '/profile/growth-center';
 
     function officialWebsiteOrigin() {
       if (PROFILE_ID === 'workbuddy-ai') return 'https://www.workbuddy.ai';

@@ -81,6 +81,12 @@ desktop.ini
 # ---------- 工具临时产物 ----------
 # tools/verify-*.js 生成的 UI 验证截图
 /tools/.ui-verify*.png
+# 设计画布 / 会话导出（miora 二进制，259 字节的页面快照，对仓库无意义）
+*.miora
+
+# ---------- git 自身的临时目录 ----------
+# filter-branch 会在工作区根目录留下 .git-rewrite/，重写历史后必须清掉
+/.git-rewrite/
 
 # Python 缓存
 __pycache__/

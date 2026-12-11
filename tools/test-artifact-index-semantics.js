@@ -20,8 +20,8 @@ function check(name, cond, detail) {
 const digest = (value, aliases) => crypto.createHash('sha256')
   .update(JSON.stringify(canonicalArtifactIndex(value, aliases))).digest('hex');
 
-const SOURCE_ID = 'e9eec1cd-996b-4022-8023-72af782c14ee';
-const TARGET_ID = '2aed44bf-110f-45a6-bd70-b6b9b8280147';
+const SOURCE_ID = '11111111-1111-4111-8111-111111111111';
+const TARGET_ID = '22222222-2222-4222-8222-222222222222';
 const aliases = [SOURCE_ID, TARGET_ID];
 
 function index(overrides = {}) {
@@ -31,19 +31,19 @@ function index(overrides = {}) {
     artifacts: [
       {
         type: 'file-changes',
-        uri: 'file-changes://E%3A%5Cwork%5CkeepWork%5C.gitignore',
+        uri: 'file-changes://C%3A%5Cdemo%5Cworkspace%5C.gitignore',
         name: '.gitignore',
         title: '.gitignore',
         mimeType: 'text/x-diff',
         contentType: 'diff',
-        fileChangeInfo: { uri: 'E:\\work\\keepWork\\.gitignore', changeType: 'modified', additions: 0, deletions: 0 },
+        fileChangeInfo: { uri: 'C:\\demo\\workspace\\.gitignore', changeType: 'modified', additions: 0, deletions: 0 },
         createdAt: 1796462689773,
         updatedAt: 1796462689773,
         _meta: { ownerConversationId: SOURCE_ID, toolCallId: 'call_1' },
       },
       {
         type: 'media',
-        uri: 'file:///E:/work/keepWork/README.md',
+        uri: 'file:///C:/demo/workspace/README.md',
         name: 'README.md',
         size: 8067,
         createdAt: 1796462689773,
