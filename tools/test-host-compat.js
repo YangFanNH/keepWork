@@ -23,17 +23,21 @@ console.log('场景 1：版本解析');
   check('非版本串返回 null', parseHostVersion('unknown-build') === null);
 }
 
-console.log('场景 2：实测版本判为 ok');
+console.log('场景 2：只有精确匹配才算已验证');
 {
   for (const version of TESTED_HOST_VERSIONS) {
     check('实测 ' + version + ' → ok', classifyHostVersion(version).level === 'ok', classifyHostVersion(version).level);
   }
-  check('同 minor 的补丁版放宽（5.13.1）', classifyHostVersion('5.13.1').level === 'ok', classifyHostVersion('5.13.1').level);
+  check('4 段写法也精确命中（5.13.0.0）', classifyHostVersion('5.13.0.0').level === 'ok');
+  // 回归：2026-12-11 升到 5.13.1 时用「同 minor 放行」把它判成 ok，面板一声不吭
+  check('补丁版不自动放行（5.13.1 → untested）', classifyHostVersion('5.13.1').level === 'untested', classifyHostVersion('5.13.1').level);
+  check('5.13.1 标记为同 minor（措辞更温和）', classifyHostVersion('5.13.1').sameMinor === true);
 }
 
 console.log('场景 3：对不上时给 level');
 {
   check('5.14.0 → untested', classifyHostVersion('5.14.0').level === 'untested', classifyHostVersion('5.14.0').level);
+  check('5.14.0 不是同 minor', classifyHostVersion('5.14.0').sameMinor === false);
   check('5.11.3.0 → untested', classifyHostVersion('5.11.3.0').level === 'untested');
   check('4.9.0 → unsupported', classifyHostVersion('4.9.0').level === 'unsupported');
   check('6.0.0 → unsupported', classifyHostVersion('6.0.0').level === 'unsupported');
@@ -47,8 +51,15 @@ console.log('场景 4：措辞');
   check('未验证的提示列出可能失效的功能', /右侧对话栏/.test(zhUntested.title) && /会话跳转/.test(zhUntested.title));
   check('未验证的提示回显实测版本', zhUntested.title.includes(TESTED_HOST_VERSIONS.join(' / ')));
 
-  const enUntested = describeHostCompat(classifyHostVersion('5.14.0'), 'en');
-  check('英文角标不含中文', !/[\u4e00-\u9fff]/.test(enUntested.label + enUntested.title), enUntested.label);
+  const zhPatch = describeHostCompat(classifyHostVersion('5.13.1'), 'zh');
+  check('补丁版角标同样带版本号', zhPatch.label === '宿主 5.13.1 未验证', zhPatch.label);
+  check('补丁版说明「同属一个次版本、通常兼容」', /同属一个次版本/.test(zhPatch.title) && /通常兼容/.test(zhPatch.title));
+  check('补丁版仍说明没逐项实测', /没有逐项实测/.test(zhPatch.title));
+  check('跨次版本说「另一个次版本」', /另一个次版本/.test(zhUntested.title));
+
+  const enPatch = describeHostCompat(classifyHostVersion('5.13.1'), 'en');
+  check('英文补丁版措辞不含中文', !/[\u4e00-\u9fff]/.test(enPatch.label + enPatch.title), enPatch.label);
+  check('英文补丁版说明 shares a minor line', /shares a minor line/.test(enPatch.title));
 
   const zhUnsupported = describeHostCompat(classifyHostVersion('6.0.0'), 'zh');
   check('不支持时说清主版本范围', zhUnsupported.label === '宿主 6.0.0 不支持' && /5\.13\.x/.test(zhUnsupported.title), zhUnsupported.label);

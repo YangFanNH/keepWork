@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.4.0-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.4.1-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -10,7 +10,7 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 它不替换宿主文件——启动 WorkBuddy 时打开本机回环 CDP 端口，把面板注入渲染进程，
 所有能力都收在面板的八个页签里。容器外的宿主代码一行不动，卸载即完全还原。
 
-当前版本 **2.4.0**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
+当前版本 **2.4.1**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
 
 ---
 
@@ -31,10 +31,11 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 右侧对话栏**原生优先**——宿主自带导航栏出现时用原生的，不出现才用 keepWork 的消息索引补位，
 进会话后还会静默把只加载了最后几条的历史按页补全。
 
-**宿主版本对不上会明说**：面板的选择器与判定都是按 WorkBuddy 5.12.3 / 5.13.0 实测出来的，
-宿主换了次版本不会报错、只会「点不动 / 一直显示旧值」。所以标题左侧会常驻一枚角标
-（如「宿主 5.14.0 未验证」），点开写明哪几项可能失效；主版本不同则标红「不支持」。
-读不到版本时不打扰——没有依据的常驻警告等于没有警告。
+**宿主版本对不上会明说**：面板的选择器与判定都是按 WorkBuddy 5.12.3 / 5.13.0 一版一版实测出来的，
+宿主换了版本不会报错、只会「点不动 / 一直显示旧值」。所以标题左侧会常驻一枚角标——
+**精确匹配才算已验证**，`5.13.0 → 5.13.1` 这种补丁版升级照样会亮出「宿主 5.13.1 未验证」
+（措辞会说明「同属一个次版本、通常兼容，但没逐项实测」）；跨次版本措辞更重，主版本不同则标红。
+点角标跳到「关于」页看完整说明。读不到版本时不打扰——没有依据的常驻警告等于没有警告。
 
 ---
 
@@ -138,7 +139,11 @@ node --experimental-sqlite tools/diagnose-account-diff.js   # 两账号差异
 node --experimental-sqlite tools/diagnose-conflicts.js      # 冲突血缘两侧
 node --experimental-sqlite tools/diagnose-sets.js           # 会话集合
 node tools/verify-sources.js --json                         # 机器可读的不变量结果
+node tools/probe-host-hooks.js                              # 宿主 DOM 钩子探针（只读）
 ```
+
+`probe-host-hooks.js` 是宿主升级后的第一件事：它只 query 不点击，把 keepWork 依赖的
+右侧栏、操作栏、会话壳、消息列表、会话行逐个点一遍，缺了哪个直接告诉你对应功能会失效。
 
 诊断脚本默认按平台约定找数据目录（Windows `%APPDATA%\keepWork`），
 可用 `--data` / `--wb` / `--db` / `--uid-a` / `--uid-b` 覆盖，详见 `tools/lib/local.js`。
@@ -286,8 +291,9 @@ node tools/migrate-brand-data.js --dry-run --force
 - 内置 Node 运行时（84 MB）与原生启动器不入库：运行时从发行包补齐，启动器用
   `scripts/build-windows-native.ps1` 编译（需要 Go ≥ 1.24）
 - 官方更新会整包覆盖 `scripts/`，覆盖后跑 `node tools/verify-sources.js` 就知道丢了哪几处修复
-- 宿主升到未实测的次版本时，右侧栏检测、会话跳转、消息导航、「仍在生成」判定可能静默失效；
-  面板标题会亮出角标，但真的修好只能跟版本重新实测（清单在 `scripts/host-compat.js`）
+- 宿主升到未实测的版本（含 `5.13.1` 这种补丁版）时，右侧栏检测、会话跳转、消息导航、
+  「仍在生成」判定可能静默失效；面板标题会亮出角标，但真的修好只能跟版本重新实测
+  （清单在 `scripts/host-compat.js` 的 `TESTED`，加一行即视为已验证）
 - 自动更新已停用（`UPDATE_SOURCES` 为空），升级靠手动替换；要托管更新时把源写回该数组
 - 公开任务发现与收藏已移除，自动化任务只能手动导入 JSON
 - `inject.js` 是压缩过的单行代码，编辑时别让格式化工具重排

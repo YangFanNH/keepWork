@@ -73,7 +73,7 @@ pwsh -File scripts/build-windows-native.ps1 `
 | 额度/积分 | `credit-*.js` + `credit-usage-store.js` | 账本按天全量结算，别改成增量叠加 |
 | 账号/凭据 | `lib.js` + `profiles.js` | 版本化布局、ACL、lineage 互斥；**凭据路径跟随官方迁移**（5.13.0 起 `~/.workbuddy/auth/`，`resolveAuthFile` 按 `lastRefreshTime` 选真在用的那份） |
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
-| 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处；只放行实测 minor，读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
+| 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处，**精确匹配才算已验证**（补丁版 5.13.1 也要提示）；读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
 
 ## 数据在哪（不在仓库里）
 
