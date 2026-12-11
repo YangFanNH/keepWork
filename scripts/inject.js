@@ -17178,6 +17178,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (result && result.cleared) {
             try { window.dispatchEvent(new Event('keepwork:accounts-updated')); } catch (_) {}
           }
+        }, function () {
+          // 失败不要每个心跳都重打（旧版 daemon 上这个接口还不存在）：20s 后再试。
+          acHealthyReported[modelId] = at - AC_HEALTHY_REPORT_MS + 20000;
         });
       }).catch(function () { delete acHealthyReported[modelId]; });
     }
