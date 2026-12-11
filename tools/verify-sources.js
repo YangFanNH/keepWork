@@ -687,10 +687,18 @@ const RULES = [
   {
     id: 'inject-native-history-nav',
     file: 'inject.js',
-    needle: 'data-wbs-hide-native-history-nav',
+    needle: 'nativeHistoryNavPresent',
+    min: 4,
+    title: '右侧对话栏无开关：原生优先，keepWork 索引在同样位置备用',
+    why: '原生栏只在 5 轮以上挂载；没有备用时短会话完全没有右侧导航，有开关时又容易出现双栏',
+  },
+  {
+    id: 'inject-fab-brand-icon',
+    file: 'inject.js',
+    needle: 'wbs-fab-logo',
     min: 2,
-    title: '宿主右侧对话栏可探测/隐藏（不绑定 aside 标签）',
-    why: '官方只在 5 轮以上挂载且可能换根标签，写死 aside 会漏，新旧会话表现不一致',
+    title: '悬浮球使用品牌图标（不再渲染旧机器人）',
+    why: '图标统一后悬浮球仍是绿色机器人，用户一眼就能看出品牌没换干净',
   },
   {
     id: 'assets-brand-icon',

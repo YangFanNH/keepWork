@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * 「宿主右侧对话栏」与品牌图标回归。
+ * 右侧对话栏 / 品牌图标回归。
  *
- * 1. 宿主只在 5 轮以上才挂载 conversation-history-navigation，且换会话会重建；
- *    隐藏必须用属性 + 通用选择器，不能只在注入时删一次节点。
- * 2. About 页曾把旧机器人 SVG 硬编码成 base64，换 logo 文件也不会更新；
- *    这里锁死它必须走 __WBS_LOGO__ 注入的 WBS_LOGO。
- * 3. ICO/ICNS/面板必须同源：SVG 里必须出现新品牌色，不能再回到机器人渐变。
+ * 1. 右侧栏没有开关：WorkBuddy 自带 conversation-history-navigation 出现时优先，
+ *    不出现时 keepWork 的索引在同样的右侧位置接管。
+ * 2. keepWork 索引必须贴会话区右边缘、向左展开，UI 与原生栏同向。
+ * 3. About 页与悬浮球都不能再出现旧机器人：一个曾硬编码 base64，一个是 CSS 机器人。
+ * 4. ICO/ICNS/面板必须同源：SVG 里必须出现新品牌色，不能再回到机器人渐变。
  */
 
 const fs = require('fs');
@@ -26,21 +26,31 @@ function check(name, ok, detail) {
   else { failed += 1; console.log(`  [FAIL] ${name}${detail ? ` —— ${detail}` : ''}`); }
 }
 
-console.log('宿主右侧对话栏 / 品牌图标回归');
+console.log('右侧对话栏 / 品牌图标回归');
 
 try {
-  check('存在宿主右侧对话栏开关键',
-    inject.includes("keepwork.session.nativeHistoryNavEnabled"));
-  check('隐藏属性不绑定具体标签',
-    inject.includes('html[data-wbs-hide-native-history-nav] .conversation-history-navigation') &&
-    !inject.includes('html[data-wbs-message-nav] aside.conversation-history-navigation'));
-  check('保留旧属性兼容旧注入',
-    inject.includes("html.setAttribute('data-wbs-message-nav', '')"));
-  check('切换时同时调整原生栏与 keepWork 消息索引',
-    /function applyNativeHistoryNavigationPreference\(\)[\s\S]{0,400}setOfficialConversationHistoryNavigationHidden\(!sessState\.nativeHistoryNav\)[\s\S]{0,200}messageNavigation\.setEnabled\(messageNavOn\(\)\)/.test(inject));
-  check('原生栏出现时会被探测（轻量轮询）',
+  check('不再提供宿主右侧对话栏开关',
+    !inject.includes('nativeHistoryNavEnabled') && !inject.includes('wbs-sess-native-nav'));
+  check('原生栏出现时 keepWork 索引让位',
+    /function messageNavOn\(\)\s*\{\s*return !nativeHistoryNavPresent;\s*\}/.test(inject));
+  check('探测原生栏是否真的挂载',
     inject.includes("document.querySelector('.conversation-history-navigation')") &&
-    inject.includes('检测到宿主右侧对话栏'));
+    inject.includes('getBoundingClientRect().width > 0'));
+  check('原生栏变化时切换 keepWork 备用栏',
+    /nativeHistoryNavPresent = present;[\s\S]{0,300}messageNavigation\.setEnabled\(messageNavOn\(\)\)/.test(inject));
+  check('keepWork 索引贴会话区右边缘',
+    inject.includes('rightEdge - NAV_RAIL_WIDTH - 12') && inject.includes('var NAV_RAIL_WIDTH = 40'));
+  check('浮层从右侧栏向左展开',
+    inject.includes('rootRect.left - gap - listWidth'));
+  check('索引条不再隐藏 WorkBuddy 原生栏',
+    !inject.includes('html[data-wbs-hide-native-history-nav]'));
+
+  check('悬浮球使用品牌图标',
+    inject.includes('class="wbs-fab-logo" src="\' + WBS_LOGO + \'"') &&
+    inject.includes('.wbs-fab .wbs-fab-logo{'));
+  check('悬浮球旧机器人外观设置已移除',
+    !inject.includes('name="wbs-robot-style"') && !inject.includes('var fabAppearance'));
+
   check('About 页不再硬编码旧图标 base64',
     !/wbs-about-logo" src="data:image\/svg\+xml;base64,/.test(inject) &&
     inject.includes('wbs-about-logo" src="\' + WBS_LOGO + \'"'));

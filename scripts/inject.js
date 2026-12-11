@@ -2581,7 +2581,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '发现新版本': 'New version available', '立即更新': 'Update now', '有新版本可用，点击更新。': 'A new version is available. Click Update.', '有新版': 'New version', '新版': 'New version', '更新': 'Update', '任务已更新': 'Task updated', '更新自动化任务？': 'Update automation task?', '确认用公开仓库中的新版覆盖本地任务？': 'Replace the local task with the newer public version?', '覆盖': 'Replace', '用量统计会随会话完成逐步更新。': 'Usage totals update as sessions finish.', '下载中…': 'Downloading…', '正在打开…': 'Opening…', '安装程序已打开': 'Installer opened', '打开安装程序': 'Open installer', '安装中…': 'Installing…', '重启中…': 'Restarting…', '已完成': 'Completed', '重试更新': 'Retry update',
     '安全传输': 'Secure transfer', '选择内容': 'Select content', '选择账号': 'Select accounts', '选择目标账号': 'Select target account', '选择目标账号…': 'Select a target account…', '密码': 'Password', '请输入密码': 'Enter password', '密码不能为空': 'Password cannot be empty', '请至少选择一项': 'Select at least one item', '处理中…': 'Processing…', '新版文件请输入密码': 'Enter the password for the new file', '新版文件必须输入密码；旧版导出文件可留空。': 'New files require a password; older exports may be left blank.', '新版文件请输入密码；已有的相同短语会自动跳过。': 'Enter the password for the new file; duplicate phrases are skipped.',
     '电脑休眠': 'Computer sleep', '允许电脑休眠': 'Allow computer sleep', '持续禁止休眠': 'Keep awake', '所有会话结束允许休眠': 'Allow sleep when all sessions end', '系统默认，空闲后正常休眠': 'System default; sleep normally when idle', '保持唤醒，防黑屏锁屏': 'Stay awake to prevent screen lock', '任一会话运行中都保持唤醒': 'Stay awake while any session is running', '允许显示器休眠': 'Allow display sleep', '禁止休眠时，是否允许显示器单独黑屏': 'When sleep is blocked, allow the display to turn off',
-    '权限免打扰': 'Permission quiet mode', '异常中断会话': 'Continue interrupted sessions', '决策弹窗': 'Decision prompts', '用弹窗提问': 'Ask with a dialog', '确认弹窗自动允许': 'Auto-allow confirmation dialogs', '自动同步所有会话': 'Auto-sync all sessions', '会话消息索引': 'Message index', '宿主右侧对话栏': 'Host right-side chat bar', 'WorkBuddy 自带的消息导航；默认隐藏避免双栏': 'Built-in WorkBuddy message navigator; hidden by default to avoid duplicate rails', '开启后显示 WorkBuddy 自带的右侧对话栏（仅在 5 轮以上、窗口足够宽时出现）；关闭则由 keepWork 的会话消息索引接管': 'Show WorkBuddy’s built-in right-side chat bar (only appears after 5+ turns and on wide windows); when off, keepWork’s message index takes over', '引用消息文本': 'Quote message text', '选择登录方式': 'Choose a login method', '假退出': 'Soft logout', '无感登录': 'Seamless login',
+    '权限免打扰': 'Permission quiet mode', '异常中断会话': 'Continue interrupted sessions', '决策弹窗': 'Decision prompts', '用弹窗提问': 'Ask with a dialog', '确认弹窗自动允许': 'Auto-allow confirmation dialogs', '自动同步所有会话': 'Auto-sync all sessions', '会话消息索引': 'Message index', '引用消息文本': 'Quote message text', '选择登录方式': 'Choose a login method', '假退出': 'Soft logout', '无感登录': 'Seamless login',
     '未设置': 'Not set', '当前使用中': 'Currently active', '停止生成': 'Stop generating', '正常重启': 'Restart normally', '清空日志': 'Clear log', '开发者工具': 'Developer tools', '隐藏功能': 'Hidden feature', '卡死': 'Stuck', '任务': 'Task', '空间': 'Workspace', '全部': 'All', '今天': 'Today', '近 7 天': 'Last 7 days', '近 30 天': 'Last 30 days', '企业配额': 'Enterprise quota', '积分到期分布': 'Credit expiry distribution',
     '连接新服务…': 'Connecting to service…', '等待中': 'Waiting', '运行中': 'Running', '空闲': 'Idle', '已中断': 'Interrupted', '已停止': 'Stopped', '未确认': 'Unconfirmed', '等待确认': 'Waiting for confirmation', '等待新回复': 'Waiting for a new reply', '等待会话': 'Waiting for session', '等待允许': 'Waiting for approval', '整理中': 'Organizing', '恢复中': 'Restoring', '即将完成…': 'Finishing…', '已继续': 'Continued', '检测到会话异常中断，即将自动发送「': 'An interrupted session was detected. Sending “', '自动发送失败，请手动点击发送': 'Automatic send failed. Please click Send manually', '底层发送失败，请手动发送': 'Underlying send failed. Please send manually',
     '导入中…': 'Importing…', ' 个任务': ' task(s)', '导入任务': 'Import tasks', '导出任务': 'Export tasks', '请先勾选要导出的任务': 'Select tasks to export first', '选择 JSON 或 ZIP 任务文件': 'Choose a JSON or ZIP task file', '读取任务文件…': 'Reading task file…', '任务导出成功': 'Tasks exported', '导入失败': 'Import failed', '导出失败': 'Export failed', '可导入': 'Ready to import', '已存在，将跳过': 'Already exists; skipped', '不兼容，无法导入': 'Incompatible; cannot import', '导入后保持停用，可在任务列表中启用。相同 ID 的任务会跳过。': 'Imported tasks stay disabled until you enable them. Existing task IDs are skipped.', '任务文件不能超过 8 MiB': 'Task files must not exceed 8 MiB', '缺少必填参数': 'Required inputs are missing', '需要更新 keepWork': 'Requires a newer keepWork version', '不支持当前客户端或系统': 'Unsupported client or platform', '文件不是自动化任务 JSON': 'Not an automation task JSON file', '任务格式或能力不受支持': 'Unsupported task format or capabilities',
@@ -5074,14 +5074,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '<button class="wbs-automation-stop" type="button" title="停止运行" aria-label="停止运行" hidden>' + AUTO_TAB_SVG + '<span class="wbs-automation-stop-label">停止运行</span></button>',
       '<div class="wbs-fab" title="' + WBS_BRAND + '">',
       '<span class="wbs-fab-health-dot" title="会话状态" style="display:none"></span>',
-      '<svg class="wbs-robot-masks" width="0" height="0" aria-hidden="true" focusable="false"><defs><mask id="wbs-robot-face-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="82" height="64" style="mask-type:luminance">',
-      '<rect width="82" height="64" fill="white"/><rect class="wbs-robot-cutout" x="22" y="23" width="12" height="18" rx="6" fill="black"/><rect class="wbs-robot-cutout" x="48" y="23" width="12" height="18" rx="6" fill="black"/>',
-      '</mask></defs></svg>',
       '<div class="click">',
       '<button class="button up" type="button" aria-label="' + WBS_BRAND + '，点击打开面板，可拖动">',
-      '<span class="wbs-fab-antenna" aria-hidden="true"></span>',
+      '<img class="wbs-fab-logo" src="' + WBS_LOGO + '" alt="" draggable="false">',
       '<span class="wbs-fab-antenna-dot" id="wbs-fab-sleep-light" title="允许电脑休眠（默认）"></span>',
-      '<div class="speak dblink"><div class="wrap"><div class="eye double-blink"></div><div class="eye double-blink"></div></div></div>',
       '</button>',
       '</div>',
       '</div>',
@@ -5361,30 +5357,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     exploreBtn.style.display = 'none'; // 找到可见会话输入区并完成定位后才显示，避免登录页出现悬空按钮。
 
     /* ———— 会话模块（session）：暂存提示词、会话消息索引 & 快捷短语 ————
-     * 暂存提示词/快捷短语由 daemon 持久化；消息索引开关保存在渲染器 localStorage。
-     * stash 按钮显隐受「暂存提示词」开关影响；explore 按钮与面板选项受「快捷短语」开关/列表影响。 */
-    var MESSAGE_NAV_ENABLED_KEY = 'keepwork.session.messageNavigationEnabled';
-    // 宿主自带右侧对话栏（conversation-history-navigation）：5 轮以上、窗口足够宽
-    // 才出现，和 keepWork 的会话消息索引功能重叠。默认隐藏；用户想看原生栏时再打开。
-    var NATIVE_HISTORY_NAV_ENABLED_KEY = 'keepwork.session.nativeHistoryNavEnabled';
+     * 暂存提示词/快捷短语由 daemon 持久化。右侧对话栏不再提供开关：
+     * WorkBuddy 自带的 conversation-history-navigation 出现时优先用原生的，
+     * 不出现（少于 5 轮、窗口偏窄）时由 keepWork 的消息索引在同样位置接管。 */
+    var nativeHistoryNavPresent = null;
+    function messageNavOn() {
+      return !nativeHistoryNavPresent;
+    }
     // 会话用量开关使用 renderer localStorage，默认开启，不依赖 daemon 状态。
     var FORK_ENABLED_KEY = 'keepwork.session.forkEnabled';
     var FORK_OPEN_KEY = 'keepwork.session.pendingForkOpen.' + PROFILE_ID;
-    function readMessageNavigationEnabled() {
-      try { return localStorage.getItem(MESSAGE_NAV_ENABLED_KEY) !== '0'; } catch (_) { return true; }
-    }
-    function writeMessageNavigationEnabled(enabled) {
-      try { localStorage.setItem(MESSAGE_NAV_ENABLED_KEY, enabled ? '1' : '0'); } catch (_) {}
-    }
-    function readNativeHistoryNavEnabled() {
-      try { return localStorage.getItem(NATIVE_HISTORY_NAV_ENABLED_KEY) === '1'; } catch (_) { return false; }
-    }
-    function writeNativeHistoryNavEnabled(enabled) {
-      try { localStorage.setItem(NATIVE_HISTORY_NAV_ENABLED_KEY, enabled ? '1' : '0'); } catch (_) {}
-    }
-    function messageNavOn() {
-      return !!sessState.messageNav && !sessState.nativeHistoryNav;
-    }
     function readForkEnabled() {
       try { return localStorage.getItem(FORK_ENABLED_KEY) !== '0'; } catch (_) { return true; }
     }
@@ -5393,8 +5375,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     var sessState = {
       stash: true,
-      messageNav: readMessageNavigationEnabled(),
-      nativeHistoryNav: readNativeHistoryNavEnabled(),
       usageSummary: conversationUsageEnabled,
       fork: readForkEnabled(),
       phrase: true,
@@ -5416,15 +5396,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 同步 UI：会话开关 + 快捷短语列表区显隐
       var pane0 = enhancePane;
       var swS = pane0 && pane0.querySelector('#wbs-sess-stash');
-      var swN = pane0 && pane0.querySelector('#wbs-sess-message-nav');
-      var swHN = pane0 && pane0.querySelector('#wbs-sess-native-nav');
       var swU = pane0 && pane0.querySelector('#wbs-sess-usage-summary');
       var swF = pane0 && pane0.querySelector('#wbs-sess-fork');
       var swP = pane0 && pane0.querySelector('#wbs-sess-phrase');
       var area = pane0 && pane0.querySelector('#wbs-qp-area');
       if (swS) swS.checked = !!sessState.stash;
-      if (swN) swN.checked = !!sessState.messageNav;
-      if (swHN) swHN.checked = !!sessState.nativeHistoryNav;
       if (swU) swU.checked = !!conversationUsageEnabled;
       if (swF) swF.checked = !!sessState.fork;
       if (swP) swP.checked = !!sessState.phrase;
@@ -6093,21 +6069,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       } catch (e) {}
     }
 
-    // 官方导航由 React 管理，直接删除会让切会话时的卸载抛出 removeChild NotFoundError。
-    // 只通过 CSS 隐藏，保留父子关系；新建的导航自动匹配，关闭开关或销毁注入时恢复。
-    // 选择器不绑定具体标签（aside/div/nav），官方换根节点也不会漏。
-    function setOfficialConversationHistoryNavigationHidden(hidden) {
-      var html = document.documentElement;
-      if (!html) return;
-      if (hidden) {
-        html.setAttribute('data-wbs-hide-native-history-nav', '');
-        html.setAttribute('data-wbs-message-nav', ''); // 兼容旧样式/旧注入
-      } else {
-        html.removeAttribute('data-wbs-hide-native-history-nav');
-        html.removeAttribute('data-wbs-message-nav');
-      }
-    }
-
     // 会话消息导航：完整索引来自 controller.messageStore，DOM 仅用于判断当前可见位置。
     function createMessageNavigation() {
       var surface = null;
@@ -6254,13 +6215,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         tooltip.setAttribute('role', 'navigation');
         tooltip.setAttribute('aria-label', '用户提示词列表');
         tooltip.hidden = true;
-        detail = el('div', 'wbs-message-nav-tooltip wbs-message-nav-detail');
-        detail.id = 'wbs-message-nav-detail';
-        detail.setAttribute('role', 'tooltip');
-        detail.hidden = true;
         root.appendChild(rail);
         root.appendChild(tooltip);
-        root.appendChild(detail);
         // 挂 document.body：view 容器祖先里的 transform（_gridViewItem_* 恒等矩阵）
         // 会劫持 position:fixed 的 containing block，使视口坐标偏移。
         var mount = document.body;
@@ -6279,7 +6235,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         listen(root, 'pointercancel', onNavPointerCancel);
         listen(root, 'lostpointercapture', onNavPointerCancel);
         listen(tooltip, 'scroll', onFlyoutScroll, { passive: true });
-        listen(detail, 'scroll', onFlyoutScroll, { passive: true });
+        // 悬停整条索引即可展开，和原生栏一致；移入浮层时取消收起计时。
+        listen(rail, 'mouseenter', function () {
+          if (hidden) return;
+          var button = (activeId && buttons[activeId]) || rail.firstElementChild;
+          if (button) showTooltip(turnForButton(button), button);
+        });
+        listen(rail, 'mouseleave', function () { hideTooltip(false); });
+        listen(tooltip, 'mouseenter', function () {
+          if (tooltipTimer) { clearTimeout(tooltipTimer); tooltipTimer = null; }
+        });
         ['pointerdown', 'pointerup', 'click', 'keydown', 'wheel'].forEach(function (type) {
           listen(root, type, function (event) { event.stopPropagation(); });
         });
@@ -6299,6 +6264,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         var viewport = surface.viewportElement.getBoundingClientRect();
         var top = Math.max(rect.top, viewport.top), bottom = Math.min(rect.bottom, viewport.bottom);
+        var rightEdge = Math.min(rect.left + rect.width, viewport.right);
         if (bottom <= top) { root.style.display = 'none'; hideTooltip(true); return; }
         rect = { left:Math.max(rect.left, viewport.left), top:top, height:bottom-top };
         root.style.display = 'block';
@@ -6310,8 +6276,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           (railHeight - Math.min(railChrome, railHeight)) / Math.max(1, markerCount)));
         root.style.height = railHeight + 'px';
         root.style.top = (rect.top + (rect.height - railHeight) / 2) + 'px';
-        var left = rect.left + 12;
-        root.style.left = Math.max(8, Math.min(window.innerWidth - 28, left)) + 'px';
+        // 与 WorkBuddy 自带的 conversation-history-navigation 一样贴会话区右边缘。
+        var NAV_RAIL_WIDTH = 40;
+        var left = rightEdge - NAV_RAIL_WIDTH - 12;
+        root.style.left = Math.max(rect.left + 8, Math.min(window.innerWidth - NAV_RAIL_WIDTH - 8, left)) + 'px';
         root.style.setProperty('--wbs-message-nav-marker-height', markerHeight + 'px');
         positionFlyouts();
       }
@@ -6424,31 +6392,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       function positionFlyouts() {
         if (!tooltip || tooltip.hidden || !anchorButton) return;
         var margin = 8, gap = 8;
-        // 为右侧详情预留空间；窄窗口同时缩小两列，避免详情覆盖列表或超出视口。
+        // 右侧栏向左展开，宽度与 WorkBuddy 自带的对话栏保持同一量级。
         var area = WBS_COMPAT.findConversationArea(document, surface && surface.viewportElement);
         if (!area || !area.rect) { hideTooltip(true); return; }
         var bounds = area.rect;
-        tooltip.style.maxHeight = Math.max(1, bounds.height - margin * 2) + 'px';
-        if (detail) detail.style.maxHeight = tooltip.style.maxHeight;
+        var maxHeight = Math.min(400, Math.max(1, bounds.height - margin * 2));
+        tooltip.style.maxHeight = maxHeight + 'px';
         var rootRect = root.getBoundingClientRect();
-        var left = Math.max(bounds.left + margin, Math.min(rootRect.right + gap, bounds.right - margin - 160));
-        var available = Math.max(0, bounds.right - left - margin - gap);
-        var listWidth = Math.min(380, available * 0.46);
-        var detailWidth = Math.min(440, available - listWidth);
+        // 右侧栏向左展开，和 WorkBuddy 自带的对话栏方向一致。
+        var listWidth = Math.min(320, Math.max(220, bounds.width * 0.28));
+        var left = Math.max(bounds.left + margin, rootRect.left - gap - listWidth);
         tooltip.style.width = listWidth + 'px';
         tooltip.style.left = left + 'px';
         var buttonRect = anchorButton.getBoundingClientRect();
         var height = tooltip.getBoundingClientRect().height;
         tooltip.style.top = Math.max(bounds.top + margin, Math.min(bounds.bottom - height - margin,
           buttonRect.top + buttonRect.height / 2 - height / 2)) + 'px';
-        if (!detail || detail.hidden || !previewRow) return;
-        var rowRect = previewRow.getBoundingClientRect();
-        var listRect = tooltip.getBoundingClientRect();
-        if (rowRect.bottom <= listRect.top || rowRect.top >= listRect.bottom) { hideDetail(); return; }
-        detail.style.width = detailWidth + 'px';
-        detail.style.left = (left + listWidth + gap) + 'px';
-        detail.style.top = Math.max(bounds.top + margin, Math.min(bounds.bottom - detail.getBoundingClientRect().height - margin,
-          rowRect.top)) + 'px';
       }
 
       function markerTurnIndices(count) {
@@ -6490,7 +6449,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           row.type = 'button';
           row.title = messageText(turns[ti].userMessage, 600) || rowText;
           row.setAttribute('data-wbs-message-nav-id', turns[ti].id);
-          row.setAttribute('aria-describedby', detail.id);
+          if (detail) row.setAttribute('aria-describedby', detail.id);
           tooltip.appendChild(row);
           promptRows[turns[ti].id] = row;
         }
@@ -6979,10 +6938,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         sync();
       }, 3000);
       registerDisposer(function () { clearInterval(navHeartbeat); });
-      setOfficialConversationHistoryNavigationHidden(!sessState.nativeHistoryNav);
       setEnabled(messageNavOn());
       registerDisposer(function () {
-        setOfficialConversationHistoryNavigationHidden(false);
         disposed = true;
         if (syncTimer) clearTimeout(syncTimer);
         if (tooltipTimer) clearTimeout(tooltipTimer);
@@ -6995,26 +6952,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
       return { sync: sync, setEnabled: setEnabled, updateLayout: position };
     }
-    var messageNavigation = createMessageNavigation();
-    // 原生右侧栏与 keepWork 消息索引互斥：开原生就收起 keepWork 的，反之隐藏原生。
-    function applyNativeHistoryNavigationPreference() {
-      setOfficialConversationHistoryNavigationHidden(!sessState.nativeHistoryNav);
-      if (messageNavigation) messageNavigation.setEnabled(messageNavOn());
-    }
     // 宿主只在「5 轮以上 + 窗口足够宽」时才挂载 conversation-history-navigation，
-    // 且可能在新会话里晚于注入出现。轻量轮询探测，首次出现时按当前偏好隐藏/保留，
-    // 同时留一条 console 证据，方便用户确认到底是哪一侧的栏。
-    var nativeHistoryNavPresent = null;
+    // 且可能在新会话里晚于注入出现。优先用原生栏；原生不出现时 keepWork 的索引
+    // 在同样的右侧位置接管。没有开关，探测结果直接决定谁显示。
+    function hasNativeHistoryNavigation() {
+      var node = document.querySelector('.conversation-history-navigation');
+      return !!(node && node.getBoundingClientRect().width > 0);
+    }
+    nativeHistoryNavPresent = hasNativeHistoryNavigation();
+    var messageNavigation = createMessageNavigation();
     setBuildInterval(function () {
-      var present = !!document.querySelector('.conversation-history-navigation');
+      var present = hasNativeHistoryNavigation();
       if (present === nativeHistoryNavPresent) return;
       nativeHistoryNavPresent = present;
-      if (!present) return;
-      setOfficialConversationHistoryNavigationHidden(!sessState.nativeHistoryNav);
+      if (messageNavigation) messageNavigation.setEnabled(messageNavOn());
       try {
-        console.log('[WBS] 检测到宿主右侧对话栏：' + (sessState.nativeHistoryNav ? '保留（用户选择原生）' : '已隐藏'));
+        console.log('[WBS] 右侧对话栏切换为' + (present ? ' WorkBuddy 自带' : ' keepWork 备用'));
       } catch (_) {}
-    }, 2000);
+    }, 1000);
     var forkBusy = false;
     var forkSyncTimer = null;
     var forkTooltip = el('span', 'wbs-telemetry-tooltip wbs-fork-tooltip');
@@ -8445,11 +8400,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       setBuildInterval(syncAutomationStopPosition, 250);
       setBuildTimeout(refreshAutomationStop, 700);
     }
-    var fabAppearance = createFabAppearance({
-      fab: fab, root: root, storage: localStorage, key: 'wbs-fab-style-' + PROFILE_ID,
-      defaultStyle: CAPS.nativeComposer ? 'black' : CAPS.robotStyle,
-      allowedStyles: CAPS.nativeComposer ? ['white', 'black'] : undefined,
-    });
     var panel = root.querySelector('.wbs-panel');
     var body = root.querySelector('.wbs-body');
     var accountsPane = root.querySelector('[data-pane="account"]');
@@ -13522,13 +13472,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '</div>' +
         '</div>') +
         '<div class="wbs-pcard wbs-fab-settings">' +
-        '<div class="wbs-pcard-title">悬浮机器人</div>' +
-        '<div class="wbs-theme-seg wbs-robot-seg" role="radiogroup" aria-label="机器人外观">' +
-        (codeBuddyTheme ? '' : '<label class="wbs-theme-opt wbs-robot-option" title="跟随发送按钮的主题色"><input type="radio" name="wbs-robot-style" value="theme"><span>主题色</span></label>') +
-        '<label class="wbs-theme-opt wbs-robot-option" title="白底黑眼"><input type="radio" name="wbs-robot-style" value="white"><span>白色</span></label>' +
-        '<label class="wbs-theme-opt wbs-robot-option" title="黑底白眼"><input type="radio" name="wbs-robot-style" value="black"><span>黑色</span></label>' +
-        (codeBuddyTheme ? '' : '<label class="wbs-theme-opt wbs-robot-option" title="毛玻璃底与镂空眼睛"><input type="radio" name="wbs-robot-style" value="glass"><span>毛玻璃</span></label>') +
-        '</div>' +
+        '<div class="wbs-pcard-title">悬浮图标</div>' +
         '<div class="wbs-ask-row">' +
         '<label class="wbs-ask-label" for="wbs-fab-auto-dock">自动贴边<span class="wbs-ask-hint">闲置 5 秒后收起，鼠标靠近即展开</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-fab-auto-dock"><span class="wbs-switch-slider"></span></label>' +
@@ -13661,16 +13605,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<span class="wbs-nd-title">暂存提示词</span>' +
         '<span class="wbs-nd-hint">暂存想法择机发送，发送后自动删除</span>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-sess-stash"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">会话消息索引</span>' +
-        '<span class="wbs-nd-hint">悬停预览，点击或拖动快速定位消息</span>' +
-        '<label class="wbs-switch" title="在会话左侧显示消息索引"><input type="checkbox" id="wbs-sess-message-nav"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">宿主右侧对话栏</span>' +
-        '<span class="wbs-nd-hint">WorkBuddy 自带的消息导航；默认隐藏避免双栏</span>' +
-        '<label class="wbs-switch" title="开启后显示 WorkBuddy 自带的右侧对话栏（仅在 5 轮以上、窗口足够宽时出现）；关闭则由 keepWork 的会话消息索引接管"><input type="checkbox" id="wbs-sess-native-nav"><span class="wbs-switch-slider"></span></label>' +
         '</div>' +
         '<div class="wbs-nd-row">' +
         '<span class="wbs-nd-title">会话用量汇总</span>' +
@@ -14317,14 +14251,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         syncThemeTakeoverVisibility(sessState.themeTakeover);
         syncSessionModule();
       }
-      themePane.querySelectorAll('input[name="wbs-robot-style"]').forEach(function (input) {
-        input.checked = input.value === fabAppearance.get();
-        input.closest('.wbs-theme-opt').classList.toggle('active', input.checked);
-        input.addEventListener('change', function () {
-          if (input.checked) fabAppearance.set(input.value);
-          themePane.querySelectorAll('input[name="wbs-robot-style"]').forEach(function (radio) { radio.closest('.wbs-theme-opt').classList.toggle('active', radio.checked); });
-        });
-      });
       var shadowSwitch = themePane.querySelector('#wbs-text-shadow');
       if (shadowSwitch) {
         shadowSwitch.addEventListener('change', function () {
@@ -18341,21 +18267,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!pane2) { syncSessionModule(); return; }
       var swS = pane2.querySelector('#wbs-sess-stash');
       if (swS) swS.addEventListener('change', function () { setSessionSwitchWire('stashEnabled', this); });
-      var swN = pane2.querySelector('#wbs-sess-message-nav');
-      if (swN) swN.addEventListener('change', function () {
-        sessState.messageNav = !!this.checked;
-        writeMessageNavigationEnabled(sessState.messageNav);
-        applyNativeHistoryNavigationPreference();
-      });
-      var swHN = pane2.querySelector('#wbs-sess-native-nav');
-      if (swHN) {
-        swHN.checked = !!sessState.nativeHistoryNav;
-        swHN.addEventListener('change', function () {
-          sessState.nativeHistoryNav = !!this.checked;
-          writeNativeHistoryNavEnabled(sessState.nativeHistoryNav);
-          applyNativeHistoryNavigationPreference();
-        });
-      }
       var swU = pane2.querySelector('#wbs-sess-usage-summary');
       if (swU) {
         swU.checked = conversationUsageEnabled;
@@ -21592,24 +21503,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fork-button:disabled{opacity:.45;cursor:default}',
     'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
     'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
-    /* 宿主右侧对话栏：默认隐藏；不绑定具体标签，官方换根节点也不会漏 */
-    'html[data-wbs-hide-native-history-nav] .conversation-history-navigation,html[data-wbs-message-nav] .conversation-history-navigation{display:none!important}',
-    '.wbs-message-nav-root{position:fixed;width:24px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wb-color-text-primary,#1f1f1f)}',
-    '.wbs-message-nav-rail{display:flex;width:24px;height:100%;box-sizing:border-box;flex-direction:column;align-items:center;justify-content:flex-start;gap:0;overflow:hidden;padding:6px 0;border:1px solid transparent;border-radius:8px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 16%,transparent);box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:auto;touch-action:none;cursor:pointer;scrollbar-width:none;transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease,backdrop-filter .18s ease}',
-    '.wbs-message-nav-rail:hover,.wbs-message-nav-rail:focus-within{border-color:color-mix(in srgb,var(--wb-border-subtle,#d9dadd) 72%,transparent);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 48%,transparent);box-shadow:0 5px 18px rgba(24,28,36,.10);backdrop-filter:blur(14px) saturate(1.12);-webkit-backdrop-filter:blur(14px) saturate(1.12)}',
+    '.wbs-message-nav-root{position:fixed;width:40px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-message-nav-rail{display:flex;width:40px;height:100%;box-sizing:border-box;flex-direction:column;align-items:flex-end;justify-content:flex-start;gap:0;overflow:hidden;padding:6px 6px 6px 0;border:0;border-radius:10px;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:auto;touch-action:none;cursor:pointer;scrollbar-width:none;transition:background-color .18s ease,box-shadow .18s ease}',
+    '.wbs-message-nav-rail:hover,.wbs-message-nav-rail:focus-within{background:color-mix(in srgb,var(--wb-bg-popover,#fff) 42%,transparent);box-shadow:0 5px 18px rgba(24,28,36,.10);backdrop-filter:blur(14px) saturate(1.12);-webkit-backdrop-filter:blur(14px) saturate(1.12)}',
     '.wbs-message-nav-rail::-webkit-scrollbar{display:none}',
-    '.wbs-message-nav-marker{display:flex;width:22px;height:var(--wbs-message-nav-marker-height,12px);min-height:var(--wbs-message-nav-marker-height,12px);box-sizing:border-box;flex:0 0 var(--wbs-message-nav-marker-height,12px);align-items:center;justify-content:center;padding:0;border:1px solid transparent;border-radius:4px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 10%,transparent);color:var(--wb-icon-secondary,#72757d);cursor:pointer;outline:none;transition:none}',
+    '.wbs-message-nav-marker{display:flex;width:40px;height:var(--wbs-message-nav-marker-height,12px);min-height:var(--wbs-message-nav-marker-height,12px);box-sizing:border-box;flex:0 0 var(--wbs-message-nav-marker-height,12px);align-items:center;justify-content:flex-end;padding:0 6px 0 0;border:0;border-radius:4px;background:transparent;color:var(--wb-color-text-secondary,#72757d);cursor:pointer;outline:none;transition:color .15s ease}',
     '.wbs-message-nav-marker:focus-visible{box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-accent-blue,#4f86ff) 62%,transparent)}',
-    '.wbs-message-nav-dot{display:block;width:5px;height:min(2px,var(--wbs-message-nav-marker-height,12px));border-radius:2px;background:currentColor;opacity:.62;transition:none}',
-    '.wbs-message-nav-marker.is-active .wbs-message-nav-dot{width:14px;opacity:1}',
-    '.wbs-message-nav-tooltip{position:fixed;max-height:80vh;box-sizing:border-box;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;padding:10px 11px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.14));border-radius:8px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 84%,transparent);color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 12px 34px rgba(20,24,32,.18),inset 0 1px 0 rgba(255,255,255,.38);backdrop-filter:blur(22px) saturate(1.24);-webkit-backdrop-filter:blur(22px) saturate(1.24);pointer-events:auto;opacity:1}',
-    '.wbs-message-nav-tooltip.is-visible{opacity:1}.wbs-message-nav-tooltip[hidden]{display:none}',
+    '.wbs-message-nav-dot{display:block;width:14px;height:2px;border-radius:1px;background:currentColor;opacity:.38;transition:width .16s ease,opacity .16s ease}',
+    '.wbs-message-nav-marker:hover .wbs-message-nav-dot,.wbs-message-nav-marker.is-active .wbs-message-nav-dot{width:24px;opacity:1}',
+    '.wbs-message-nav-tooltip{position:fixed;max-height:min(400px,80vh);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;padding:6px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.14));border-radius:12px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 92%,transparent);color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 12px 34px rgba(20,24,32,.18),inset 0 1px 0 rgba(255,255,255,.38);backdrop-filter:blur(22px) saturate(1.24);-webkit-backdrop-filter:blur(22px) saturate(1.24);pointer-events:auto;opacity:0;transform:translateX(4px);transition:opacity .16s ease,transform .16s ease}',
+    '.wbs-message-nav-tooltip.is-visible{opacity:1;transform:none}.wbs-message-nav-tooltip[hidden]{display:none}',
     '.wbs-message-nav-tooltip::-webkit-scrollbar{width:6px}.wbs-message-nav-tooltip::-webkit-scrollbar-track,.wbs-message-nav-tooltip::-webkit-scrollbar-thumb{background:transparent}.wbs-message-nav-tooltip::-webkit-scrollbar-thumb{border-radius:6px}.wbs-message-nav-tooltip.is-scrolling{scrollbar-color:var(--wb-icon-secondary,#72757d) transparent}.wbs-message-nav-tooltip.is-scrolling::-webkit-scrollbar-thumb{background:var(--wb-icon-secondary,#72757d)}',
-    '.wbs-message-nav-list{padding:4px}.wbs-message-nav-detail{user-select:text;-webkit-user-select:text}',
+    '.wbs-message-nav-list{padding:2px}.wbs-message-nav-detail{display:none!important;user-select:text;-webkit-user-select:text}',
     // 两行预览：行本身只给最小高度，真正的截断靠内层 span 的 -webkit-line-clamp。
     // 固定高度会在行中间裁出半行文字（2 倍缩放下很明显），所以不要写死 height。
-    '.wbs-message-nav-row{display:block;width:100%;min-height:46px;box-sizing:border-box;padding:5px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:12px;line-height:17px;text-align:left;overflow:hidden;cursor:pointer}',
-    '.wbs-message-nav-row-text{display:-webkit-box;overflow:hidden;text-overflow:ellipsis;white-space:normal;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:17px}',
+    '.wbs-message-nav-row{display:block;width:100%;min-height:36px;box-sizing:border-box;padding:6px 9px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12.5px;line-height:18px;text-align:left;overflow:hidden;cursor:pointer}',
+    '.wbs-message-nav-row-text{display:-webkit-box;overflow:hidden;text-overflow:ellipsis;white-space:normal;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:18px}',
     '.wbs-message-nav-row:hover,.wbs-message-nav-row.is-preview,.wbs-message-nav-row:focus-visible,.wbs-message-nav-row[aria-current="true"]{background:var(--wb-bg-hover,rgba(0,0,0,.06));border-color:var(--wb-border-subtle,rgba(20,24,32,.14))}.wbs-message-nav-row:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:-2px}',
     '.wbs-message-nav-role{display:table;margin-bottom:4px;padding:1px 5px;border:1px solid var(--wb-border-subtle);border-radius:4px;background:var(--wb-bg-secondary);color:var(--wb-color-text-secondary);font-size:10px;font-weight:600;line-height:1.4;white-space:nowrap}',
     '.wbs-message-nav-answer{margin-top:8px;padding-top:8px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.12))}',
@@ -21678,6 +21587,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fab .speak{position:relative;z-index:2;font-size:15px}',
     '.wbs-fab .wrap{display:flex;align-items:center;justify-content:center;gap:14px;height:18px}',
     '.wbs-fab .eye{display:block;width:12px;height:18px;border-radius:6px;background:var(--wbs-robot-eye);scale:1;animation:wbs-robot-blink 7s infinite;transition:scale .18s ease}',
+    /* 悬浮球改为品牌图标：旧机器人 CSS 保留为增量注入兼容，但不再参与渲染。 */
+    '.wbs-fab .button{background:transparent;box-shadow:none;border-radius:18px;overflow:visible;backdrop-filter:none;-webkit-backdrop-filter:none}',
+    '.wbs-fab .button:before,.wbs-fab .button:after{display:none!important}',
+    '.wbs-fab .wbs-fab-antenna{display:none!important}',
+    '.wbs-fab .wbs-fab-logo{display:block;width:72px;height:72px;border-radius:17px;object-fit:cover;box-shadow:0 10px 22px rgba(18,38,86,.28);pointer-events:none;user-select:none;-webkit-user-drag:none}',
+    '.wbs-fab .wbs-fab-antenna-dot{left:auto;right:0;top:-2px;transform:none;width:14px;height:14px;background:#c7cbd4;border:2px solid var(--wb-bg-primary,#fff);box-shadow:0 1px 4px rgba(0,0,0,.18)}',
+    '.wbs-fab .eye,.wbs-fab .speak{display:none!important}',
     '@keyframes wbs-robot-blink{0%,43%,47%,100%{transform:scaleY(1)}45%{transform:scaleY(.15)}}',
 
 
@@ -21689,7 +21605,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fab:hover{transform:scale(0.5)}.wbs-fab:hover .eye{scale:1.18}',
     '.wbs-fab:active{transform:scale(0.5) translate(2px,2px)}',
     '.wbs-fab.is-quiet{transform:translateX(var(--wbs-fab-quiet-shift,59px)) scale(0.5);clip-path:inset(-100px var(--wbs-fab-quiet-clip,0px) -100px -100px)}',
-    '.wbs-fab.is-quiet .click{transform:rotate(-90deg)}',
+    '.wbs-fab.is-quiet .click{transform:none}',
     '.wbs-fab.is-quiet .wbs-fab-health-dot{visibility:hidden}',
     '.wbs-fab.is-quiet .wbs-fab-antenna,.wbs-fab.is-quiet .wbs-fab-antenna-dot{visibility:hidden}',
     '.wbs-fab .button:focus-visible{outline:3px solid var(--wb-accent-blue,#4f86ff);outline-offset:5px}',
