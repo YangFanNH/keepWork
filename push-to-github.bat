@@ -152,11 +152,22 @@ if errorlevel 1 (
   if "!TAGTIP!"=="!HEADTIP!" (
     echo   标签 !TAG! 已存在且指向当前提交，跳过创建
   ) else (
-    echo   [X] 标签 !TAG! 已存在但指向 !TAGTIP!，当前提交是 !HEADTIP!
-    echo       说明版本号没升，按项目规则先升版本：
-    echo         node tools\bump-version.js x.y.z
-    goto :abort
+    echo   [!] 标签 !TAG! 已指向 !TAGTIP!，当前提交是 !HEADTIP!
+    echo       版本号没升。两种处理：
+    echo         要发新版本 - 先 node tools\bump-version.js x.y.z 再重跑
+    echo         只推这次提交 - 选 Y，标签保持指向原发布点
+    choice /c YN /n /m "   只推送分支、标签保持不动吗 [Y/N] "
+    if errorlevel 2 (
+      echo   已取消：先升版本再重跑。
+      goto :abort
+    )
+    set "SKIPTAG=1"
   )
+)
+
+if defined SKIPTAG (
+  echo   已跳过标签推送，分支已更新
+  goto :done
 )
 
 git push origin "refs/tags/!TAG!"
