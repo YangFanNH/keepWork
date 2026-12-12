@@ -130,6 +130,32 @@ LICENSE）。确认内容可弃后再 `git push --force-with-lease`，别用 `pu
 后续步骤全部 skipped，一个都执行不到。而 GitHub **不提供事后切换对象格式**，只能删库
 重建。建仓时保持默认 SHA-1，别选 SHA-256 —— 那会让 CI 与自动打包全部失效。
 
+**流水线踩过的六个坑（都已修，别再踩）：**
+
+1. workflow 级 `env` 里**别用 `inputs.*`** —— 它只在 `workflow_dispatch` 下存在，
+   push 事件引用会让整个 workflow 判为无效且**静默不运行**（workflow 显示 active，
+   运行列表里一条都没有）。用 `github.event.inputs.*`。
+2. **回归测试必须跑在 windows-latest，且不要加 `shell: bash`** —— 测试依赖 Windows
+   路径语义，而 Git Bash 的 MSYS 转换会把传给子进程的 `C:\...` 改写成 `/c/...`，
+   路径比对就失败。需要 `$GITHUB_OUTPUT` 的步骤才单独加 bash。
+3. **两个构建脚本的 profile 名不一样**：`build-win-zip.sh` 用 `workbuddy-cn`，
+   `build-linux-deb.sh` 用短名 `cn`。传错**不会报错**——四个包全被 `return` 跳过、
+   脚本仍 exit 0，直到产物核对才暴露成「构建成功却没有文件」。
+4. `build-win-zip.sh` 默认从 npmmirror 下载 Node，**海外 runner 上不可靠**；CI 里
+   显式设 `KEEPWORK_NODE_URL` 走 nodejs.org（`build-linux-deb.sh` 本来就是官方源）。
+5. 打包依赖 `scripts/Start-keepWork.cmd` / `Stop-keepWork.cmd`（便携包根目录入口）。
+   它们曾长期漏提交，导致 staging 必然失败；本地因为残留副本所以看不出来。
+6. 图标只认 `release/keepWork.ico` 会让 Inno 编译失败（iss 里写死了
+   `Source: scripts\keepWork.ico`）。现已回退到唯一真源 `scripts/assets/keepWork.ico`。
+
+**改完 workflow 必须重打 tag 再推**：tag 触发用的是 **tag 所指提交**里的 workflow
+文件，只推 main 不会让已有 tag 重新构建。做法：`git tag -d vX.Y.Z` 重建 → 删远程
+tag → 重推。
+
+**验证流水线时注意两点**：GitHub API 未认证每小时只有 60 次，轮询会被限流到全空；
+日志下载要仓库 admin 权限，所以让失败步骤把关键输出发成 `::error::` 注解
+（注解公开可读），别指望能拉日志。
+
 **推 tag 会自动出安装包，不必本地打包。** `.github/workflows/release.yml` 在 `v*`
 标签推送时构建 Windows 安装包 / 便携 zip 与 Linux deb，并直接创建 Release。
 只构建 `workbuddy-cn` 一个 profile —— 完整脚本默认遍历 4 个品牌（keepWork /
