@@ -1,0 +1,206 @@
+name: Release
+
+# 推 v* 标签即自动打包并发布 Release，不需要本地构建。
+# 产物：Windows 安装包 + 便携 zip、Linux deb。
+#
+# 为什么只做 Windows 与 Linux：
+# build-mac-dmg.sh 需要本地已存在的 keepWork.app 壳（Contents/MacOS/launcher 是
+# 二进制，带可执行位与签名），仓库里没有这个壳，干净 runner 上无法生成。
+# 要做 mac 只能先把壳作为构建资产上传、再由流水线拉取，那属于另一个决定。
+#
+# 只构建 workbuddy-cn 这一个 profile（对应 keepWork 品牌）。完整脚本默认遍历
+# 4 个 profile（keepWork / keepWork-AI / CodeDaddy-CN / CodeDaddy），
+# 每个都要重新下载 Node 运行时并编译一次安装包，CI 上没必要跑四遍。
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已存在的标签，例如 v2.4.9
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  PROFILE: workbuddy-cn
+
+jobs:
+  verify:
+    name: 版本与校验
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: 标签与源码版本必须一致
+        id: check
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          src="$(node -p "require('./package.json').version")"
+          if [ "$ver" != "$src" ]; then
+            echo "::error::标签 $TAG 与源码版本 $src 不一致，先 bump-version 或改标签"
+            exit 1
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "版本 $ver"
+
+      - name: 静态校验
+        run: |
+          node tools/check-syntax.js
+          node tools/check-version.js
+          node tools/verify-sources.js
+          node tools/check-packaging.js
+
+      - name: 回归测试
+        run: node tools/run-tests.js
+
+  windows:
+    name: Windows 安装包
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      # build-win-zip.sh 要求 Go 1.24+ 编译原生启动器
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      # 生成图标与版本信息（.syso）；缺它仍能出包，但 exe 没有图标
+      - name: 安装 go-winres
+        shell: bash
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # build-win-installer.ps1 按 Program Files (x86)\Inno Setup 6\ISCC.exe 查找
+      - name: 安装 Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      # Node 运行时与 ws 由脚本自行下载/生成（带 sha256 校验），仓库不含这些
+      - name: 生成 staging
+        shell: bash
+        env:
+          KEEPWORK_BUILD_PROFILE: ${{ env.PROFILE }}
+          KEEPWORK_BUILD_VERSION: ${{ needs.verify.outputs.version }}
+        run: bash scripts/build-win-zip.sh
+
+      - name: 编译安装包
+        shell: pwsh
+        run: |
+          ./scripts/build-win-installer.ps1 `
+            -Profile $env:PROFILE `
+            -Version '${{ needs.verify.outputs.version }}' `
+            -OutputDirectory (Join-Path $PWD 'release/windows')
+
+      - name: 核对产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh release/windows/
+          test -f "release/windows/keepWork-Setup-${{ needs.verify.outputs.version }}.exe"
+          test -f "release/windows/keepWork-Portable-${{ needs.verify.outputs.version }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            release/windows/*.exe
+            release/windows/*.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux deb
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: 安装打包工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev fakeroot
+
+      # 脚本自己下载 Node 运行时与 ws，并从源码组装 staging
+      - name: 构建 deb
+        env:
+          KEEPWORK_BUILD_PROFILE: ${{ env.PROFILE }}
+          KEEPWORK_BUILD_VERSION: ${{ needs.verify.outputs.version }}
+        run: bash scripts/build-linux-deb.sh
+
+      - name: 核对产物
+        run: |
+          set -euo pipefail
+          ls -lh release/linux/
+          test -n "$(ls -A release/linux/*.deb 2>/dev/null)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: release/linux/*.deb
+          if-no-files-found: error
+
+  publish:
+    name: 创建 Release
+    needs: [verify, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      # Release 说明取 CHANGELOG 的对应小节，避免另写一份
+      - name: 提取 CHANGELOG 小节
+        run: |
+          set -euo pipefail
+          ver='${{ needs.verify.outputs.version }}'
+          awk -v ver="$ver" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "详见 CHANGELOG.md" > notes.md
+          fi
+          cat notes.md
+
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$TAG"
+          ver='${{ needs.verify.outputs.version }}'
+          assets=(dist/windows/*.exe dist/windows/*.zip dist/linux/*.deb)
+          ls -lh "${assets[@]}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --title "keepWork $ver" \
+              --notes-file notes.md
+          fi

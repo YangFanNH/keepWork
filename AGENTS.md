@@ -125,6 +125,22 @@ pwsh -File scripts/build-windows-native.ps1 `
 LICENSE）。确认内容可弃后再 `git push --force-with-lease`，别用 `pull --rebase`
 把无关历史合进来 —— 也要先看清它有没有把项目许可证换成建仓默认值。
 
+**推 tag 会自动出安装包，不必本地打包。** `.github/workflows/release.yml` 在 `v*`
+标签推送时构建 Windows 安装包 / 便携 zip 与 Linux deb，并直接创建 Release。
+只构建 `workbuddy-cn` 一个 profile —— 完整脚本默认遍历 4 个品牌（keepWork /
+keepWork-AI / CodeDaddy-CN / CodeDaddy），每个都要重新下载 Node 运行时再编译一遍，
+CI 上跑四遍没必要。
+
+**打包脚本本身自给自足**，流水线不依赖仓库里的二进制：`build-win-zip.sh` 从
+npmmirror 下载 Node 22.23.1 并校验 sha256，`build-linux-deb.sh` 同样自己下载，
+`scripts/node_modules/ws` 缺了会自动 npm 生成。runner 上真正要额外装的只有
+Go 1.24+（编译原生启动器）、go-winres（图标与版本信息）、Inno Setup 6（iscc）。
+
+**macOS 目前无法在 CI 构建，不要直接加 macos job。** `build-mac-dmg.sh` 的输入是
+本地已存在的 `keepWork.app` 壳（`Contents/MacOS/launcher` 是带可执行位与签名的二进制，
+还要保留壳内 Info.plist 与 node_modules），仓库里没有这个壳。要让 mac 自动化，只能
+先把壳当构建资产上传、再由流水线拉取——那是另一个决定。
+
 **这个 bat 必须是 GBK + CRLF，不要“顺手”存成 UTF-8。** cmd 逐行按字节偏移读批处理
 文件，`chcp 65001` 改代码页后行边界算错，`echo` 的命令名被切掉，中文提示开头剩下的
 `[X]` 会被当成命令执行（报「'[X]' 不是内部或外部命令」）。代价是 GitHub 网页显示乱码，
