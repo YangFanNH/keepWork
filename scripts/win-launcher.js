@@ -101,6 +101,11 @@ const CDP_PORT_FILE = path.join(DATA_DIR, 'cdp-port.json');
 const CDP_STARTUP_TIMEOUT_MS = 60000;
 // Electron/ShellExecute 冷启动可能超过 5 秒；过早换端口会让首个实例与重试实例发生单实例冲突。
 const CDP_PORT_RETRY_GRACE_MS = 15000;
+// 关闭宿主后第一次启动：stub 把请求交给正在退出的旧实例后自己 exit=0，旧实例不会
+// 真正拉起带 CDP 的进程，而 stub 的 exit 事件可能来得很晚（实测空等满 60 秒才看到
+// exitCode=0）。用「持续无 CDP 且无本 profile 进程」的静默窗口判定空交接，不依赖
+// exit 事件，避免重试逻辑被迟到的事件饿死。
+const EMPTY_HANDOFF_SILENT_MS = 12000;
 const INJECT_REQUEST_TIMEOUT_MS = 5000;
 // daemon 的 /api/status 可能等待后台客户端进程枚举（Windows 上旧实现曾达数秒）。
 // 启动器的 UI 端口发现与 daemon 状态读取必须容忍这种慢响应：预算过短会把仍在
@@ -250,6 +255,86 @@ function showWindowsNotification(title, message) {
 
 function powershellQuote(value) {
   return "'" + String(value).replace(/'/g, "''") + "'";
+}
+
+// ---------- 启动进度窗口 ----------
+// 启动慢起来可以到 60 秒，期间没有任何可见反馈，用户只会以为「点了没反应」。
+// 这里用一个 detached 的 WinForms 小窗口显示阶段进度：它读状态文件自行刷新，
+// 不参与启动链，任何一步失败都不能让它挡住启动；秒开时（<2s）窗口不显示，
+// 不会闪一下打扰用户。脚本内联为 EncodedCommand，避免新增分发文件。
+const STARTUP_PROGRESS_FILE = path.join(DATA_DIR, 'startup-progress.json');
+const STARTUP_PROGRESS_TIMEOUT_SEC = 180;
+let startupProgressStartedAt = 0;
+
+function writeStartupProgress(percent, label, done = false) {
+  if (!startupProgressStartedAt) return;
+  try {
+    const payload = {
+      percent: Math.max(0, Math.min(100, Math.round(Number(percent) || 0))),
+      label: String(label || ''),
+      elapsed: Date.now() - startupProgressStartedAt,
+      done: Boolean(done),
+      pid: process.pid,
+    };
+    fs.writeFileSync(STARTUP_PROGRESS_FILE, JSON.stringify(payload), 'utf8');
+  } catch (_) {}
+}
+
+function startupProgressScript() {
+  return [
+    "$ErrorActionPreference='SilentlyContinue'",
+    'Add-Type -AssemblyName System.Windows.Forms',
+    'Add-Type -AssemblyName System.Drawing',
+    '$file=' + powershellLiteral(STARTUP_PROGRESS_FILE),
+    '$title=' + powershellLiteral(WBS_BRAND + ' 正在启动'),
+    '$deadline=(Get-Date).AddSeconds(' + STARTUP_PROGRESS_TIMEOUT_SEC + ')',
+    '$form=$null;$bar=$null;$label=$null;$shown=$false',
+    'do {',
+    '  $state=$null',
+    '  if (Test-Path -LiteralPath $file) { try { $state=Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json } catch {} }',
+    '  if ($state -and $state.done) { break }',
+    '  $elapsed=0; if ($state) { try { $elapsed=[int]$state.elapsed } catch {} }',
+    '  if (-not $shown -and $elapsed -ge 2000) {',
+    '    $form=New-Object System.Windows.Forms.Form',
+    '    $form.Text=$title',
+    '    $form.Width=430;$form.Height=120',
+    '    $form.StartPosition=\'CenterScreen\'',
+    '    $form.FormBorderStyle=\'FixedDialog\'',
+    '    $form.MaximizeBox=$false;$form.MinimizeBox=$false;$form.ShowInTaskbar=$false;$form.TopMost=$true',
+    '    $label=New-Object System.Windows.Forms.Label',
+    '    $label.Left=18;$label.Top=14;$label.Width=394;$label.Height=22',
+    '    $bar=New-Object System.Windows.Forms.ProgressBar',
+    '    $bar.Left=18;$bar.Top=46;$bar.Width=394;$bar.Height=20;$bar.Style=\'Continuous\'',
+    '    $form.Controls.Add($label);$form.Controls.Add($bar)',
+    '    $form.Show();$shown=$true',
+    '  }',
+    '  if ($shown -and $state) {',
+    '    $p=0; try { $p=[int]$state.percent } catch {}',
+    '    if ($p -lt 0) { $p=0 }; if ($p -gt 100) { $p=100 }',
+    '    $bar.Value=$p',
+    '    $label.Text=[string]$state.label',
+    '    [System.Windows.Forms.Application]::DoEvents()',
+    '  }',
+    '  Start-Sleep -Milliseconds 250',
+    '} while ((Get-Date) -lt $deadline)',
+    'if ($shown) { try { $form.Close();$form.Dispose() } catch {} }',
+  ].join('\n');
+}
+
+function startStartupProgress() {
+  if (process.platform !== 'win32') return;
+  startupProgressStartedAt = Date.now();
+  writeStartupProgress(2, '正在检查启动环境…');
+  try {
+    runHiddenPowerShell(startupProgressScript(), { detached: true });
+  } catch (error) {
+    log('启动进度窗口不可用（不影响启动）: ' + error.message);
+  }
+}
+
+function finishStartupProgress(label = '启动完成') {
+  if (!startupProgressStartedAt) return;
+  writeStartupProgress(100, label, true);
 }
 
 async function reportAndExit(code, message, stage = 'windows-launcher') {
@@ -1701,6 +1786,7 @@ async function waitForWorkBuddyCdpNative(binary) {
   let restartedAfterHandoff = false;
   let retriedEmptyHandoff = false;
   let retriedAfterUpdate = false;
+  let silentSince = 0;
   let installationChanged = false;
   let launchInstallation = null;
   let launchStartedAt = 0;
@@ -1709,6 +1795,7 @@ async function waitForWorkBuddyCdpNative(binary) {
     installationChanged = false;
     nativeLaunchState = launchWorkBuddy(binary);
     launchStartedAt = Date.now();
+    silentSince = 0;
     log('WorkBuddy 启动请求已派发 method=' + nativeLaunchState.method + ' expectedPort=' + CDP_PORT +
       (nativeLaunchState.pid ? ' pid=' + nativeLaunchState.pid : ''));
   };
@@ -1727,9 +1814,31 @@ async function waitForWorkBuddyCdpNative(binary) {
     const installation = readWorkBuddyInstallation(binary);
     installationChanged = installationChanged || installation.signature !== launchInstallation.signature;
     const launchFailed = nativeLaunchFailed(nativeLaunchState);
-    const handoffExited = Number.isInteger(nativeLaunchState && nativeLaunchState.exitCode) &&
+    // 每轮只做一次 CIM 进程快照，后面所有分支复用。既省一次 spawnSync，
+    // 也让「有没有进程」这个判断基于同一时刻的快照，避免分支间自相矛盾。
+    let running = false;
+    try {
+      running = nativeWorkBuddyRunning();
+    } catch (error) {
+      log('CDP 等待期间进程检测失败（按仍在运行保守处理）: ' + error.message);
+      running = true;
+    }
+    // exit 事件在同步 CIM 查询阻塞事件循环时会迟到甚至错过整个 60 秒窗口，
+    // 不能作为「stub 已交接」的唯一证据。改为观察真实进程：持续无本 profile
+    // 进程且 stub 请求已发出一段时间，即判定为单实例锁吞掉了启动请求。
+    if (!running && Date.now() - launchStartedAt >= 3000) {
+      if (!silentSince) silentSince = Date.now();
+    } else {
+      silentSince = 0;
+    }
+    const exitEvent = Number.isInteger(nativeLaunchState && nativeLaunchState.exitCode) &&
       Date.now() - launchStartedAt >= 5000;
-    if (installationChanged && !retriedAfterUpdate && (launchFailed || handoffExited)) {
+    const silentHandoff = silentSince > 0 && Date.now() - silentSince >= EMPTY_HANDOFF_SILENT_MS;
+    // handoffSignal 表示「这一轮 stub 请求已经交接/放弃」，有两个独立来源：
+    // 迟到的 exit 事件，或持续无进程的静默窗口。它不与 running 绑定，这样
+    // 下面的「宿主已接管但无 CDP」（running）与「空交接」（!running）两条路都能命中。
+    const handoffSignal = exitEvent || silentHandoff;
+    if (installationChanged && !retriedAfterUpdate && (launchFailed || handoffSignal)) {
       retriedAfterUpdate = true;
       // A changed executable/archive during this attempt is evidence of an
       // installation write, even when the launching child exits successfully
@@ -1747,12 +1856,12 @@ async function waitForWorkBuddyCdpNative(binary) {
           return true;
         }
       }
-      if (nativeWorkBuddyRunning()) stopNativeWorkBuddy();
+      if (running) stopNativeWorkBuddy();
       start();
       continue;
     }
     if (launchFailed) {
-      if (!restartedAfterHandoff && !retriedAfterUpdate && nativeWorkBuddyRunning()) {
+      if (!restartedAfterHandoff && !retriedAfterUpdate && running) {
         restartedAfterHandoff = true;
         log('WorkBuddy 启动进程异常退出但同 profile 进程仍在运行，精确停止后重试一次');
         stopNativeWorkBuddy();
@@ -1765,7 +1874,7 @@ async function waitForWorkBuddyCdpNative(binary) {
       error.exitCode = 14;
       throw error;
     }
-    if (!restartedAfterHandoff && !retriedAfterUpdate && handoffExited && nativeWorkBuddyRunning()) {
+    if (!restartedAfterHandoff && !retriedAfterUpdate && handoffSignal && running) {
       restartedAfterHandoff = true;
       log('WorkBuddy 启动请求已被无 CDP 的单实例接管，精确停止后重试一次');
       stopNativeWorkBuddy();
@@ -1773,11 +1882,17 @@ async function waitForWorkBuddyCdpNative(binary) {
       start();
       continue;
     }
-    if (!retriedEmptyHandoff && !retriedAfterUpdate && !restartedAfterHandoff && handoffExited && !nativeWorkBuddyRunning()) {
-      // 旧实例刚退出时启动 stub，可能被残留的单实例锁吞掉：stub 自己 exit=0，
-      // 但没有任何版本化主程序在跑。等锁释放后重来一次，别把 60 秒全耗在等端口。
+    if (!retriedEmptyHandoff && !retriedAfterUpdate && !restartedAfterHandoff && handoffSignal && !running) {
+      // 关闭宿主后第一次启动，stub 把请求交给正在退出的旧实例然后 exit=0，
+      // 但没有任何版本化主程序在跑。等单实例锁真正释放后再拉起，别把整个
+      // 60 秒窗口都耗在等一个永远不会监听的端口上。
       retriedEmptyHandoff = true;
       log('WorkBuddy 启动进程已退出且没有运行实例，等待单实例锁释放后重试一次');
+      // 静默判定不要求 exit 事件已到达，因此这里可能还有一个占着单实例锁、
+      // 却没拉起主程序的 stub。先精确结束它，再等锁释放，避免新 stub 又被吞。
+      try { stopNativeWorkBuddy(); } catch (error) {
+        log('清理空交接残留进程失败（继续重试）: ' + error.message);
+      }
       await waitForVerifiedWorkBuddyExit(binary, 6000);
       await sleep(1500);
       start();
@@ -1800,30 +1915,48 @@ function nativeStartupExitCode(error) {
 async function nativeStartupMain() {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
   log('原生启动入口: scripts=' + SCRIPTS_DIR + ' data=' + DATA_DIR + ' pid=' + process.pid);
+  startStartupProgress();
   const nodeBin = path.join(SCRIPTS_DIR, 'runtime', 'node', 'node.exe');
   if (!fs.existsSync(nodeBin)) throw new Error('安装文件不完整：缺少内置 Node.js');
 
+  writeStartupProgress(8, '正在准备启动端口…');
   await configureCdpPort();
   await configureUiPort();
   let wb = null;
   if (!(await isWorkBuddyCdp())) {
+    writeStartupProgress(16, '正在定位 WorkBuddy 客户端…');
     wb = findWorkBuddyNative();
     if (!wb) {
       const error = new Error('未找到安装时选择的 WorkBuddy 客户端；请重新运行 keepWork 安装程序修改路径');
       throw error;
     }
   }
-  await ensureDaemonNative(nodeBin);
+  writeStartupProgress(26, '正在启动后台服务…');
+  const daemonTicker = setInterval(() => writeStartupProgress(
+    Math.min(48, 26 + Math.round((Date.now() - startupProgressStartedAt) / 1000)),
+    '正在启动后台服务…'
+  ), 1500);
+  let daemonReady = false;
+  try {
+    daemonReady = await ensureDaemonNative(nodeBin);
+  } finally {
+    clearInterval(daemonTicker);
+  }
+  if (!daemonReady) return 3;
+  writeStartupProgress(52, '后台服务已就绪…');
 
   if (await isWorkBuddyCdp()) {
+    writeStartupProgress(76, '正在注入组件…');
     await injectNowOrPending();
     log('WorkBuddy 已在 CDP 模式，组件注入已请求');
+    finishStartupProgress();
     return 0;
   }
 
   if (nativeWorkBuddyRunning()) {
     log('WorkBuddy 已运行但没有 CDP，按当前 profile 的唯一真实路径精确重启');
     logProcessDiagnostics(wb, '重启前进程快照');
+    writeStartupProgress(58, '正在重启 WorkBuddy…');
     stopNativeWorkBuddy();
     // 只 sleep 1 秒不够：stub 退出后单实例锁仍在，新启动会被旧实例吞掉。
     if (!(await waitForVerifiedWorkBuddyExit(wb, 12000))) {
@@ -1837,7 +1970,17 @@ async function nativeStartupMain() {
     await sleep(800);
   }
 
-  const ok = await waitForWorkBuddyCdpNative(wb);
+  writeStartupProgress(64, '正在等待 WorkBuddy 就绪…');
+  const cdpTicker = setInterval(() => writeStartupProgress(
+    Math.min(88, 64 + Math.round((Date.now() - startupProgressStartedAt) / 1500)),
+    '正在等待 WorkBuddy 就绪…'
+  ), 1500);
+  let ok;
+  try {
+    ok = await waitForWorkBuddyCdpNative(wb);
+  } finally {
+    clearInterval(cdpTicker);
+  }
   if (!ok) {
     log('[windows-native-launcher-cdp-timeout] 等待 WorkBuddy CDP 端口超时: ' + JSON.stringify({
       cdpPort: CDP_PORT,
@@ -1848,6 +1991,7 @@ async function nativeStartupMain() {
     }));
     return 3;
   }
+  writeStartupProgress(92, '正在注入组件…');
   await sleep(1200);
   await injectNowOrPending();
   log('WorkBuddy 已由原生入口启动，组件注入已请求');
@@ -1858,8 +2002,12 @@ async function nativeStartupMain() {
 
 // ---------- main ----------
 if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
-  nativeStartupMain().then((code) => process.exit(code)).catch((error) => {
+  nativeStartupMain().then((code) => {
+    finishStartupProgress(code === 0 ? '启动完成' : '启动未完成，请查看日志');
+    process.exit(code);
+  }).catch((error) => {
     log('原生启动路径异常: ' + (error && error.stack || error));
+    finishStartupProgress('启动失败，请查看日志');
     console.error(error && error.message || error);
     process.exit(nativeStartupExitCode(error));
   });

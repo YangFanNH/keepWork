@@ -707,6 +707,22 @@ const RULES = [
     why: '旧实例刚退出时 stub 可能 exit=0 且不留进程，不重试只能等满 CDP 超时',
   },
   {
+    id: 'win-launcher-empty-handoff-by-process',
+    file: 'win-launcher.js',
+    needle: 'const silentHandoff = silentSince > 0 && Date.now() - silentSince >= EMPTY_HANDOFF_SILENT_MS;',
+    min: 1,
+    title: '空交接检测基于真实进程静默窗口，不只看 exit 事件',
+    why: '同步 CIM 查询阻塞事件循环时 stub 的 exit 事件会迟到，仅靠 exit 事件会让重试分支整个 60 秒窗口都不触发',
+  },
+  {
+    id: 'win-launcher-startup-progress',
+    file: 'win-launcher.js',
+    needle: "writeStartupProgress(8, '正在准备启动端口…');",
+    min: 1,
+    title: '原生启动路径显示可见进度窗口',
+    why: '启动慢时最长等 60 秒且无任何反馈，用户只会认为点了没反应；进度窗口 detached + 超时兜底，不阻塞启动链',
+  },
+  {
     id: 'daemon-versioned-app',
     file: 'daemon.js',
     needle: 'PROFILE_QUERY_PROCESS_NAMES',
