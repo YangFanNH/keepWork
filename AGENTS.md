@@ -13,8 +13,10 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 1. **`scripts/inject.js` 不要格式化、不要重排。** 1.6 MB，靠 `if/function` 上下文定位改动；
    跑一次 prettier 会产生上万行 diff，让所有维护脚本和 `verify-sources` 的特征串全部失配。
    行尾保持原样即可（当前 LF），`.gitattributes` 已设 `-text` 防自动转换。
-2. **改任何东西都要升版本号**（`node tools/bump-version.js x.y.z`）。
-   `scripts/daemon.js` 的 `DAEMON_VERSION` 是唯一真源，六个平台构建脚本都从它 grep。
+2. **改完代码，版本升不升由用户拍板**：改动关键或量大时**必须先问**用户「是否升版本」，
+   并推荐一个版本号，用户同意后才跑 `node tools/bump-version.js x.y.z`；
+   没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
+   是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
    `node tools/verify-sources.js`（96 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
    `node tools/run-tests.js`（30 套回归）。
@@ -110,9 +112,18 @@ pwsh -File scripts/build-windows-native.ps1 `
 
 ## 发布（上传 GitHub）
 
+**触发规则（AI 协作必须遵守）**：改完代码后，若改动关键或较多，**先问用户是否升版本**并
+给出推荐版本号，由用户拍板。用户确认升级、`bump-version` 执行完且校验通过后，
+**才执行一遍** `push-to-github.bat`。用户没让升版本就不要推。推送脚本已做幂等与
+单实例保护（见下），正常流程中不要重复执行、更不要在上一次还没跑完时再启动一个。
+
 双击 `push-to-github.bat` 即可：查分支与远程 → 扫隐私 → 处理未提交改动 → 探测连通性
 → 推 `main` → 按 `package.json` 版本自动打 `vX.Y.Z` 标签并推送。标签幂等：同版本重跑
 只跳过；版本号没升导致标签指向不一致时脚本要求先 `bump-version`，不会静默改标签。
+
+**幂等 + 单实例锁**：脚本开头拿 `%TEMP%\keepwork-push.lock` 当互斥锁，抢不到锁就直接退出
+（提示已有实例在跑），`exit` 前统一删锁；上层再套一层「一轮改动只推一次」的确认，
+避免重复推。重复执行不会造成重复打包/重复标签，但会浪费一次 CI，所以正常只跑一遍。
 
 **推送前会校验对象格式。** GitHub 仓库是 SHA-1 还是 SHA-256 在建仓时定死、之后不可改，
 两侧不一致时 git 只报 `the receiving end does not support this repository's hash algorithm`，

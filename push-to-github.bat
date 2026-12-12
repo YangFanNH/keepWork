@@ -14,6 +14,33 @@ echo   仓库 %REMOTE_URL%
 echo ==============================================================
 echo.
 
+rem ================= 单实例锁 / 幂等 =================
+set "LOCKDIR=%TEMP%\keepwork-push.lock"
+set "DONEMARK=%TEMP%\keepwork-push.done"
+set "LOCKED="
+set "HEADTIP="
+set "THISTAG="
+
+if /i "%~1"=="unlock" (
+  if exist "%LOCKDIR%" rmdir /s /q "%LOCKDIR%"
+  if exist "%DONEMARK%" del /q "%DONEMARK%"
+  echo   锁与发布标记已清除，可重新执行。
+  pause
+  exit /b 0
+)
+
+mkdir "%LOCKDIR%" >nul 2>&1
+if errorlevel 1 (
+  echo   [X] 已有另一个 push-to-github.bat 正在执行（单实例锁）。
+  if exist "%LOCKDIR%\owner.txt" type "%LOCKDIR%\owner.txt"
+  echo       若确认没有实例在跑（上次被强制关闭），执行：
+  echo         "%~f0" unlock
+  echo       然后重试。本次未做任何改动。
+  goto :abort_no_unlock
+)
+> "%LOCKDIR%\owner.txt" echo 锁持有者：%COMPUTERNAME%  启动时间：%DATE% %TIME%
+set "LOCKED=1"
+echo   单实例锁已获取
 rem ================= 0. 环境 =================
 echo [0/5] 检查环境
 where git >nul 2>&1
@@ -103,6 +130,17 @@ if defined DIRTY (
   echo   工作区干净
 )
 
+rem ================= 幂等：同一提交 + 同一标签已发布过则跳过 =================
+for /f "delims=" %%h in ('git rev-parse HEAD') do set "HEADTIP=%%h"
+for /f "usebackq delims=" %%v in (`node -p "require('./package.json').version"`) do set "VER=%%v"
+set "THISTAG=v!VER!"
+if exist "%DONEMARK%" (
+  findstr /x /l /c:"!HEADTIP!|!THISTAG!" "%DONEMARK%" >nul 2>&1
+  if not errorlevel 1 (
+    echo   [=] 提交 !HEADTIP! 已按 !THISTAG! 发布过，跳过重复执行（幂等）。
+    goto :done
+  )
+)
 rem ================= 3. 连通性 =================
 echo.
 echo [3/5] 连接 GitHub
@@ -179,6 +217,8 @@ if errorlevel 1 (
 echo   标签已推送
 
 :done
+if defined LOCKED if defined HEADTIP if defined THISTAG >"%DONEMARK%" echo !HEADTIP!^|!THISTAG!
+if defined LOCKED if exist "%LOCKDIR%" rmdir /s /q "%LOCKDIR%" >nul 2>&1
 echo.
 echo ==============================================================
 echo   完成
@@ -195,6 +235,15 @@ pause
 exit /b 0
 
 rem ================= 失败分支 =================
+:abort_no_unlock
+echo.
+echo ==============================================================
+echo   已中止。锁由另一个实例持有，本次未做任何改动。
+echo ==============================================================
+echo.
+pause
+exit /b 1
+
 :net_or_auth
 findstr /i /c:"Could not connect" /c:"Failed to connect" /c:"unable to access" /c:"timed out" /c:"Connection refused" "%LOG%" >nul 2>&1
 if not errorlevel 1 goto :net_fail
@@ -236,6 +285,7 @@ echo         git pull --rebase origin %BRANCH%
 goto :abort
 
 :abort
+if defined LOCKED if exist "%LOCKDIR%" rmdir /s /q "%LOCKDIR%" >nul 2>&1
 echo.
 echo ==============================================================
 echo   已中止。远程仓库没有任何东西被改动。
