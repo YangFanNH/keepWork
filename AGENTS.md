@@ -74,6 +74,7 @@ pwsh -File scripts/build-windows-native.ps1 `
 | 账号/凭据 | `lib.js` + `profiles.js` | 版本化布局、ACL、lineage 互斥；**凭据路径跟随官方迁移**（5.13.0 起 `~/.workbuddy/auth/`，`resolveAuthFile` 按 `lastRefreshTime` 选真在用的那份） |
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
 | 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处，**精确匹配才算已验证**（补丁版 5.13.1 也要提示）；读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
+| 上传 GitHub / 打发布标签 | `push-to-github.bat` + `tools/scrub-history*.js/sh` | **bat 必须 GBK + CRLF**，存 UTF-8 会把 `echo` 的命令名切掉；隐私要查两遍（工作树 + 历史），见下方「发布」 |
 
 ## 数据在哪（不在仓库里）
 
@@ -106,6 +107,33 @@ pwsh -File scripts/build-windows-native.ps1 `
 - **官方更新会整包覆盖 `scripts/`**：修完顺手往 `tools/verify-sources.js` 的 `RULES` 里加一条特征，
   否则下次更新静默丢掉这处修复。
 
+
+## 发布（上传 GitHub）
+
+双击 `push-to-github.bat` 即可：查分支与远程 → 扫隐私 → 处理未提交改动 → 探测连通性
+→ 推 `main` → 按 `package.json` 版本自动打 `vX.Y.Z` 标签并推送。标签幂等：同版本重跑
+只跳过；版本号没升导致标签指向不一致时脚本要求先 `bump-version`，不会静默改标签。
+
+**这个 bat 必须是 GBK + CRLF，不要“顺手”存成 UTF-8。** cmd 逐行按字节偏移读批处理
+文件，`chcp 65001` 改代码页后行边界算错，`echo` 的命令名被切掉，中文提示开头剩下的
+`[X]` 会被当成命令执行（报「'[X]' 不是内部或外部命令」）。代价是 GitHub 网页显示乱码，
+但双击运行是它唯一的用途。
+
+**隐私检查分两遍，别只做第一遍：**
+
+```bash
+node tools/scrub-history.js --check            # 工作树
+node tools/scrub-history.js --history --check  # 全部历史提交（git log -S）
+```
+
+第二遍专治「现代码干净、旧提交里还留着本机路径」——只查工作树永远发现不了。命中时
+bat 自动调 `bash tools/scrub-history-git.sh` 重写历史：先 `git bundle create --all` 备份到
+`.backup/`（已 ignore），重写后还要清 `refs/original/*` + `reflog expire --expire=now --all`
++ `gc --prune=now`，否则旧 blob 仍可达、`rev-list --all` 照样扫得到。
+
+替换逻辑在 `tools/scrub-history.js` 里且**按字节**做（`Buffer.indexOf`）：仓库里同时有
+UTF-8 源码与 GBK 的 `.cmd`，用 utf8 读 GBK 会得到替换字符、写回就改坏了历史文件。
+脚本自身把标识拆开拼接（`'YF' + 'NH'`），别改成硬编码整串，否则清洗工具自己成了泄露点。
 
 ## 提交
 
