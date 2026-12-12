@@ -289,11 +289,20 @@ for name in ('install-win.ps1', 'uninstall-win.ps1', 'apply-update.ps1'):
         f.write(s)
 PY
 # 3.2a) Logo 图标：放入 scripts\（install-win.ps1 从 SrcDir 同名找并复制到安装目录根）
+# 图标唯一真源是 scripts/assets/keepWork.ico（tools/make-ico.js 生成）。
+# release/keepWork.ico 只是早期构建留下的副本，干净树上并不存在 —— 只认它会让
+# Inno Setup 因 iss 里那句 Source: scripts\keepWork.ico 缺文件而编译失败。
+ICON_SRC=""
 if [ -f "$DIR/release/keepWork.ico" ]; then
-  cp "$DIR/release/keepWork.ico" "$STAGE/scripts/keepWork.ico"
-  echo "==> 内置 logo 图标 -> scripts/keepWork.ico"
+  ICON_SRC="$DIR/release/keepWork.ico"
+elif [ -f "$DIR/scripts/assets/keepWork.ico" ]; then
+  ICON_SRC="$DIR/scripts/assets/keepWork.ico"
+fi
+if [ -n "$ICON_SRC" ]; then
+  cp "$ICON_SRC" "$STAGE/scripts/keepWork.ico"
+  echo "==> 内置 logo 图标 -> scripts/keepWork.ico（来源 $ICON_SRC）"
 else
-  echo "==> 警告: 未找到 release/keepWork.ico，桌面图标将回退为 cmd 默认"
+  echo "==> 警告: release/ 与 scripts/assets/ 都没有 keepWork.ico，安装包图标会缺失" >&2
 fi
 # 3.3) 排除开发/临时文件 + scripts\ 内旧版安装/卸载入口副本。
 rm -rf "$STAGE/scripts/win/probe" "$STAGE/scripts/win/probe/"* 2>/dev/null || true
