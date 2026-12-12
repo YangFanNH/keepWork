@@ -73,8 +73,10 @@ jobs:
           node tools/verify-sources.js
           node tools/check-packaging.js
 
+      # 这里不要加 shell: bash。回归测试会 spawn 子进程并传路径，而 Git Bash
+      # 会把 C:\... 转成 /c/...（MSYS 路径转换），测试里的路径比对就失败。
+      # ci.yml 一直用默认 shell，此处保持一致。
       - name: 回归测试
-        shell: bash
         run: node tools/run-tests.js
 
   windows:
