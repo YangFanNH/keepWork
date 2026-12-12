@@ -95,6 +95,13 @@ const RULES = [
     why: '免费模型 footer 仍显示等价消耗，done 丢失时 pending 挂到 TTL，今日已使用凭空多出积分',
   },
   {
+    id: 'live-credit-running-covered-by-ledger',
+    file: 'credit-live-usage.js',
+    needle: 'const covered = buckets.concat(freeBuckets);',
+    title: '账本已记本轮时撤掉 running 估值（官方实时落账，再叠加就是重复计数）',
+    why: '只有 done 才结算会放任「账本已含本轮 + 实时估值」相加，2026-12-12 面板比账本多出 3.27',
+  },
+  {
     id: 'inject-fab-click-rehome-panel',
     file: 'inject.js',
     needle: 'setOpen(true, { fromFab: true })',

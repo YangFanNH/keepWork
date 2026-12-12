@@ -3,7 +3,7 @@
 //   1. 账本记录被前一次同步消费后，增量里不再带回它 —— setle 必须改看当天全量账本
 //   2. done 上报晚于账本进账时，全量账本能撤掉对应的 pending，数字回落到账本值
 //   3. 全天账本读取包含 requestTime / agentPurpose，格式与 settle 期望一致
-//   4. running 轮次仍不被误结算；conversation_topic 仍不触发结算（回归保护）
+//   4. 更早分钟的记录、conversation_topic 都不撤本轮；本轮自己的记录撤掉 running（2026-12-12）
 //
 // 回归背景：2026-12-07 用户看到「今日已使用」>1500，实际账本仅 1121.11。
 // 根因是 daemon 用本次增量 result.records 去 settle，账本记录一旦被锚点消费，
@@ -27,6 +27,7 @@ const UID = 'aaaaaaaa-0000-4000-8000-000000000002';
 const HOST = 'https://usage.test';
 const DAY = '2026-12-07';
 const T_CONV = new Date(2026, 11, 7, 17, 18, 0).getTime();
+const conv = (requestTime, credit = 10) => ({ requestTime, credit, agentPurpose: 'conversation' });
 
 function fakeFetch(list) {
   return async () => ({
@@ -93,7 +94,7 @@ function fakeFetch(list) {
     check('不再标记 live', !after.live);
   }
 
-  console.log('场景 4：回归保护 —— running / topic 不被误结算');
+  console.log('场景 4：回归保护 —— 更早分钟的记录 / 标题生成都不撤 running');
   {
     let clock = T_CONV + 5 * 60 * 1000;
     const live = createLiveCreditUsage({ ttlMs: 20 * 60 * 1000, now: () => clock });
@@ -101,9 +102,12 @@ function fakeFetch(list) {
     live.set(UID, { phase: 'running', credit: 20, startedAt, sessionId: 's2' });
     const dayRecords = await store.listUsageRecordsForUid(UID, DAY);
     const topicRecords = [{ requestTime: startedAt, credit: 0, agentPurpose: 'conversation_topic' }];
-    check('running 轮次不被结算', live.settle(UID, dayRecords) === 0);
+    check('更早分钟的账本记录不撤 running', live.settle(UID, dayRecords) === 0);
     check('conversation_topic 不触发结算', live.settle(UID, topicRecords) === 0);
     check('pending 仍在', live.pendingEntries(UID).length === 1);
+    // 2026-12-12：本轮自己的记录（同分钟、金额在涨）到了就必须撤，否则同一笔记两次。
+    check('同分钟对话记录撤掉 running', live.settle(UID, [conv(startedAt, 3.61)]) === 1);
+    check('pending 已清空', live.pendingEntries(UID).length === 0);
   }
 
   console.log('场景 5：同分钟多轮不会互相误撤');

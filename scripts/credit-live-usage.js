@@ -9,11 +9,18 @@
 //   - done：本轮结束时的最终值，等官方账本出现对应记录后清除
 // 同一账号可能连续跑多轮，而每轮进账时间不同，所以按 startedAt 分开记录、分别结算。
 //
-// 两个必须守住的约束（2026-12-05 实测踩过）：
-//   1. 只有 done 才结算。运行中的轮次如果被同一分钟的其它记录（例如标题生成
-//      conversation_topic，credit=0）触发结算，数字会「涨上去又掉下来」。
+// 两个必须守住的约束：
+//   1. **只有真实对话记录能结算**。标题/摘要生成（conversation_topic，credit=0）的
+//      request_time 与本轮相同，用它结算会让数字「涨上去又掉下来」（2026-12-05 实测）。
 //   2. 结算过的轮次记住 startedAt，后续迟到/重试的 running 上报不得把它重新加回来，
 //      否则会出现「加回来 → 下次同步又清掉」的锯齿。
+//
+// 2026-12-12 更正：**running 也要结算**。官方账本不是「跑完才落一条」，而是本轮一开始
+// 就落一条、随后把金额往上调（实测 09:29 的轮次在跑，账本 3.61 → 5.00 → 6.20，
+// 同时 footer 也报 3.26 → 6.33）。这一轮已经由官方记账，再叠加实时估值就是同一笔钱
+// 记两次：面板 49.42 而账本只有 46.15，多出来的 3.27 正是本轮估值。
+// 早期版本规定「running 绝不结算」，那是为了躲 conversation_topic 误伤；那条误伤已经
+// 由约束 1 堵住，用 done 兜底反而放过了真正的重复计数。
 
 const DEFAULT_TTL_MS = 20 * 60 * 1000;
 const MAX_CREDIT = 1e7;
@@ -117,6 +124,7 @@ function createLiveCreditUsage(options = {}) {
   }
 
   // 官方账本出现「本轮所在分钟及之后」的对话记录，说明这一轮已经进账，临时额度必须撤掉。
+  // 不区分 running / done：账本对本轮是实时落账、逐次上调的（见文件头 2026-12-12 更正）。
   function settle(uid, records) {
     const key = String(uid || '').trim();
     const runs = accounts.get(key);
@@ -127,26 +135,22 @@ function createLiveCreditUsage(options = {}) {
       .filter(isConversationRecord)
       .map((record) => minuteBucket(record && record.requestTime))
       .filter((value) => Number.isFinite(value));
-    if (!buckets.length) return 0;
     const freeBuckets = list
       .filter(isFreeConversationRecord)
       .map((record) => minuteBucket(record && record.requestTime))
       .filter((value) => Number.isFinite(value));
+    // 真实对话记录（付费或免费）都是「本轮已由官方记账」的证据。
+    const covered = buckets.concat(freeBuckets);
+    if (!covered.length) return 0;
     const now = nowOf();
     let removed = 0;
     for (const [startedAt, entry] of runs) {
       const runBucket = minuteBucket(entry.startedAt);
       if (!Number.isFinite(runBucket)) continue;
-      // 运行中的轮次默认不结算：此时账本里不可能已经有它，同分钟的其它记录会误伤。
-      // 例外：账本出现 0 积分的真实对话记录，说明这一分钟确实有一轮没扣费，
-      // 即使它停在 running（done 丢失）也要撤掉，否则免费模型会虚增今日已使用。
-      if (entry.phase !== 'done'
-        && !freeBuckets.some((bucket) => bucket >= runBucket)) continue;
-      if (buckets.some((bucket) => bucket >= runBucket)) {
-        runs.delete(startedAt);
-        settled.set(key + '|' + startedAt, now);
-        removed += 1;
-      }
+      if (!covered.some((bucket) => bucket >= runBucket)) continue;
+      runs.delete(startedAt);
+      settled.set(key + '|' + startedAt, now);
+      removed += 1;
     }
     if (!runs.size) accounts.delete(key);
     return removed;

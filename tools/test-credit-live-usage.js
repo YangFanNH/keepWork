@@ -3,7 +3,8 @@
 //   1. running 值叠加到账本
 //   2. 同一轮里估值回退不抖动（取最大）
 //   3. done 覆盖为最终值
-//   4. running 轮次绝不被结算（同分钟任何记录都不行）
+//   4. 账本出现本轮分钟及之后的真实对话记录 → 无论 running / done 都撤掉实时估值
+//      （官方对每一轮是实时落账并逐次上调的，叠加就是重复计数）
 //   5. conversation_topic（标题生成，credit=0）不能触发结算
 //   6. done + 同分钟 conversation 记录 → 结算；结算后同一轮不可复活
 //   7. 连续多轮各自结算，新一轮不覆盖上一轮未进账的额度
@@ -41,11 +42,18 @@ console.log('场景 2：同一轮估值回退不抖动');
   check('仍按最大 10.05 计算', live.merge(UID, ledger).used === 473.75);
 }
 
-console.log('场景 3：运行中的轮次不会被结算');
+console.log('场景 3：账本已实时记下本轮 → 撤掉 running 估值（2026-12-12 实测）');
 {
-  const removed = live.settle(UID, [conv(clock - 5000), topic(clock - 5000)]);
-  check('running 不被清除', removed === 0, String(removed));
-  check('临时额度仍在', live.pendingEntries(UID).length === 1);
+  // 官方账本对本轮是实时落一条、随后往上调的；本轮没跑完也不能再叠加实时估值。
+  const start = clock;
+  const live3 = createLiveCreditUsage({ ttlMs: 20 * 60 * 1000, now: () => clock });
+  live3.set(UID, { phase: 'running', credit: 3.27, startedAt: start, sessionId: 's1' });
+  check('先叠加成 466.97', Math.abs(live3.merge(UID, ledger).used - 466.97) < 0.01, String(live3.merge(UID, ledger).used));
+  check('标题生成不撤 running', live3.settle(UID, [topic(start)]) === 0);
+  const removed = live3.settle(UID, [conv(start, 3.61)]);
+  check('同分钟对话记录撤掉 running', removed === 1, String(removed));
+  check('回落到账本值 463.7', live3.merge(UID, ledger).used === 463.7);
+  check('迟到的 running 不再加回来', live3.set(UID, { phase: 'running', credit: 5, startedAt: start }) === null);
 }
 
 console.log('场景 4：标题生成记录不能结算');
