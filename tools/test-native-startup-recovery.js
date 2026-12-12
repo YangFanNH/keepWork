@@ -3,11 +3,15 @@
 /**
  * 原生启动路径「关闭宿主后第一次启动」回归。
  *
- * 锁定两件事：
+ * 锁定三件事：
  *   1. 空交接检测不能只依赖 stub 的 exit 事件。实测 exit 事件在同步 CIM
  *      查询阻塞事件循环时会迟到，甚至错过整个 60 秒窗口；必须同时观察
  *      真实进程（静默窗口）才能触发重试。
- *   2. 启动进度窗口必须 detached + 有超时兜底，任何异常都不能挡住启动链。
+ *   2. 启动进度窗口必须 detached + 有超时兜底，任何异常都不能挡住启动链；
+ *      并且启动器半路死掉时窗口要自己说出来，不能永远停在最后一帧。
+ *   3. 启动器请求停止 lifecycle 时不能连自己一起杀掉：原生 helper 会结束安装
+ *      目录里的 keepWork.exe，而那是启动器的父进程；父进程一死，子进程的
+ *      stdout 管道断开，Node 以 EPIPE 退出，启动就停在半路。
  */
 
 const fs = require('node:fs');
@@ -36,6 +40,10 @@ const cdpWait = slice('async function waitForWorkBuddyCdpNative', 'function nati
 const progress = slice('function startStartupProgress()', 'async function reportAndExit');
 const progressScript = slice('function startupProgressScript()', 'function startStartupProgress()');
 const nativeMain = slice('async function nativeStartupMain()', '// ---------- legacy script entry ----------');
+const daemonWait = slice('async function waitForNativeDaemon', 'function stopNativeLifecycle');
+const stopNative = slice('function stopNativeLifecycle()', 'async function ensureDaemonNative');
+const logFn = slice('function log(...args)', '// ---------- 小工具 ----------');
+const goSource = fs.readFileSync(path.join(ROOT, 'scripts', 'windows-native', 'main.go'), 'utf8');
 
 check('静默判定来自真实进程快照（nativeWorkBuddyRunning）',
   /nativeWorkBuddyRunning\(\)/.test(cdpWait) && /silentSince/.test(cdpWait));
@@ -66,6 +74,35 @@ check('成功与失败都关闭进度窗口',
   /finishStartupProgress\(/.test(nativeMain) || /finishStartupProgress\(/.test(source));
 check('finally 清理进度定时器（不泄漏 interval）',
   (nativeMain.match(/clearInterval\(/g) || []).length >= 2);
+
+// ---- 启动器不能杀掉自己的父进程 ----
+check('启动器请求停止 lifecycle 时带上 --caller-pid',
+  /'--stop-lifecycle'/.test(stopNative) && /'--caller-pid', String\(process\.pid\)/.test(stopNative));
+check('原生 helper 按调用者祖先链排除，不误杀自己',
+  /func callerAncestors\(/.test(goSource) && /spared\[record\.PID\]/.test(goSource));
+check('无 --caller-pid 时保持安装程序的原行为',
+  /stopLifecycle\(profile, targetApp, elevated, callerPIDArgument\(\)\)/.test(goSource) &&
+  /if pid <= 0 \{[\s\S]{0,60}?return chain/.test(goSource));
+check('标准流挂空 error 监听器（父进程管道断开不致命）',
+  /for \(const stream of \[process\.stdout, process\.stderr\]\)/.test(source) && /stream\.on\('error'/.test(source));
+check('日志先落盘再写 stdout（管道断了也不丢关键事件）',
+  logFn.indexOf("appendFileSync(path.join(DATA_DIR, 'launcher.log')") < logFn.indexOf('process.stdout.write'));
+check('按字段说明 daemon 不匹配原因，而不是只写「不匹配」',
+  /function daemonStatusDifferences\(/.test(source) && /daemonStatusDiffText\(status\)/.test(source));
+check('等待后台服务期间定期写日志（不再静默 60 秒）',
+  /等待后台服务就绪/.test(daemonWait) && /nextLogAt/.test(daemonWait));
+check('重启后台服务时进度窗口说明原因',
+  /后台服务版本已更新，正在重启/.test(source));
+
+// ---- 进度窗口：writer 死了要说话 ----
+check('进度窗口检测写状态进程是否还活着',
+  /Get-Process -Id \(\[int\]\$state\.pid\)/.test(progressScript) && /\$alive=\$false/.test(progressScript));
+check('writer 已退出时给出明确提示并自关',
+  /启动进程已退出/.test(progressScript) && /Marquee/.test(progressScript));
+check('状态文件长时间不更新时显示已等待秒数',
+  /\$stale -ge 5/.test(progressScript) && /\$seconds=\[int\]\(\$elapsed \/ 1000\)/.test(progressScript));
+check('进度窗口宽度容纳较长的阶段文案',
+  /\$form\.Width=460/.test(progressScript));
 
 console.log(`\n${failed ? '失败' : '通过'}：${passed} 项通过，${failed} 项失败`);
 process.exit(failed ? 1 : 0);

@@ -62,7 +62,7 @@ pwsh -File scripts/build-windows-native.ps1 `
 | 想改 | 去哪 | 注意 |
 |------|------|------|
 | 面板 UI / 交互 | `scripts/inject.js` | 1.6 MB，别格式化；改完跑 `test-session-panel-ux` / `test-panel-window` |
-| 宿主启动 / 重启 | `win-launcher.js` + `windows-native/main.go` + `windows-process-boundary.js` | **5.13+ 真实进程是 `versions/<ver>/WorkBuddy-app.exe`，`WorkBuddy.exe` 只是 stub**；两边必须都按安装根识别，改完跑 `test-versioned-workbuddy-process` |
+| 宿主启动 / 重启 | `win-launcher.js` + `windows-native/main.go` + `windows-process-boundary.js` | **5.13+ 真实进程是 `versions/<ver>/WorkBuddy-app.exe`，`WorkBuddy.exe` 只是 stub**；两边必须都按安装根识别，改完跑 `test-versioned-workbuddy-process`。**启动器请求 `--stop-lifecycle` 必须带 `--caller-pid`**：helper 会结束安装目录里的 `keepWork.exe`，那是启动器的父进程，父进程一死 stdout 管道就 EPIPE（改完跑 `test-native-startup-recovery`） |
 | 品牌图标 | `tools/make-ico.js` | 唯一真源；`node tools/make-ico.js --all` 生成 ICO/ICNS/前景 PNG。关于页与悬浮球都走 `WBS_LOGO`，**别再硬编码 base64 / CSS 机器人** |
 | 右侧对话栏 | `inject.js` 的 `fallbackVisible` + `restartFallbackClock` | **没有开关**：默认先隐藏，4.5s 宽限期确认原生栏不出现才补位；原生一挂载 MutationObserver 立即收起；keepWork 栏用品牌蓝区分；改完跑 `test-native-history-nav` |
 | HTTP API | `scripts/daemon.js` 里的 `req.url` 分发 | API 契约在 `inject.js` 与 `tools/test-*.js` 里都有断言 |
@@ -97,6 +97,12 @@ pwsh -File scripts/build-windows-native.ps1 `
 - **冲突 ≠ 差异**：时间戳、内嵌会话 id、锁文件、路径正反斜杠都会造成假冲突，
   比较前必须归一化（`canonicalArtifactIndex`、`normalizeWsKey`）。
 - **前端判定不要用 `aria-label` 包含匹配**：文档标题里出现「停止」就会让「生成中」永久为真。
+- **杀掉启动器的父进程 = 杀掉启动器**：`keepWork.exe` 用 `io.MultiWriter` 把子进程 stdout
+  转发成管道，父进程一死子进程写日志就是 EPIPE，Node 对未监听的 stream error 直接退出
+  （日志会「停在一行、无异常、无退出码」）。凡是按镜像名批量结束进程的 helper，都要排除
+  调用者及其祖先链；启动器的标准流必须挂空 error 监听器、日志先落盘再写 stdout。
+- **日志停在一行时先横向对比**：别的日志（daemon/watchdog）还在推进而启动器日志停了，
+  说明是启动器进程没了，不是它卡住了——别一头钻进「超时了」的假设。
 - **官方更新会整包覆盖 `scripts/`**：修完顺手往 `tools/verify-sources.js` 的 `RULES` 里加一条特征，
   否则下次更新静默丢掉这处修复。
 

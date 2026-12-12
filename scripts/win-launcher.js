@@ -13,6 +13,15 @@
  */
 'use strict';
 
+// Windows 上本进程的 stdout 常常不是控制台，而是父进程 keepWork.exe 用管道转发到
+// native-launcher.log 的句柄。父进程一旦被结束（例如它自己去请求停止 lifecycle），
+// 下一次写就会以**异步** 'error' 事件抛出 EPIPE/EIO；Node 对没有监听器的 stream
+// error 会直接终止进程，`try { process.stdout.write() } catch {}` 抓不到它。
+// 启动链必须活到最后一步，所以先给两条标准流挂上空监听器兜底。
+for (const stream of [process.stdout, process.stderr]) {
+  try { stream.on('error', () => {}); } catch (_) {}
+}
+
 const fs = require('fs');
 const { readWorkBuddyInstallation, waitForStableWorkBuddyInstallation } = require('./windows-startup-recovery');
 const path = require('path');
@@ -130,9 +139,11 @@ const PROFILE_BINARY_NAMES = new Set(PROFILE_BINARY_NAME_LIST.map((name) => Stri
 
 function log(...args) {
   const line = `[launcher] ${new Date().toISOString()} [client=${PROFILE.name}] [profile=${PROFILE.id}] ${args.join(' ')}\n`;
-  try { process.stdout.write(line); } catch (_) {}
+  // 先落盘再写 stdout：stdout 可能是随时会断的父进程管道，任何异常都不能让
+  // 已经发生的关键事件从日志里消失。
   try { checkLogRotation(path.join(DATA_DIR, 'launcher.log'), { every: 200 }); } catch (_) {}
   try { fs.appendFileSync(path.join(DATA_DIR, 'launcher.log'), line); } catch (_) {}
+  try { process.stdout.write(line); } catch (_) {}
 }
 
 // ---------- 小工具 ----------
@@ -273,6 +284,7 @@ function writeStartupProgress(percent, label, done = false) {
       percent: Math.max(0, Math.min(100, Math.round(Number(percent) || 0))),
       label: String(label || ''),
       elapsed: Date.now() - startupProgressStartedAt,
+      updatedAt: Date.now(),
       done: Boolean(done),
       pid: process.pid,
     };
@@ -288,31 +300,54 @@ function startupProgressScript() {
     '$file=' + powershellLiteral(STARTUP_PROGRESS_FILE),
     '$title=' + powershellLiteral(WBS_BRAND + ' 正在启动'),
     '$deadline=(Get-Date).AddSeconds(' + STARTUP_PROGRESS_TIMEOUT_SEC + ')',
-    '$form=$null;$bar=$null;$label=$null;$shown=$false',
+    '$form=$null;$bar=$null;$label=$null;$shown=$false;$goneAt=$null',
     'do {',
     '  $state=$null',
     '  if (Test-Path -LiteralPath $file) { try { $state=Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json } catch {} }',
     '  if ($state -and $state.done) { break }',
     '  $elapsed=0; if ($state) { try { $elapsed=[int]$state.elapsed } catch {} }',
-    '  if (-not $shown -and $elapsed -ge 2000) {',
+    // elapsed 是毫秒（2 秒门槛用的是 2000），展示给用户时换成秒。
+    '  $seconds=[int]($elapsed / 1000)',
+    // writer 是否还活着：启动器半路被杀时（历史上真的发生过），进度文件会永远
+    // 停在最后一帧。窗口自己发现 writer 没了就直接说明，不再假装还在启动。
+    '  $alive=$true',
+    '  if ($state -and $state.pid) { if (-not (Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue)) { $alive=$false } }',
+    '  $stale=0',
+    '  if (Test-Path -LiteralPath $file) { try { $stale=[int]((Get-Date) - (Get-Item -LiteralPath $file).LastWriteTime).TotalSeconds } catch {} }',
+    '  if (-not $shown -and ($elapsed -ge 2000 -or -not $alive)) {',
     '    $form=New-Object System.Windows.Forms.Form',
     '    $form.Text=$title',
-    '    $form.Width=430;$form.Height=120',
+    '    $form.Width=460;$form.Height=124',
     '    $form.StartPosition=\'CenterScreen\'',
     '    $form.FormBorderStyle=\'FixedDialog\'',
     '    $form.MaximizeBox=$false;$form.MinimizeBox=$false;$form.ShowInTaskbar=$false;$form.TopMost=$true',
     '    $label=New-Object System.Windows.Forms.Label',
-    '    $label.Left=18;$label.Top=14;$label.Width=394;$label.Height=22',
+    '    $label.Left=18;$label.Top=14;$label.Width=424;$label.Height=22',
     '    $bar=New-Object System.Windows.Forms.ProgressBar',
-    '    $bar.Left=18;$bar.Top=46;$bar.Width=394;$bar.Height=20;$bar.Style=\'Continuous\'',
+    '    $bar.Left=18;$bar.Top=46;$bar.Width=424;$bar.Height=20;$bar.Style=\'Continuous\'',
     '    $form.Controls.Add($label);$form.Controls.Add($bar)',
     '    $form.Show();$shown=$true',
     '  }',
-    '  if ($shown -and $state) {',
+    '  if (-not $shown) { Start-Sleep -Milliseconds 250; continue }',
+    '  if (-not $alive) {',
+    '    $label.Text=\'启动进程已退出，本次启动未完成 —— 详情见 launcher.log\'',
+    '    if ($bar.Style -ne \'Marquee\') { $bar.Style=\'Marquee\';$bar.MarqueeAnimationSpeed=30 }',
+    '    if (-not $goneAt) { $goneAt=(Get-Date) }',
+    '    [System.Windows.Forms.Application]::DoEvents()',
+    '    if (((Get-Date) - $goneAt).TotalSeconds -ge 4) { break }',
+    '    Start-Sleep -Milliseconds 250',
+    '    continue',
+    '  }',
+    '  if ($state) {',
     '    $p=0; try { $p=[int]$state.percent } catch {}',
     '    if ($p -lt 0) { $p=0 }; if ($p -gt 100) { $p=100 }',
+    '    if ($bar.Style -ne \'Continuous\') { $bar.Style=\'Continuous\' }',
     '    $bar.Value=$p',
-    '    $label.Text=[string]$state.label',
+    '    $text=[string]$state.label',
+    // 状态文件 5 秒没更新 = 这一步本身就慢（例如重建后台服务）。把已等待秒数
+    // 显示出来，用户才知道「在动，只是慢」，而不是「卡死了」。
+    '    if ($stale -ge 5) { $text=$text + \'（已等待 \' + ($seconds + $stale) + \' 秒）\' }',
+    '    $label.Text=$text',
     '    [System.Windows.Forms.Application]::DoEvents()',
     '  }',
     '  Start-Sleep -Milliseconds 250',
@@ -1675,17 +1710,36 @@ async function nativeCdpDiagnostics() {
   return { ports, launch: nativeLaunchState ? { ...nativeLaunchState } : null };
 }
 
-function nativeDaemonStatusMatches(status) {
+// 逐字段比较 daemon /api/status 与本地源码身份，返回不一致的字段名。
+// 只返回布尔值的「匹配/不匹配」会让日志变成「身份或版本不匹配」这种没法排查的
+// 一句话——实际触发点常常只是 keepWork 改了一版代码而旧 daemon 还活着。
+function daemonStatusDifferences(status) {
   const identity = readDaemonIdentity();
-  return Boolean(
-    status && status.ok === true &&
-    status.profile && status.profile.id === PROFILE.id &&
-    status.dataDir && sameWindowsPath(status.dataDir, DATA_DIR) &&
-    status.appDir && sameWindowsPath(status.appDir, KEEPWORK_APP_DIR) &&
-    status.version === identity.version &&
-    status.buildId === identity.buildId &&
-    status.privilege === WINDOWS_PRIVILEGE
-  );
+  const differences = [];
+  if (!status || status.ok !== true) differences.push('ok≠true');
+  if (!status || !status.profile || status.profile.id !== PROFILE.id) differences.push('profile');
+  if (!status || !status.dataDir || !sameWindowsPath(status.dataDir, DATA_DIR)) differences.push('dataDir');
+  if (!status || !status.appDir || !sameWindowsPath(status.appDir, KEEPWORK_APP_DIR)) differences.push('appDir');
+  if (!status || status.version !== identity.version) {
+    differences.push(`version ${(status && status.version) || '-'}≠${identity.version || '-'}`);
+  }
+  if (!status || status.buildId !== identity.buildId) {
+    differences.push(`buildId ${(status && status.buildId) || '-'}≠${identity.buildId || '-'}`);
+  }
+  if (!status || status.privilege !== WINDOWS_PRIVILEGE) {
+    differences.push(`privilege ${(status && status.privilege) || '-'}≠${WINDOWS_PRIVILEGE}`);
+  }
+  return differences;
+}
+
+function daemonStatusDiffText(status) {
+  if (!status) return '接口无响应';
+  const differences = daemonStatusDifferences(status);
+  return differences.length ? differences.join('; ') : '未知';
+}
+
+function nativeDaemonStatusMatches(status) {
+  return Boolean(status) && daemonStatusDifferences(status).length === 0;
 }
 
 // 原生 helper/PowerShell/CIM 冷启动可能超过 10 秒；给 watchdog/daemon 60 秒完成初始化，
@@ -1695,7 +1749,9 @@ const NATIVE_DAEMON_PROGRESS_INTERVALS_MS = [15 * 1000, 30 * 1000, 45 * 1000];
 async function waitForNativeDaemon(attempts = 240, onProgress = null) {
   const startedAt = Date.now();
   const deadline = startedAt + attempts * 250;
+  const budgetMs = attempts * 250;
   let nextProgressIndex = 0;
+  let nextLogAt = 5000;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (attempt > 0) await sleep(250);
     if (Date.now() >= deadline) break;
@@ -1707,13 +1763,23 @@ async function waitForNativeDaemon(attempts = 240, onProgress = null) {
     }
     const status = await readStatus();
     if (nativeDaemonStatusMatches(status)) return status;
+    // 等待期间必须留下可排查的痕迹：以前这里 60 秒一声不响，只能从「日志停在
+    // 某一行」反推卡在哪一步。每 5 秒写一次进度与不一致字段，够定位又不刷屏。
+    if (elapsed >= nextLogAt) {
+      nextLogAt = elapsed + 5000;
+      log(`等待后台服务就绪：${Math.round(elapsed / 1000)}s/${Math.round(budgetMs / 1000)}s ${daemonStatusDiffText(status)}`);
+    }
   }
   return null;
 }
 
+// 由启动器自己发起的 lifecycle 停止必须带上 --caller-pid：原生 helper 会排除
+// 调用者及其祖先链，否则它会连「刚刚请求它干活的那个 keepWork.exe」一起结束，
+// 启动器的 stdout 管道随之断开、Node 以 EPIPE 崩溃，启动就停在半路。
 function stopNativeLifecycle() {
   const result = runNativeHelper([
     '--stop-lifecycle', '--profile', PROFILE.id, '--app-dir', KEEPWORK_APP_DIR,
+    '--caller-pid', String(process.pid),
   ], { timeout: 30000 });
   if (result.status !== 0) {
     const detail = String(result.stderr || '').trim();
@@ -1732,7 +1798,8 @@ async function ensureDaemonNative(nodeBin) {
     throw new Error('当前客户端 profile 已由另一目录的 keepWork 运行；请先从原目录停止后台服务');
   }
   if (status) {
-    log('daemon 身份或版本不匹配，先检查旧托管 Node 生命周期');
+    log('daemon 身份或版本不匹配（' + daemonStatusDiffText(status) + '），先检查旧托管 Node 生命周期');
+    writeStartupProgress(26, '后台服务版本已更新，正在重启…');
     await stopVerifiedLegacyManagedLifecycle(nodeBin);
     stopNativeLifecycle();
     await sleep(800);

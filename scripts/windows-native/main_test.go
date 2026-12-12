@@ -56,6 +56,34 @@ func TestVersionedWorkBuddyInstallRoot(t *testing.T) {
 	}
 }
 
+func TestCallerAncestorsProtectsLauncherChain(t *testing.T) {
+	// 100 = explorer / 200 = keepWork.exe（启动器）/ 300 = node（win-launcher.js）
+	// 400 = 另一个无关 keepWork.exe（真正的陈旧启动器，允许被结束）
+	records := []processRecord{
+		{PID: 100, Name: "explorer.exe", ParentPID: 1},
+		{PID: 200, Name: "keepWork.exe", ParentPID: 100},
+		{PID: 300, Name: "node.exe", ParentPID: 200},
+		{PID: 400, Name: "keepWork.exe", ParentPID: 100},
+	}
+	spared := callerAncestors(records, 300)
+	for _, pid := range []uint32{300, 200, 100} {
+		if !spared[pid] {
+			t.Fatalf("caller chain PID %d is not protected: %v", pid, spared)
+		}
+	}
+	if spared[400] {
+		t.Fatal("unrelated launcher must stay terminable")
+	}
+	if len(callerAncestors(records, 0)) != 0 {
+		t.Fatal("missing caller hint must protect nothing")
+	}
+	// 递归链不能把循环卡死，也不能把缺失记录当成保护对象。
+	cyclic := []processRecord{{PID: 11, ParentPID: 12}, {PID: 12, ParentPID: 11}}
+	if chain := callerAncestors(cyclic, 11); !chain[11] || !chain[12] || len(chain) != 2 {
+		t.Fatalf("cycle handling changed: %v", chain)
+	}
+}
+
 func TestProcessNameDiffersRequiresPositiveMismatch(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -112,7 +140,7 @@ func TestLifecycleIgnoresRecycledSystemPID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := stopLifecycle(profileCN, appDir, false); code != 0 {
+	if code := stopLifecycle(profileCN, appDir, false, 0); code != 0 {
 		t.Fatalf("stale PID for protected unrelated process blocks cleanup: %d", code)
 	}
 	for _, name := range []string{"watchdog.pid", ".daemon.lock"} {
@@ -148,7 +176,7 @@ func TestLifecycleIgnoresRecycledReadablePID(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".daemon.lock"), []byte(fmt.Sprintf(`{"pid":%d}`, os.Getpid())), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if code := stopLifecycle(profileCodeCN, t.TempDir(), false); code != 0 {
+	if code := stopLifecycle(profileCodeCN, t.TempDir(), false, 0); code != 0 {
 		t.Fatalf("recycled PID for unrelated readable process blocks cleanup: %d", code)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".daemon.lock")); !os.IsNotExist(err) {

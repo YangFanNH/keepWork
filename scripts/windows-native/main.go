@@ -962,19 +962,54 @@ func terminateExactNode(pid int, expectedNode string) (bool, int, error) {
 	return terminateExactProcess(pid, expectedNode, "node")
 }
 
-func stopInstalledLauncher(profile, appDir string, elevated bool) int {
+// callerAncestors returns the caller PID plus every ancestor PID visible in the
+// same snapshot. --stop-lifecycle is spawned by the running launcher, so without
+// this exclusion the helper would terminate the very process that asked for it:
+// keepWork.exe 被杀掉以后，它的子进程（win-launcher.js）下一次往 stdout（父进程
+// 用管道转发到 native-launcher.log）写日志就会抛 EPIPE，Node 对未监听的 stream
+// error 直接退出——启动走到一半静默消失，用户只看到进度条停住，第二次点才好。
+func callerAncestors(records []processRecord, pid int) map[uint32]bool {
+	chain := map[uint32]bool{}
+	if pid <= 0 {
+		return chain
+	}
+	byPID := make(map[uint32]processRecord, len(records))
+	for _, record := range records {
+		byPID[record.PID] = record
+	}
+	current := uint32(pid)
+	// 64 步足够覆盖真实进程树；遇到环路或断链立即停，避免异常数据把循环卡住。
+	for steps := 0; steps < 64; steps++ {
+		if current == 0 || chain[current] {
+			break
+		}
+		chain[current] = true
+		record, ok := byPID[current]
+		if !ok {
+			break
+		}
+		current = record.ParentPID
+	}
+	return chain
+}
+
+func stopInstalledLauncher(profile, appDir string, elevated bool, callerPID int) int {
 	expectedLauncher := filepath.Join(appDir, "keepWork.exe")
 	records, err := enumerateProcesses()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return exitFailure
 	}
+	// 安装程序调用时不带 --caller-pid，行为与之前完全一致；只有启动器自己
+	// 请求停止 lifecycle 时才需要保护它以及它的祖先链。
+	spared := callerAncestors(records, callerPID)
 	matches := make([]processRecord, 0, 1)
 	for _, record := range records {
 		// The --stop-lifecycle helper is itself keepWork.exe from the
-		// target directory. Exclude only this helper; every other match remains
-		// subject to the single-process fail-closed boundary below.
-		if record.PID == uint32(os.Getpid()) {
+		// target directory. Exclude this helper and the verified caller chain;
+		// every other match remains subject to the single-process fail-closed
+		// boundary below.
+		if record.PID == uint32(os.Getpid()) || spared[record.PID] {
 			continue
 		}
 		if strings.EqualFold(record.Name, "keepWork.exe") && samePath(record.Path, expectedLauncher) {
@@ -1175,7 +1210,7 @@ func recoverWatchdogPID(records []processRecord, expectedNode string, daemonPID 
 	return int(candidate.PID), nil
 }
 
-func stopLifecycle(profile, appDir string, elevated bool) int {
+func stopLifecycle(profile, appDir string, elevated bool, callerPID int) int {
 	dir, err := dataDir(profile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -1258,10 +1293,25 @@ func stopLifecycle(profile, appDir string, elevated bool) int {
 			_ = os.Remove(candidate.path)
 		}
 	}
-	if code := stopInstalledLauncher(profile, appDir, elevated); code != 0 {
+	if code := stopInstalledLauncher(profile, appDir, elevated, callerPID); code != 0 {
 		return code
 	}
 	return 0
+}
+
+// callerPIDArgument parses --caller-pid. 0 means "no caller hint": the process
+// boundary then behaves exactly like the installer path (every other launcher in
+// the install directory remains subject to termination).
+func callerPIDArgument() int {
+	raw := strings.TrimSpace(argumentValue("--caller-pid"))
+	if raw == "" {
+		return 0
+	}
+	pid, err := strconv.Atoi(raw)
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
 }
 
 // profileUiPorts returns the fixed UI-port candidates for a profile in
@@ -1705,7 +1755,7 @@ func helperMain(appDir, profile string) (bool, int) {
 		if targetApp == "" {
 			targetApp = appDir
 		}
-		code := stopLifecycle(profile, targetApp, elevated)
+		code := stopLifecycle(profile, targetApp, elevated, callerPIDArgument())
 		if code == exitAccessDenied && !elevated {
 			// A standard helper cannot terminate an elevated lifecycle. Before
 			// failing closed, prove with the per-profile API token that the
