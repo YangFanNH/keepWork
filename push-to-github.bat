@@ -115,6 +115,12 @@ if errorlevel 1 (
 )
 echo   连接正常
 
+node tools\check-push-format.js --remote-refs "%LOG%"
+if errorlevel 1 (
+  echo   [X] 哈希算法和远程不一致，按上面给的方案处理后重试
+  goto :abort
+)
+
 rem ================= 4. 推送分支 =================
 echo.
 echo [4/5] 推送 %BRANCH%
@@ -210,10 +216,12 @@ goto :abort
 echo.
 echo   [X] 推送被拒绝
 echo.
-echo   若提示 non-fast-forward，说明远程有本地没有的提交：
+echo   若提示 fetch first / refused to merge unrelated histories，
+echo   多半是建仓时勾了 README 之类的初始化文件，远程已有一条无关提交：
+echo         确认远程没有别的内容后，覆盖掉：
+echo         git push --force origin %BRANCH%
+echo   若提示 non-fast-forward，说明远程有本地没有的正常提交：
 echo         git pull --rebase origin %BRANCH%
-echo   若确认远程就是本仓库、且历史刚被重写过，才可以用：
-echo         git push --force-with-lease origin %BRANCH%
 goto :abort
 
 :abort
