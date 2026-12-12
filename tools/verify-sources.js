@@ -751,7 +751,7 @@ const RULES = [
   {
     id: 'host-compat-tested-versions',
     file: 'host-compat.js',
-    needle: "var TESTED = ['5.12.3', '5.13.0']",
+    needle: "var TESTED = ['5.12.3', '5.13.0', '5.13.1']",
     min: 1,
     title: '宿主实测版本清单（兼容判定的唯一真源）',
     why: '清单丢了或被改错，角标要么永不出现，要么对着已验证的宿主天天告警',

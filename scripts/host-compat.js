@@ -9,8 +9,10 @@
 //
 // 这个模块只做判定与措辞，不改任何行为；daemon 与注入侧共用同一份结论。
 //
-// 判定口径：**逐版本精确匹配**。补丁版不自动放行——5.13.0 → 5.13.1 这种升级
+// 判定口径：**逐版本精确匹配**。补丁版不自动放行——5.13.1 → 5.13.2 这种升级
 // 官方照样会改 DOM 与文案；放过它，用户升级后就看不到任何提示（2026-12-11 实测踩到）。
+// 每个版本都要实测后才能手动加入 TESTED；5.13.1 的完整验证见
+// docs/5.13.1系统性功能验证-20261212.md。
 
 (function (root, factory) {
   var api = factory();
@@ -20,7 +22,9 @@
   // 逐版实测并记录过的宿主版本。**精确匹配才算已验证**：
   // 补丁版（5.13.0 → 5.13.1）虽然通常兼容，但官方确实会在补丁版里改 DOM 与文案，
   // 放过它等于对着没测过的版本沉默——2026-12-11 升到 5.13.1 时就是这么漏掉的。
-  var TESTED = ['5.12.3', '5.13.0'];
+  // 5.13.1 已做系统性实测（docs/5.13.1系统性功能验证-20261212.md）故加入清单；
+  // 下一个补丁版（如 5.13.2）仍需重新验证，不能因为「同 minor」自动放行。
+  var TESTED = ['5.12.3', '5.13.0', '5.13.1'];
   // 支持的主版本。主版本不同，整套选择器与流程都可能换掉，直接判不支持。
   var SUPPORTED_MAJOR = [5];
 
@@ -73,15 +77,15 @@
     var en = language === 'en';
     var version = result.version || '';
     var tested = (result.tested || []).join(' / ');
+    // 措辞刻意精简：角标与关于页只是「提醒有风险」，不是说明书。用户要的是一句话
+    // 知道「哪个版本 / 什么级别 / 该怎么办」，具体能力清单留在 docs/ 里。
     if (result.level === 'unsupported') {
       return {
         level: 'unsupported',
         label: en ? 'Host ' + version + ' unsupported' : '宿主 ' + version + ' 不支持',
         title: en
-          ? 'keepWork is built for WorkBuddy 5.x (verified on ' + tested + '). Host ' + version +
-            ' is outside that range, so most panel features may stop working. Install WorkBuddy 5.13.x to recover.'
-          : 'keepWork 适配 WorkBuddy 5.x（实测 ' + tested + '）。当前宿主 ' + version +
-            ' 不在该范围内，面板多数功能可能不可用；换回 5.13.x 即可恢复。',
+          ? 'keepWork supports WorkBuddy 5.x (verified on ' + tested + '). Host ' + version + ' is unsupported; use 5.13.x instead.'
+          : 'keepWork 适配 WorkBuddy 5.x（实测 ' + tested + '）；宿主 ' + version + ' 不受支持，请换回 5.13.x。',
       };
     }
     return {
@@ -90,15 +94,13 @@
       title: result.sameMinor
         // 同 minor、不同补丁：通常兼容，但仍未逐项实测——说清楚，别让用户以为已经验证过
         ? (en
-          ? 'Host ' + version + ' shares a minor line with a verified build (' + tested +
-            '), so it is usually compatible, but this exact build was not tested: the right sidebar, session jump, message navigation and the “still generating” check may still differ.'
-          : '当前宿主 ' + version + ' 与实测版本（' + tested + '）同属一个次版本，通常兼容；' +
-            '但这个构建没有逐项实测：右侧对话栏、会话跳转、消息导航、「仍在生成」判定仍可能有差异。')
+          ? 'Host ' + version + ' shares a minor line with verified builds (' + tested +
+            '), so it is usually compatible, but untested. Report any glitch.'
+          : '宿主 ' + version + ' 与实测版本（' + tested + '）同属一个次版本，通常兼容，但未逐项验证；功能异常请反馈。')
         : (en
-          ? 'Panel selectors were verified on WorkBuddy ' + tested + '. This host (' + version +
-            ') is a different minor and untested: the right sidebar, session jump, message navigation and the “still generating” check may silently fail.'
-          : '面板的选择器与判定按 WorkBuddy ' + tested + ' 实测。当前宿主 ' + version +
-            ' 是另一个次版本且未验证：右侧对话栏、会话跳转、消息导航、「仍在生成」判定可能静默失效。'),
+          ? 'Panel selectors were verified on WorkBuddy ' + tested + '. Host ' + version +
+            ' is a different minor and untested; some features may fail.'
+          : '面板按 WorkBuddy ' + tested + ' 实测；宿主 ' + version + ' 是另一个次版本且未验证，部分功能可能失效。'),
     };
   }
 
