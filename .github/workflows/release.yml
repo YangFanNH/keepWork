@@ -37,7 +37,9 @@ env:
 jobs:
   verify:
     name: 版本与校验
-    runs-on: ubuntu-latest
+    # 必须用 windows，别为了省钱换 ubuntu：回归测试依赖 Windows 路径语义
+    # （大小写、反斜杠、ACL），在 ubuntu 上跑会失败，与 ci.yml 保持一致。
+    runs-on: windows-latest
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
@@ -51,6 +53,7 @@ jobs:
 
       - name: 标签与源码版本必须一致
         id: check
+        shell: bash
         run: |
           set -euo pipefail
           ver="${TAG#v}"
@@ -63,6 +66,7 @@ jobs:
           echo "版本 $ver"
 
       - name: 静态校验
+        shell: bash
         run: |
           node tools/check-syntax.js
           node tools/check-version.js
@@ -70,6 +74,7 @@ jobs:
           node tools/check-packaging.js
 
       - name: 回归测试
+        shell: bash
         run: node tools/run-tests.js
 
   windows:
