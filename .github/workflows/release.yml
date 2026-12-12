@@ -145,13 +145,31 @@ jobs:
             exit 1
           }
 
+      # build-win-installer.ps1 只认 Inno Setup 6 的目录名，而 choco 装出来的
+      # 版本号会随上游变化。这里自己找到 ISCC.exe 再显式传进去。
       - name: 编译安装包
         shell: pwsh
         run: |
-          ./scripts/build-win-installer.ps1 `
-            -Profile $env:PROFILE `
+          $dirs = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) | ForEach-Object {
+            if (Test-Path $_) { Get-ChildItem $_ -Directory -Filter 'Inno Setup*' -ErrorAction SilentlyContinue }
+          }
+          $iscc = $dirs | ForEach-Object { Join-Path $_.FullName 'ISCC.exe' } |
+                  Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "::error::找不到 ISCC.exe；Program Files 下的 Inno Setup 目录："
+            $dirs | ForEach-Object { Write-Host "  $($_.FullName)" }
+            exit 1
+          }
+          Write-Host "ISCC: $iscc"
+          & ./scripts/build-win-installer.ps1 `
+            -Profile 'workbuddy-cn' `
             -Version '${{ needs.verify.outputs.version }}' `
-            -OutputDirectory (Join-Path $PWD 'release/windows')
+            -OutputDirectory (Join-Path $PWD 'release/windows') `
+            -IsccPath $iscc *>&1 | Tee-Object -FilePath iscc.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content iscc.log -Tail 25 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
 
       - name: 核对产物
         shell: bash
