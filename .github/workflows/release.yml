@@ -138,7 +138,12 @@ jobs:
           # runner 本来就在海外，直接用官方源。脚本内置 NODE_VERSION=22.23.1，
           # 升 Node 版本时这里要同步改。
           KEEPWORK_NODE_URL: https://nodejs.org/dist/v22.23.1/node-v22.23.1-win-x64.zip
-        run: bash scripts/build-win-zip.sh
+        run: |
+          set -o pipefail
+          bash scripts/build-win-zip.sh 2>&1 | tee staging.log || {
+            tail -30 staging.log | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
 
       - name: 编译安装包
         shell: pwsh
