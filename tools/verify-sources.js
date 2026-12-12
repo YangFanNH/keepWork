@@ -88,6 +88,20 @@ const RULES = [
     why: '上一轮 done 被新一轮覆盖后永远停在 running，叠加到账本造成虚高',
   },
   {
+    id: 'live-credit-free-conversation-settle',
+    file: 'credit-live-usage.js',
+    needle: 'function isFreeConversationRecord(record)',
+    title: '0 积分的真实对话记录兜底结算 running（免费模型不虚增今日已使用）',
+    why: '免费模型 footer 仍显示等价消耗，done 丢失时 pending 挂到 TTL，今日已使用凭空多出积分',
+  },
+  {
+    id: 'inject-fab-click-rehome-panel',
+    file: 'inject.js',
+    needle: 'setOpen(true, { fromFab: true })',
+    title: '点击悬浮球打开时面板贴回悬浮球周边',
+    why: '记忆坐标仍可用但远离悬浮球时，弹窗出现在与悬浮窗无关的位置',
+  },
+  {
     id: 'lib-lineage-superseded',
     file: 'lib.js',
     needle: 'member.superseded === true',

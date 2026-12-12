@@ -58,6 +58,7 @@ const geometrySource = consts
   + '\n' + extractFunction('function panelGeometryUsable')
   + '\n' + extractFunction('function fabBoxInViewport')
   + '\n' + extractFunction('function panelHomeGeometry')
+  + '\n' + extractFunction('function rehomePanelToFab')
   + '\n' + extractFunction('function clampPanelGeometry');
 
 function makeHarness(options) {
@@ -82,7 +83,7 @@ function makeHarness(options) {
   const hostTopChromeBottom = () => opts.chromeBottom;
   const factory = new Function(
     'window', 'root', 'document', 'finiteOr', 'hostTopChromeBottom',
-    geometrySource + '\nreturn { panelGeometry: panelGeometry, clampPanelGeometry: clampPanelGeometry, panelGeometryUsable: panelGeometryUsable, panelHomeGeometry: panelHomeGeometry };'
+    geometrySource + '\nreturn { panelGeometry: panelGeometry, clampPanelGeometry: clampPanelGeometry, panelGeometryUsable: panelGeometryUsable, panelHomeGeometry: panelHomeGeometry, rehomePanelToFab: rehomePanelToFab };'
   );
   const api = factory(window, root, document, finiteOr, hostTopChromeBottom);
   return api;
@@ -174,6 +175,27 @@ console.log('场景 8：机器人隐藏后靠内联 right/bottom 仍能定位');
   const vw = 1600, vh = 900;
   const g = place({ vw, vh, chromeBottom: 94, fabRight: 400, fabBottom: 300, fabRectVisible: false }, null);
   check('用内联坐标贴住机器人（顶边仍受窗口栏约束）', g.left === vw - 400 - 960 && g.top === 94, JSON.stringify(g));
+}
+
+console.log('场景 9：点击悬浮球打开 —— 记忆值虽可用但离悬浮球很远，也要贴回');
+{
+  const vw = 2560, vh = 1392;
+  const saved = { left: 1500, top: 520, width: 960, height: 720 };
+  const api = makeHarness({ vw, vh, chromeBottom: 94, fabRight: 1200, fabBottom: 900, fabRectVisible: true });
+  api.panelGeometry.left = saved.left;
+  api.panelGeometry.top = saved.top;
+  api.panelGeometry.width = saved.width;
+  api.panelGeometry.height = saved.height;
+  api.panelGeometry.restore = { left: saved.left, top: saved.top, width: saved.width, height: saved.height };
+  check('记忆坐标本身是「可用」的（所以只靠可用性判断不会动它）', api.panelGeometryUsable(saved.left, saved.top, saved.width, saved.height, vw, vh));
+  api.rehomePanelToFab();
+  api.clampPanelGeometry();
+  const g = api.panelGeometry;
+  console.log('   → 面板', JSON.stringify(g));
+  check('不再停在旧记忆位置', g.left !== saved.left, JSON.stringify(g));
+  check('面板右边贴住悬浮球右边', g.left + g.width === vw - 1200, JSON.stringify(g));
+  check('顶边仍受宿主窗口栏约束', g.top === 94, String(g.top));
+  check('最大化还原点也跟着贴回', g.restore.left === g.left && g.restore.top === g.top, JSON.stringify(g.restore));
 }
 
 console.log('');

@@ -104,6 +104,25 @@ console.log('场景 8：非法输入');
   check('超大值被拒', live.set(UID, { credit: 1e9 }) === null);
 }
 
+console.log('场景 9：免费模型 0 积分记录兜底撤掉卡住的 running（2026-12-12 实测）');
+{
+  const start = clock;
+  const live2 = createLiveCreditUsage({ ttlMs: 20 * 60 * 1000, now: () => clock });
+  const zeroLedger = { date: '2026-12-12', used: 0, count: 2, synced: true };
+  // 官方账本两条都是 0 积分；footer 却显示「已消耗 8.66」，inject 据此上报 running。
+  live2.set(UID, { phase: 'running', credit: 8.66, startedAt: start, sessionId: 'free-1' });
+  check('结算前虚增 8.66', Math.abs(live2.merge(UID, zeroLedger).used - 8.66) < 0.01, String(live2.merge(UID, zeroLedger).used));
+  // 回归保护：标题生成同为 credit=0，但不是真实对话，不能撤 running。
+  check('标题生成不撤 running', live2.settle(UID, [topic(start)]) === 0);
+  check('仍在虚增', Math.abs(live2.merge(UID, zeroLedger).used - 8.66) < 0.01);
+  // 官方账本出现 hy4-flash-free 的 conversation + credit=0。
+  const removed = live2.settle(UID, [conv(start, 0)]);
+  check('0 积分对话记录撤掉 running', removed === 1, String(removed));
+  check('回到账本 0', live2.merge(UID, zeroLedger).used === 0);
+  check('不再标记 live', !live2.merge(UID, zeroLedger).live);
+  check('已结算轮次不可复活', live2.set(UID, { phase: 'done', credit: 8.66, startedAt: start }) === null);
+}
+
 console.log('');
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);

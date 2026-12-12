@@ -155,7 +155,11 @@ console.log('场景 5c：双屏切回单屏后必须重新安放（面板躲在�
     && /var maxTop = Math\.max\(topLimit, vh - height - PANEL_EDGE_MARGIN\)/.test(inject));
   check('没有机器人时退化为右下角留边', /var fallback = \{ right: PANEL_EDGE_MARGIN, bottom: PANEL_EDGE_MARGIN \}/.test(inject));
   check('先摆好位置再显示（不闪上一次的坐标）',
-    /if \(open\) \{[\s\S]{0,260}?applyPanelGeometry\(\);[\s\S]{0,120}?panel\.classList\.toggle\('show', open\)/.test(inject));
+    /if \(open\) \{[\s\S]{0,520}?applyPanelGeometry\(\);[\s\S]{0,120}?panel\.classList\.toggle\('show', open\)/.test(inject));
+  check('点击悬浮球打开时贴回悬浮球周边（不沿用远处的记忆坐标）',
+    /options && options\.fromFab && typeof rehomePanelToFab === 'function'\) rehomePanelToFab\(\)/.test(inject)
+    && /setOpen\(true, \{ fromFab: true \}\)/.test(inject)
+    && /function rehomePanelToFab\(\)/.test(inject));
   check('注入时面板没打开就不定位（否则会把默认右下角当成用户坐标）',
     /if \(panel\.classList\.contains\('show'\)\) applyPanelGeometry\(\);/.test(inject));
 }

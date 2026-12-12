@@ -41,6 +41,17 @@ function isConversationRecord(record) {
   return Number(record && record.credit) > 0;
 }
 
+// 免费模型（hy4-flash-free / wb-lite 等）在官方账本里以 conversation + credit=0 出现，
+// 但 WorkBuddy 的对话 footer 仍会显示一个「等价消耗」数字，inject 会把它当实时额度上报。
+// 若 done 因页面重载 / 观察窗口丢失而没到达，这一轮会一直停在 running 直到 TTL，
+// 表现为「用了免费模型，今日已使用却多了 8.66」（2026-12-12 实测）。
+// 0 积分的真实对话记录是「本轮确实没扣费」的权威证据，可用来兜底结算 running 轮次；
+// conversation_topic（标题生成）不算，它不是对话。
+function isFreeConversationRecord(record) {
+  return String(record && record.agentPurpose || '') === 'conversation'
+    && Number(record && record.credit) === 0;
+}
+
 function createLiveCreditUsage(options = {}) {
   const ttlMs = Number.isFinite(options.ttlMs) && options.ttlMs > 0 ? options.ttlMs : DEFAULT_TTL_MS;
   const nowOf = typeof options.now === 'function' ? options.now : () => Date.now();
@@ -117,13 +128,20 @@ function createLiveCreditUsage(options = {}) {
       .map((record) => minuteBucket(record && record.requestTime))
       .filter((value) => Number.isFinite(value));
     if (!buckets.length) return 0;
+    const freeBuckets = list
+      .filter(isFreeConversationRecord)
+      .map((record) => minuteBucket(record && record.requestTime))
+      .filter((value) => Number.isFinite(value));
     const now = nowOf();
     let removed = 0;
     for (const [startedAt, entry] of runs) {
-      // 运行中的轮次绝不结算：此时账本里不可能已经有它，同分钟的其它记录会误伤。
-      if (entry.phase !== 'done') continue;
       const runBucket = minuteBucket(entry.startedAt);
       if (!Number.isFinite(runBucket)) continue;
+      // 运行中的轮次默认不结算：此时账本里不可能已经有它，同分钟的其它记录会误伤。
+      // 例外：账本出现 0 积分的真实对话记录，说明这一分钟确实有一轮没扣费，
+      // 即使它停在 running（done 丢失）也要撤掉，否则免费模型会虚增今日已使用。
+      if (entry.phase !== 'done'
+        && !freeBuckets.some((bucket) => bucket >= runBucket)) continue;
       if (buckets.some((bucket) => bucket >= runBucket)) {
         runs.delete(startedAt);
         settled.set(key + '|' + startedAt, now);

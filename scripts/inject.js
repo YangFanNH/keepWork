@@ -14907,6 +14907,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         // 关闭期间窗口可能被缩放/移动过，打开时按当前视口夹紧一次。
         // 必须赶在显示之前：先摆位置再显示，避免先闪一下上一次的坐标。
         // 这一刻机器人还 visible（下一行才隐藏），rect 是可信的 —— 面板要贴它展开。
+        // 从悬浮球点开的面板必须出现在悬浮球周边；其它入口沿用用户拖过的位置。
+        if (newlyOpened && options && options.fromFab && typeof rehomePanelToFab === 'function') rehomePanelToFab();
         if (panelGeometry) applyPanelGeometry();
       }
       panel.classList.toggle('show', open);
@@ -15035,7 +15037,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (e.stopPropagation) e.stopPropagation();
         return;
       }
-      setOpen(true);
+      setOpen(true, { fromFab: true });
     });
     root.querySelector('[data-act="close"]').addEventListener('click', function () { setOpen(false); });
 
@@ -15203,6 +15205,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         left: Math.max(0, Math.min(left, maxLeft)),
         top: Math.max(topLimit, Math.min(top, maxTop)),
       };
+    }
+
+    // 点击悬浮球是「我要从这个机器人这里打开面板」的明确信号：无论上一次把面板
+    // 拖到哪儿，这次都贴回悬浮球周边。只靠 clampPanelGeometry 的「记忆值可用性」
+    // 判断不够 —— 记忆值完全可能仍在视口内，却离悬浮球十万八千里，用户看到的就是
+    // 「点了悬浮球，弹窗却跟悬浮窗没关系」（文档第一条设计契约：面板右下角与
+    // 机器人右下角重叠）。自动化 / 程序化打开不走这里，仍沿用记忆坐标。
+    function rehomePanelToFab() {
+      var vw = Math.max(320, window.innerWidth || 1280);
+      var vh = Math.max(320, window.innerHeight || 800);
+      var width = Math.max(PANEL_MIN_WIDTH, Math.min(panelGeometry.width, vw));
+      var height = Math.max(PANEL_MIN_HEIGHT, Math.min(panelGeometry.height, vh));
+      var topLimit = Math.min(hostTopChromeBottom(), Math.max(0, vh - height - 8));
+      var home = panelHomeGeometry(width, height, vw, vh, topLimit);
+      panelGeometry.left = home.left;
+      panelGeometry.top = home.top;
+      // 最大化态存的是 restore，还原目标也要跟着贴回悬浮球，否则退出最大化又跳走。
+      if (panelGeometry.restore) {
+        panelGeometry.restore.left = home.left;
+        panelGeometry.restore.top = home.top;
+      }
     }
 
     function clampPanelGeometry() {
