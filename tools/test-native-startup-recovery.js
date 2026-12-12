@@ -92,7 +92,9 @@ check('按字段说明 daemon 不匹配原因，而不是只写「不匹配」',
 check('等待后台服务期间定期写日志（不再静默 60 秒）',
   /等待后台服务就绪/.test(daemonWait) && /nextLogAt/.test(daemonWait));
 check('重启后台服务时进度窗口说明原因',
-  /后台服务版本已更新，正在重启/.test(source));
+  /后台服务版本已更新，正在重启/.test(source) && /setDaemonStartupLabel\(/.test(source));
+check('进度 ticker 复用可改写文案（不会被 1.5s 覆盖回泛泛一句）',
+  (nativeMain.match(/daemonStartupLabel/g) || []).length >= 2);
 
 // ---- 进度窗口：writer 死了要说话 ----
 check('进度窗口检测写状态进程是否还活着',

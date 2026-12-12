@@ -372,6 +372,16 @@ function finishStartupProgress(label = '启动完成') {
   writeStartupProgress(100, label, true);
 }
 
+// 后台服务阶段的文案（被 1.5s 的进度 ticker 复用）。
+let daemonStartupLabel = '正在启动后台服务…';
+
+function setDaemonStartupLabel(label) {
+  const text = String(label || '').trim();
+  if (!text) return;
+  daemonStartupLabel = text;
+  writeStartupProgress(26, daemonStartupLabel);
+}
+
 async function reportAndExit(code, message, stage = 'windows-launcher') {
   log(`[${stage}] ${message}（退出码 ${code}）`);
   process.exit(code);
@@ -1799,7 +1809,7 @@ async function ensureDaemonNative(nodeBin) {
   }
   if (status) {
     log('daemon 身份或版本不匹配（' + daemonStatusDiffText(status) + '），先检查旧托管 Node 生命周期');
-    writeStartupProgress(26, '后台服务版本已更新，正在重启…');
+    setDaemonStartupLabel('后台服务版本已更新，正在重启…');
     await stopVerifiedLegacyManagedLifecycle(nodeBin);
     stopNativeLifecycle();
     await sleep(800);
@@ -1807,6 +1817,7 @@ async function ensureDaemonNative(nodeBin) {
 
   const startWatchdog = () => {
     log('通过内置 Node 启动无 CIM watchdog: ' + nodeBin);
+    setDaemonStartupLabel('正在启动后台服务…');
     const attempt = { attempt: nativeWatchdogAttempts.length + 1, pid: null, errorCode: null, exitCode: null, signal: null };
     nativeWatchdogAttempts.push(attempt);
     const child = spawn(nodeBin, [WATCHDOG_SCRIPT], { detached: true, stdio: 'ignore', windowsHide: true, env: process.env });
@@ -1830,6 +1841,7 @@ async function ensureDaemonNative(nodeBin) {
   // A previous watchdog may own the OS lock while its daemon is unhealthy.
   // Stop only the PID whose executable path is the bundled node, then retry once.
   log('首次等待 daemon 超时，原生 helper 清理精确 lifecycle 后重试');
+  setDaemonStartupLabel('后台服务启动超时，正在重新启动…');
   await stopVerifiedLegacyManagedLifecycle(nodeBin);
   stopNativeLifecycle();
   await sleep(800);
@@ -1998,10 +2010,13 @@ async function nativeStartupMain() {
       throw error;
     }
   }
-  writeStartupProgress(26, '正在启动后台服务…');
+  // 后台服务阶段耗时最长，进度条由 ticker 推进；阶段文案必须可被流程改写，
+  // 否则 ticker 每 1.5 秒就会把「正在重启后台服务（版本已更新）」覆盖回泛泛的一句。
+  setDaemonStartupLabel('正在启动后台服务…');
+  writeStartupProgress(26, daemonStartupLabel);
   const daemonTicker = setInterval(() => writeStartupProgress(
     Math.min(48, 26 + Math.round((Date.now() - startupProgressStartedAt) / 1000)),
-    '正在启动后台服务…'
+    daemonStartupLabel
   ), 1500);
   let daemonReady = false;
   try {
