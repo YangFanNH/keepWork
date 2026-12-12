@@ -72,11 +72,16 @@ jobs:
           node tools/verify-sources.js
           node tools/check-packaging.js
 
-      # 这里不要加 shell: bash。回归测试会 spawn 子进程并传路径，而 Git Bash
-      # 会把 C:\... 转成 /c/...（MSYS 路径转换），测试里的路径比对就失败。
-      # ci.yml 一直用默认 shell，此处保持一致。
+      # 不要加 shell: bash（Git Bash 的 MSYS 路径转换会打断子进程参数）。
+      # 失败时把最后几十行转成 error 注解：注解公开可读，日志要仓库权限。
       - name: 回归测试
-        run: node tools/run-tests.js
+        shell: pwsh
+        run: |
+          node tools/run-tests.js *>&1 | Tee-Object -FilePath tests.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content tests.log -Tail 25 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
 
   windows:
     name: Windows 安装包
