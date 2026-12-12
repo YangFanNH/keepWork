@@ -1,7 +1,7 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.4.8-blue)](CHANGELOG.md)
-[![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
+[![version](https://img.shields.io/badge/version-2.4.9-blue)](CHANGELOG.md)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
 [![CI](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml/badge.svg)](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml)
@@ -10,7 +10,7 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 它不替换宿主文件——启动 WorkBuddy 时打开本机回环 CDP 端口，把面板注入渲染进程，
 所有能力都收在面板的八个页签里。容器外的宿主代码一行不动，卸载即完全还原。
 
-当前版本 **2.4.8**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
+当前版本 **2.4.9**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
 
 ---
 
@@ -316,9 +316,9 @@ node tools/migrate-brand-data.js --dry-run --force
 
 ## 许可与致谢
 
-- 本项目以 **AGPL-3.0** 发布，见 [`LICENSE`](LICENSE)。
+- 本项目以 **MIT** 发布，见 [`LICENSE`](LICENSE)。
 - 上游项目：[babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy)（本项目的前身）。
-  本仓库在其基础上做了大量会话同步、额度与面板修复；二次分发请保留上游署名与 AGPL 条款。
+  本仓库在其基础上做了大量会话同步、额度与面板修复；二次分发请保留上游署名，并自行确认其许可要求。
 - 面板内嵌的第三方组件（React、react-hot-toast、DOMPurify 等）许可见各自文件头。
 
 > 本项目与 WorkBuddy 官方无关，属第三方增强工具。使用前请自行确认是否符合你所用服务的条款。

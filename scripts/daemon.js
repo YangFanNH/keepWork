@@ -558,8 +558,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '2.4.8';
-const DAEMON_BUILD_ID = 'release-2.4.8-public-repo';
+const DAEMON_VERSION = '2.4.9';
+const DAEMON_BUILD_ID = 'release-2.4.9-public-repo';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -14718,7 +14718,7 @@ function handleApi(req, res) {
       tagline: PROFILE.name + ' 的多账号 · 主题 · 增强工具集',
       version: DAEMON_VERSION,
       appVersion: appVersion,
-      license: 'AGPL-3.0',
+      license: 'MIT',
       principle: '本机回环 CDP 注入 · 不改官方安装包',
       platform: IS_WIN ? 'Windows 10+（x64）' : IS_MAC ? 'macOS 11+' : 'Linux',
       author: KEEPWORK_INSTALL_NAME,

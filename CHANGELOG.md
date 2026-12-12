@@ -7,11 +7,25 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
-## [2.4.8] - 2026-12-12
+## [2.4.9] - 2026-12-12
 
 ### 变更
 
-- （待补充：一句话说明这次改了什么、为什么）
+- **许可证改为 MIT**（原 AGPL-3.0），`LICENSE` / `package.json` / README 徽章 / 关于页声明 / exe 版本信息同步。
+  上游 [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy) 的署名与致谢保留在 README「许可与致谢」。
+- 新增首次开源发布配套工具：
+  - `tools/scrub-history.js` + `tools/scrub-history-git.sh`：历史隐私清洗（按字节替换，兼容 GBK 文件）
+  - `push-to-github.bat`：一键上传，自动按 `package.json` 版本打 `vX.Y.Z` 标签
+  - `tools/check-push-format.js` + `tools/convert-object-format.sh`：推送前校验 SHA-1 / SHA-256 对象格式
+
+## [2.4.8] - 2026-12-12
+
+### 修复
+
+- 额度：账本已实时记下本轮时撤掉实时估值，不再重复计数；免费模型不再虚增「今日已使用」
+- 启动：修复关掉宿主后首次启动失败，并加启动进度条；停止 lifecycle 时不再杀掉启动器自己；
+  进度文案不再被 ticker 覆盖回泛泛一句
+- 面板：点击悬浮球打开时贴回悬浮球周边
 
 ## [2.4.7] - 2026-12-12
 
