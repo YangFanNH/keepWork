@@ -114,6 +114,17 @@ pwsh -File scripts/build-windows-native.ps1 `
 → 推 `main` → 按 `package.json` 版本自动打 `vX.Y.Z` 标签并推送。标签幂等：同版本重跑
 只跳过；版本号没升导致标签指向不一致时脚本要求先 `bump-version`，不会静默改标签。
 
+**推送前会校验对象格式。** GitHub 仓库是 SHA-1 还是 SHA-256 在建仓时定死、之后不可改，
+两侧不一致时 git 只报 `the receiving end does not support this repository's hash algorithm`，
+字面看不出是格式问题（实测踩过：远程 SHA-256、本地 SHA-1，认证全对也推不上去）。
+`tools/check-push-format.js` 按哈希长度判定（40=SHA-1 / 64=SHA-256），不一致时用
+`tools/convert-object-format.sh <sha1|sha256>` 转换：fast-export 出内容流再 fast-import，
+提交/作者/时间/标签全保留；**`git init` 会重置 config，`core.hooksPath` 等必须搬回来**。
+
+**建仓时的初始化文件不是空的**：远程可能留一条 `Initial commit`（自带 README 或
+LICENSE）。确认内容可弃后再 `git push --force-with-lease`，别用 `pull --rebase`
+把无关历史合进来 —— 也要先看清它有没有把项目许可证换成建仓默认值。
+
 **这个 bat 必须是 GBK + CRLF，不要“顺手”存成 UTF-8。** cmd 逐行按字节偏移读批处理
 文件，`chcp 65001` 改代码页后行边界算错，`echo` 的命令名被切掉，中文提示开头剩下的
 `[X]` 会被当成命令执行（报「'[X]' 不是内部或外部命令」）。代价是 GitHub 网页显示乱码，
