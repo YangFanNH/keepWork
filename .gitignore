@@ -74,6 +74,8 @@ desktop.ini
 # ---------- 机器相关 ----------
 # 工作区记忆（WorkBuddy 工作区数据，含本机路径）
 /.workbuddy/
+# 首次推送前的 git bundle 备份（含重写前的旧历史，绝不能入库）
+/.backup/
 # 本地环境变量
 .env
 .env.*
