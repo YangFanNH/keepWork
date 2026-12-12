@@ -125,6 +125,11 @@ pwsh -File scripts/build-windows-native.ps1 `
 LICENSE）。确认内容可弃后再 `git push --force-with-lease`，别用 `pull --rebase`
 把无关历史合进来 —— 也要先看清它有没有把项目许可证换成建仓默认值。
 
+**仓库必须是 SHA-1，不能是 SHA-256。** GitHub Actions 的 `actions/checkout` 在 SHA-256
+仓库上直接失败（内部 `git fetch` 撞上同一个 hash algorithm 错误），一推送就是红叉，
+后续步骤全部 skipped，一个都执行不到。而 GitHub **不提供事后切换对象格式**，只能删库
+重建。建仓时保持默认 SHA-1，别选 SHA-256 —— 那会让 CI 与自动打包全部失效。
+
 **推 tag 会自动出安装包，不必本地打包。** `.github/workflows/release.yml` 在 `v*`
 标签推送时构建 Windows 安装包 / 便携 zip 与 Linux deb，并直接创建 Release。
 只构建 `workbuddy-cn` 一个 profile —— 完整脚本默认遍历 4 个品牌（keepWork /
