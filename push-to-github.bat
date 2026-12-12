@@ -1,5 +1,4 @@
 @echo off
-chcp 65001 >nul
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 
@@ -10,125 +9,125 @@ set "DIRTY="
 set "TAG="
 
 echo ==============================================================
-echo   keepWork 上传到 GitHub
-echo   仓库 %REMOTE_URL%
+echo   keepWork �ϴ��� GitHub
+echo   �ֿ� %REMOTE_URL%
 echo ==============================================================
 echo.
 
-rem ================= 0. 环境 =================
-echo [0/5] 检查环境
+rem ================= 0. ���� =================
+echo [0/5] ��黷��
 where git >nul 2>&1
 if errorlevel 1 (
-  echo   [X] 找不到 git，请先安装 Git for Windows 并加入 PATH
+  echo   [X] �Ҳ��� git�����Ȱ�װ Git for Windows ������ PATH
   goto :abort
 )
 where node >nul 2>&1
 if errorlevel 1 (
-  echo   [X] 找不到 node，keepWork 需要 Node 22.5 以上
+  echo   [X] �Ҳ��� node��keepWork ��Ҫ Node 22.5 ����
   goto :abort
 )
 if not exist ".git" (
-  echo   [X] 当前目录不是 git 仓库：%CD%
+  echo   [X] ��ǰĿ¼���� git �ֿ⣺%CD%
   goto :abort
 )
 
 for /f "delims=" %%b in ('git rev-parse --abbrev-ref HEAD') do set "CUR=%%b"
 if /i not "!CUR!"=="%BRANCH%" (
-  echo   [X] 当前分支是 !CUR!，本脚本只推 %BRANCH%
-  echo       先切回来：git checkout %BRANCH%
+  echo   [X] ��ǰ��֧�� !CUR!�����ű�ֻ�� %BRANCH%
+  echo       ���л�����git checkout %BRANCH%
   goto :abort
 )
-echo   环境正常，分支 %BRANCH%
+echo   ������������֧ %BRANCH%
 
-rem 远程地址对齐（地址不对就把后面所有操作的前提搞错了）
+rem Զ�̵�ַ���루��ַ���ԾͰѺ������в�����ǰ�����ˣ�
 git remote get-url origin >nul 2>&1
 if errorlevel 1 (
   git remote add origin "%REMOTE_URL%"
-  echo   已添加远程 origin
+  echo   ������Զ�� origin
 ) else (
   for /f "delims=" %%u in ('git remote get-url origin') do set "CURURL=%%u"
   if /i not "!CURURL!"=="%REMOTE_URL%" (
     git remote set-url origin "%REMOTE_URL%"
-    echo   远程地址已修正为 %REMOTE_URL%
+    echo   Զ�̵�ַ������Ϊ %REMOTE_URL%
   )
 )
 
-rem ================= 1. 隐私 =================
+rem ================= 1. ��˽ =================
 echo.
-echo [1/5] 检查隐私残留
+echo [1/5] �����˽����
 node tools\scrub-history.js --check >nul 2>&1
 if errorlevel 1 (
-  echo   [X] 工作树里还有本机标识，先修掉再推：
+  echo   [X] �������ﻹ�б�����ʶ�����޵����ƣ�
   node tools\scrub-history.js --check
   goto :abort
 )
 
 node tools\scrub-history.js --history --check >nul 2>&1
 if errorlevel 1 (
-  echo   [!] 历史提交里有本机标识，正在重写历史清除
-  echo       会改变全部提交哈希，原历史会备份到 .backup 目录
+  echo   [!] ��ʷ�ύ���б�����ʶ��������д��ʷ���
+  echo       ��ı�ȫ���ύ��ϣ��ԭ��ʷ�ᱸ�ݵ� .backup Ŀ¼
   where bash >nul 2>&1
   if errorlevel 1 (
-    echo   [X] 需要 Git Bash 才能重写历史，请用 Git for Windows 自带的 bash
+    echo   [X] ��Ҫ Git Bash ������д��ʷ������ Git for Windows �Դ��� bash
     goto :abort
   )
   bash tools\scrub-history-git.sh
   if errorlevel 1 (
-    echo   [X] 历史清洗失败，已中止
+    echo   [X] ��ʷ��ϴʧ�ܣ�����ֹ
     goto :abort
   )
 ) else (
-  echo   历史与工作树都干净
+  echo   ��ʷ�빤�������ɾ�
 )
 
-rem ================= 2. 未提交改动 =================
+rem ================= 2. δ�ύ�Ķ� =================
 echo.
-echo [2/5] 检查未提交改动
+echo [2/5] ���δ�ύ�Ķ�
 for /f "delims=" %%s in ('git status --porcelain') do set "DIRTY=1"
 if defined DIRTY (
   git status --short
   echo.
-  choice /c YN /n /m "   发现未提交改动，先提交再推送吗 [Y/N] "
+  choice /c YN /n /m "   ����δ�ύ�Ķ������ύ�������� [Y/N] "
   if errorlevel 2 (
-    echo   已取消。请手动 git commit 后再运行本脚本。
+    echo   ��ȡ�������ֶ� git commit �������б��ű���
     goto :abort
   )
   git add -A
-  git commit -m "chore(repo): 上传前提交本地改动"
+  git commit -m "chore(repo): �ϴ�ǰ�ύ���ظĶ�"
   if errorlevel 1 (
-    echo   [X] 提交失败，已中止
+    echo   [X] �ύʧ�ܣ�����ֹ
     goto :abort
   )
-  echo   已提交
+  echo   ���ύ
 ) else (
-  echo   工作区干净
+  echo   �������ɾ�
 )
 
-rem ================= 3. 连通性 =================
+rem ================= 3. ��ͨ�� =================
 echo.
-echo [3/5] 连接 GitHub
-echo   首次连接若弹出 GitHub 登录窗口，请在浏览器里完成授权
+echo [3/5] ���� GitHub
+echo   �״����������� GitHub ��¼���ڣ�����������������Ȩ
 git ls-remote --heads origin > "%LOG%" 2>&1
 if errorlevel 1 (
-  echo   [X] 连不上远程
+  echo   [X] ������Զ��
   type "%LOG%"
   goto :net_or_auth
 )
-echo   连接正常
+echo   ��������
 
-rem ================= 4. 推送分支 =================
+rem ================= 4. ���ͷ�֧ =================
 echo.
-echo [4/5] 推送 %BRANCH%
+echo [4/5] ���� %BRANCH%
 git push -u origin %BRANCH%
 if errorlevel 1 goto :push_failed
-echo   分支已推送
+echo   ��֧������
 
-rem ================= 5. 标签 =================
+rem ================= 5. ��ǩ =================
 echo.
-echo [5/5] 打标签
+echo [5/5] ���ǩ
 for /f "usebackq delims=" %%v in (`node -p "require('./package.json').version"`) do set "VER=%%v"
 if not defined VER (
-  echo   [!] 读不到 package.json 的版本号，跳过打标签
+  echo   [!] ������ package.json �İ汾�ţ��������ǩ
   goto :done
 )
 set "TAG=v!VER!"
@@ -137,18 +136,18 @@ git rev-parse -q --verify "refs/tags/!TAG!" >nul 2>&1
 if errorlevel 1 (
   git tag -a "!TAG!" -m "keepWork !VER!"
   if errorlevel 1 (
-    echo   [X] 创建标签 !TAG! 失败
+    echo   [X] ������ǩ !TAG! ʧ��
     goto :abort
   )
-  echo   已创建标签 !TAG!
+  echo   �Ѵ�����ǩ !TAG!
 ) else (
   for /f "delims=" %%t in ('git rev-list -n 1 "!TAG!"') do set "TAGTIP=%%t"
   for /f "delims=" %%h in ('git rev-parse HEAD') do set "HEADTIP=%%h"
   if "!TAGTIP!"=="!HEADTIP!" (
-    echo   标签 !TAG! 已存在且指向当前提交，跳过创建
+    echo   ��ǩ !TAG! �Ѵ�����ָ��ǰ�ύ����������
   ) else (
-    echo   [X] 标签 !TAG! 已存在但指向 !TAGTIP!，当前提交是 !HEADTIP!
-    echo       说明版本号没升，按项目规则先升版本：
+    echo   [X] ��ǩ !TAG! �Ѵ��ڵ�ָ�� !TAGTIP!����ǰ�ύ�� !HEADTIP!
+    echo       ˵���汾��û��������Ŀ���������汾��
     echo         node tools\bump-version.js x.y.z
     goto :abort
   )
@@ -156,29 +155,29 @@ if errorlevel 1 (
 
 git push origin "refs/tags/!TAG!"
 if errorlevel 1 (
-  echo   [X] 标签推送失败。若远程已有同名标签，先删掉再重试：
+  echo   [X] ��ǩ����ʧ�ܡ���Զ������ͬ����ǩ����ɾ�������ԣ�
   echo         git push origin :refs/tags/!TAG!
   goto :abort
 )
-echo   标签已推送
+echo   ��ǩ������
 
 :done
 echo.
 echo ==============================================================
-echo   完成
+echo   ���
 echo ==============================================================
-echo   仓库 %REMOTE_URL%
-echo   分支 %BRANCH%
-if defined TAG echo   标签 !TAG!
+echo   �ֿ� %REMOTE_URL%
+echo   ��֧ %BRANCH%
+if defined TAG echo   ��ǩ !TAG!
 echo.
-echo   下一步：在 GitHub 上基于该标签创建 Release 并上传安装包
+echo   ��һ������ GitHub �ϻ��ڸñ�ǩ���� Release ���ϴ���װ��
 echo   %REMOTE_URL%/releases/new?tag=!TAG!
 echo ==============================================================
 echo.
 pause
 exit /b 0
 
-rem ================= 失败分支 =================
+rem ================= ʧ�ܷ�֧ =================
 :net_or_auth
 findstr /i /c:"Could not connect" /c:"Failed to connect" /c:"unable to access" /c:"timed out" /c:"Connection refused" "%LOG%" >nul 2>&1
 if not errorlevel 1 goto :net_fail
@@ -188,39 +187,39 @@ goto :abort
 
 :net_fail
 echo.
-echo   网络连不上 github.com。常见处理：
-echo     1^) 开了代理就把端口填进来（按自己软件改，7890 是 Clash 默认）：
+echo   ���������� github.com������������
+echo     1^) ���˴����ͰѶ˿�����������Լ������ģ�7890 �� Clash Ĭ�ϣ���
 echo          git config --global http.proxy http://127.0.0.1:7890
-echo        关掉代理：
+echo        �ص�������
 echo          git config --global --unset http.proxy
-echo     2^) 改用 SSH 通道：
+echo     2^) ���� SSH ͨ����
 echo          git remote set-url origin git@github.com:YangFanNH/keepWork.git
 goto :abort
 
 :auth_fail
 echo.
-echo   认证失败。GitHub 不接受账号密码，只能走浏览器授权或令牌：
-echo     1^) 重跑本脚本，在弹出的 GitHub 登录窗口点 Sign in 走浏览器授权
-echo     2^) 或用 SSH 通道：
+echo   ��֤ʧ�ܡ�GitHub �������˺����룬ֻ�����������Ȩ�����ƣ�
+echo     1^) ���ܱ��ű����ڵ����� GitHub ��¼���ڵ� Sign in ���������Ȩ
+echo     2^) ���� SSH ͨ����
 echo          git remote set-url origin git@github.com:YangFanNH/keepWork.git
-echo     3^) 或确认凭据管理器可用：
+echo     3^) ��ȷ��ƾ�ݹ��������ã�
 echo          git config --global credential.helper manager
 goto :abort
 
 :push_failed
 echo.
-echo   [X] 推送被拒绝
+echo   [X] ���ͱ��ܾ�
 echo.
-echo   若提示 non-fast-forward，说明远程有本地没有的提交：
+echo   ����ʾ non-fast-forward��˵��Զ���б���û�е��ύ��
 echo         git pull --rebase origin %BRANCH%
-echo   若确认远程就是本仓库、且历史刚被重写过，才可以用：
+echo   ��ȷ��Զ�̾��Ǳ��ֿ⡢����ʷ�ձ���д�����ſ����ã�
 echo         git push --force-with-lease origin %BRANCH%
 goto :abort
 
 :abort
 echo.
 echo ==============================================================
-echo   已中止。远程仓库没有任何东西被改动。
+echo   ����ֹ��Զ�ֿ̲�û���κζ������Ķ���
 echo ==============================================================
 echo.
 pause
