@@ -12,7 +12,6 @@
 ### 变更
 
 - **许可证改为 MIT**（原 AGPL-3.0），`LICENSE` / `package.json` / README 徽章 / 关于页声明 / exe 版本信息同步。
-  上游 [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy) 的署名与致谢保留在 README「许可与致谢」。
 - 新增首次开源发布配套工具：
   - `tools/scrub-history.js` + `tools/scrub-history-git.sh`：历史隐私清洗（按字节替换，兼容 GBK 文件）
   - `push-to-github.bat`：一键上传，自动按 `package.json` 版本打 `vX.Y.Z` 标签

@@ -243,11 +243,10 @@ output/                  本机编译产物（不入库）
 
 - 应用数据：`%APPDATA%\keepWork`（`meta.json`、日志、额度账本、主题、删除/同步备份、分叉登记簿）
 - 宿主数据：`%USERPROFILE%\.workbuddy`（`workbuddy.db`、`projects/`）——keepWork 只读改写这里
-- 旧品牌目录 `<同一父目录>/WorkDaddy`：启动时一次性导入（只复制、不覆盖、跳过缓存与日志）
 
-### 从 WorkDaddy 迁移
+### 从旧版本升级
 
-本仓库是 WorkDaddy 的重命名版本，代码逻辑与 WorkDaddy 1.4.2 一致，只换了品牌与发行标识：
+早期版本用过另一套品牌与数据目录，升级后首次启动会自动导入旧目录，只复制、不覆盖：
 
 | 变化 | 旧 | 新 |
 |------|----|----|
@@ -317,8 +316,6 @@ node tools/migrate-brand-data.js --dry-run --force
 ## 许可与致谢
 
 - 本项目以 **MIT** 发布，见 [`LICENSE`](LICENSE)。
-- 上游项目：[babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy)（本项目的前身）。
-  本仓库在其基础上做了大量会话同步、额度与面板修复；二次分发请保留上游署名，并自行确认其许可要求。
 - 面板内嵌的第三方组件（React、react-hot-toast、DOMPurify 等）许可见各自文件头。
 
 > 本项目与 WorkBuddy 官方无关，属第三方增强工具。使用前请自行确认是否符合你所用服务的条款。
