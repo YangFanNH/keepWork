@@ -29,7 +29,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  # 用 github.event.inputs 而不是 inputs：后者只在 workflow_dispatch 下存在，
+  # 在 push 事件里引用它会让整个 workflow 被判为无效而静默不运行。
+  TAG: ${{ github.event_name == 'push' && github.ref_name || github.event.inputs.tag }}
   PROFILE: workbuddy-cn
 
 jobs:
