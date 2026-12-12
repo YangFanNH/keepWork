@@ -22,7 +22,9 @@ const PORT_DEFAULT = 9222;
 
 // context: 只在特定页面状态下才存在，0 命中不算问题（探针会标注出来）
 const HOOKS = [
-  { key: 'nativeHistoryNav', selector: '.conversation-history-navigation', critical: true, why: '右侧对话栏：原生优先，缺了会退回 keepWork 备用栏' },
+  // 宿主只在「会话 5 轮以上 + 窗口足够宽」时才挂载这条栏，轮数不够时 0 命中是正常上下文，
+  // 不能当缺失报错（2026-12-12 在 2 轮会话上误报过，白查一轮）。
+  { key: 'nativeHistoryNav', selector: '.conversation-history-navigation', critical: true, minTurns: 5, context: '会话满 5 轮且窗口足够宽时才挂载', why: '右侧对话栏：原生优先，缺了会退回 keepWork 备用栏' },
   { key: 'toolbar', selector: 'div.cr-input-toolbar__right', critical: true, why: '输入操作栏：快捷短语/暂存/分支按钮的落点' },
   { key: 'legacyToolbar', selector: '[class*="_inputBottom_"]', critical: false, context: '旧版布局才会出现' },
   { key: 'conversationShell', selector: '.conversation-shell', critical: true, why: '会话壳：面板定位与消息导航的根节点' },
@@ -93,6 +95,8 @@ async function main() {
     var out = { ua: navigator.userAgent, hostVersion: '', hooks: {}, stopButton: false, panel: null };
     var m = /(?:^|\\s)WorkBuddy\\/([0-9][0-9.]*)/.exec(navigator.userAgent);
     out.hostVersion = m ? m[1] : '';
+    // 宿主的消息帧数：小于 5 轮时原生右侧栏不挂载，属于上下文而非缺陷。
+    out.turns = document.querySelectorAll('.cr-frame').length;
     hooks.forEach(function (h) {
       var nodes = document.querySelectorAll(h.selector);
       var visible = 0;
@@ -114,7 +118,16 @@ async function main() {
   })()`);
   session.ws.close();
 
-  const missing = HOOKS.filter((h) => h.critical && (!report.hooks[h.key] || report.hooks[h.key].count === 0));
+  // 有 minTurns 的钩子：轮数不够时 0 命中是上下文，不算缺失（报出来供人工核对）。
+  const contextSkipped = HOOKS.filter((h) =>
+    h.minTurns && report.turns < h.minTurns && (!report.hooks[h.key] || report.hooks[h.key].count === 0)
+  );
+  report.contextSkipped = contextSkipped.map((h) => ({
+    key: h.key, selector: h.selector, turns: report.turns, need: h.minTurns, context: h.context,
+  }));
+  const missing = HOOKS.filter((h) =>
+    h.critical && !contextSkipped.includes(h) && (!report.hooks[h.key] || report.hooks[h.key].count === 0)
+  );
   report.missingCritical = missing.map((h) => ({ key: h.key, selector: h.selector, why: h.why }));
   report.ok = missing.length === 0;
 
@@ -123,7 +136,7 @@ async function main() {
     process.exit(report.ok ? 0 : 1);
   }
 
-  console.log(`宿主版本: ${report.hostVersion || '未知'}`);
+  console.log(`宿主版本: ${report.hostVersion || '未知'} · 当前会话约 ${report.turns} 轮`);
   console.log(`keepWork 面板: ${report.panel.mounted ? '已注入' : '未注入'}` +
     (report.panel.chip ? ` · 角标「${report.panel.chip.text || '（未显示）'}」(${report.panel.chip.level})` : ''));
   console.log(`「停止」按钮: ${report.stopButton ? '当前存在（生成中）' : '当前无（空闲）'}`);
