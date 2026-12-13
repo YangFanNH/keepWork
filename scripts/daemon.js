@@ -5520,6 +5520,20 @@ const SESSION_COPY_COLUMNS = [
 ];
 const sessionCopyLocks = new Map();
 
+// 官方首页预热会留下「没有标题、也从未产生消息文件」的空壳会话行
+// （session_settings 里带 conversationTags.wbHomeTaskPrewarm，实测 2026-12-13
+// 库里 15 条全是 title/custom_title 为空）。这类行没有任何内容可复制，却会让
+// 复制管线以「双方会话消息文件均缺失」收场，在浮层里留下一条永远重试不掉的
+// 失败项（c9b4e830 每 15 分钟失败一次）。
+// 判定必须同时满足「两侧标题都为空」与「源侧没有 transcript」：只要有标题或
+// 已有消息文件，就照常同步——真正没落盘的有标题会话仍然会被报出来。
+function isEmptyShellSessionRow(row) {
+  if (!row) return false;
+  if (String(row.custom_title || row.title || '').trim()) return false;
+  try { return !sessionSync.hasSessionTranscript(PROFILE.dataRoot, String(row.id || '')); }
+  catch (_) { return false; }
+}
+
 function isTaskSessionRecord(cwd) {
   // WorkBuddy 的普通工作区也使用 WorkBuddy\\YYYY-MM-DD-HH-MM-SS；仅凭 cwd 无法可靠区分任务会话。
   return false;
@@ -6182,6 +6196,17 @@ async function copySessionRecord(src, targetUid, options = {}) {
       }
     };
     const mapping = getAutoCopyMapping(DATA_DIR, lineageId, targetUid);
+    // 空壳会话（官方首页预热行）没有任何内容可复制。放在这里而不是各调用方：
+    // 自动复制、切号补齐、手动复制三条路径都会经过 copySessionRecord，判一次即可。
+    // 刻意返回 skipped 而不是抛错——它不是故障，也不该占「失败」计数。
+    if (isEmptyShellSessionRow(sourceRow)) {
+      finishAutoDirty(null);
+      return {
+        status: 'skipped', sourceId: sourceRow.id, targetId: null, branched: false,
+        skipReason: 'empty-shell', failedFiles: 0, conflicts: 0,
+        sourceBytes: 0, totalBytes: 0, copiedBytes: 0,
+      };
+    }
     const reverseMapping = getAutoCopyMapping(DATA_DIR, lineageId, sourceUid);
     const ids = new Set(getAutoCopySessionMembers(DATA_DIR, lineageId, targetUid));
     if (mapping && mapping.targetId) ids.add(mapping.targetId);
@@ -6537,7 +6562,10 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
     [source]
   );
   const workspaceSet = new Set(rules.workspaces.map(canonicalWorkspace));
-  const selectedRows = rows.filter((row) => requested.has(String(row.id || '')) || isAutoCopySessionSelected(rules, row));
+  const selectedRows = rows.filter((row) => requested.has(String(row.id || '')) || isAutoCopySessionSelected(rules, row))
+    // 空壳会话（首页预热行）没有消息文件，进计划只会变成一条重试不掉的失败项。
+    // 标题非空或已有 transcript 的会话不受影响。
+    .filter((row) => !isEmptyShellSessionRow(row));
   const mappings = getAutoCopyMappings(
     DATA_DIR,
     selectedRows.map((row) => {
@@ -7534,7 +7562,11 @@ function startAutoCopyJob(sourceUid, targetUid, plan, labels, options) {
         } catch (e) {
           recoverOpenSessionTarget(src);
           const errorText = String(e.message || e).slice(0, 240);
-          if (['会话消息文件没有消息，未同步', '会话消息文件为空，未同步'].includes(errorText)) {
+          // 没有任何消息文件可复制的会话是官方的正常瞬态行（新建草稿、首页预热
+          // 空壳 wbHomeTaskPrewarm），不是同步故障：跳过并清脏标记，不进失败项。
+          // 第三种「双方都缺」是两侧都读不到 transcript——同样没有可复制的字节，
+          // 报失败只会留下一条永远重试不掉的项（2026-12-13 实测每 15 分钟一次）。
+          if (['会话消息文件没有消息，未同步', '会话消息文件为空，未同步', '双方会话消息文件均缺失，未同步'].includes(errorText)) {
             // Empty metadata-only sessions are normal transient WorkBuddy
             // rows (for example a newly opened draft), not sync failures.
             if (typeof getSessionDirtyIndex === 'function' && typeof clearSessionDirty === 'function') {
@@ -11819,6 +11851,9 @@ async function reconcileSessionSets(sourceUid, targetUid, { apply = false } = {}
   const rowKey = row => String(row.custom_title || row.title || '').trim() + '|' + canonical(row.cwd);
   const targetKeys = new Set((await sqliteQuery('SELECT title, custom_title, cwd FROM sessions WHERE user_id = ? AND deleted_at IS NULL;', [target])).map(rowKey));
   const missing = rows.filter(row => {
+    // 空壳会话永远补不出内容：不把它算进 missing，否则每轮切号都要白跑一次
+    // 复制管线（实测每 15 分钟一次「失败 1」）。
+    if (isEmptyShellSessionRow(row)) return false;
     const mapped = resolveAutoCopyTargetId(source, target, row.id);
     if (mapped && liveTargets.has(mapped)) return false;
     return !targetKeys.has(rowKey(row));

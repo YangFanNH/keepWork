@@ -417,6 +417,32 @@ function validSessionId(id) {
   return typeof id === 'string' && !!id && !/[/\\\x00]/.test(id) && id !== '.' && id !== '..';
 }
 
+// 会话是否已经落盘了消息文件（transcript）。
+// 官方在打开首页 / 新建对话时会先插一条会话行（session_settings 里带
+// conversationTags.wbHomeTaskPrewarm），这类「空壳」可能永远不产生消息，
+// projects/ 下也就没有 <id>.jsonl。复制管线若不区分，就会拿它去读快照，
+// 两侧都没有 transcript → compareSnapshots 抛「双方会话消息文件均缺失，未同步」，
+// 浮层里留下一条永远重试不掉的失败项（2026-12-13 实测 c9b4e830 每 15 分钟失败一次）。
+// 只做目录项探测，不读任何内容；找不到即 false。
+function hasSessionTranscript(root, id) {
+  if (!validSessionId(id)) return false;
+  const base = String(root || '').trim();
+  if (!base) return false;
+  const projects = path.resolve(base, 'projects');
+  let entries;
+  try { entries = fs.readdirSync(projects, { withFileTypes: true }); } catch (_) { return false; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    // 只认 <id>.jsonl：快照侧 transcripts 的正则就是 /__session__\.jsonl$/，
+    // 同名的 <id>/ 目录属于附属文件（workspace/tasks/产物），单独存在不算有消息。
+    try {
+      const stat = fs.lstatSync(path.join(projects, entry.name, id + '.jsonl'));
+      if (!stat.isSymbolicLink() && stat.isFile() && stat.size > 0) return true;
+    } catch (_) { /* 换下一个项目目录 */ }
+  }
+  return false;
+}
+
 function sameFileStat(expected, actual, size = actual.size) {
   return expected.size === size && expected.size === actual.size &&
     expected.mtimeMs === actual.mtimeMs && expected.ctimeMs === actual.ctimeMs;
@@ -1427,6 +1453,8 @@ async function repairRuntimeIdentity(snapshot, options) {
 
 module.exports = {
   readSessionSizes, readSnapshot, readSnapshotAsync, readSessionFingerprintAsync, readSessionQuickFingerprintAsync, compareSnapshots, selectTargetSnapshot,
+  // 空壳会话（官方首页预热行）没有消息文件，复制计划据此跳过而不报失败。
+  hasSessionTranscript,
   describeSnapshotDifference, TRANSCRIPT_SEMANTIC_VERSION,
   applySnapshot, applySnapshotAsync, repairRuntimeIdentity, pruneSyncBackups, inspectSyncBackups,
   // Exposed for the artifact-index semantic regression test.

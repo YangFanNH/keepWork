@@ -826,6 +826,22 @@ const RULES = [
     why: 'SVG 资源被换回旧机器人时，ICO 新、面板旧，品牌不一致',
   },
   {
+    id: 'session-empty-shell-transcript',
+    file: 'session-sync.js',
+    needle: 'function hasSessionTranscript',
+    min: 1,
+    title: '空壳会话判定：只看有没有消息文件，不读内容',
+    why: '官方首页预热行没有 transcript；判定丢了，复制管线又会拿它读快照并报「双方会话消息文件均缺失」',
+  },
+  {
+    id: 'daemon-skip-empty-shell',
+    file: 'daemon.js',
+    needle: 'isEmptyShellSessionRow',
+    min: 3,
+    title: '空壳会话不进复制计划、不记成同步失败',
+    why: '过滤丢失后空壳会话重新出现在计划里，浮层每轮多一条永远重试不掉的失败项（2026-12-13 实测）',
+  },
+  {
     id: 'host-compat-tested-versions',
     file: 'host-compat.js',
     needle: "var TESTED = ['5.12.3', '5.13.0', '5.13.1']",
