@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.4.9-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.4.10-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -10,7 +10,7 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 它不替换宿主文件——启动 WorkBuddy 时打开本机回环 CDP 端口，把面板注入渲染进程，
 所有能力都收在面板的八个页签里。容器外的宿主代码一行不动，卸载即完全还原。
 
-当前版本 **2.4.9**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
+当前版本 **2.4.10**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
 
 ---
 
