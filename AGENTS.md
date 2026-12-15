@@ -76,11 +76,14 @@ pwsh -File scripts/build-windows-native.ps1 `
 | 账号/凭据 | `lib.js` + `profiles.js` | 版本化布局、ACL、lineage 互斥；**凭据路径跟随官方迁移**（5.13.0 起 `~/.workbuddy/auth/`，`resolveAuthFile` 按 `lastRefreshTime` 选真在用的那份） |
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
 | 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处，**精确匹配才算已验证**（补丁版 5.13.1 也要提示）；读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
+| 自动检查更新 / 一键自动安装 | `daemon.js` 的更新区段 + `update-assets.js`（资产分流）+ `apply-update.ps1/sh/vbs` | 更新源是 `UPDATE_REPO` 指向的本仓库 Releases（面板打开即 `force=1` 检查）。**替换前必须先结束安装目录里的 `keepWork.exe`**：它常驻前台并锁着自身（`main.go` 的 `cmd.Run` 阻塞），不结束则便携版 Move 不了目录、Setup 覆盖不了 exe；且顺序必须「启动器 → watchdog/daemon → WorkBuddy」，反过来启动器会先弹「启动失败」。Setup 静默安装**必须带 `/DIR`**，Inno 的 `DefaultDirName` 是 `%LOCALAPPDATA%\Programs`，否则另装一份。便携版只能拿 `-Portable-` ZIP、安装版只能拿 `Setup.exe`（串包会重复安装或绕开回滚）。改完跑 `test-update-assets` |
 | 上传 GitHub / 打发布标签 | `push-to-github.bat` + `tools/scrub-history*.js/sh` | **bat 必须 GBK + CRLF**，存 UTF-8 会把 `echo` 的命令名切掉；隐私要查两遍（工作树 + 历史），见下方「发布」 |
 
 ## 数据在哪（不在仓库里）
 
-- 应用数据：Windows `%APPDATA%\keepWork`（`meta.json`、日志、分叉登记簿 `session-diverged.json`）
+- 应用数据：Windows `%APPDATA%\keepWork`（`meta.json`、日志、分叉登记簿 `session-diverged.json`）；
+  自动更新产物在 `%APPDATA%\keepWork\update\`（下载包、`apply.log` 替换日志、
+  `update-debug.log` 分阶段诊断、`last-attempt.json` 最近一次尝试）
 - 提权兼容许可：`%APPDATA%\keepWork\windows-elevated-consent.json`（v2 目录列表，绑定用户 SID + profile + 绝对目录，兼容读旧版单条记录）。`main.go` 的 `promptElevatedSessionConsent` 在 UAC 关闭桌面首次运行弹原生风险确认框并自动写许可；`win-launcher.js` 的 `confirmSwitchDaemonDirectory` 在跨目录 daemon 冲突时确认后调用 `--stop-lifecycle --caller-pid` 切换。两处确认框默认按钮均为「否」，不可改成静默授权
 - 旧品牌目录：`<同一父目录>/WorkDaddy`。`ensureDirs` 启动时调
   `migratePreviousBrandDataDir` 做一次性导入（只复制不移动、不覆盖、跳过缓存与日志、

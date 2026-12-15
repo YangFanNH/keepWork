@@ -65,6 +65,40 @@ function Stop-WatchdogAndPort {
     -ExpectedDaemonScript (Join-Path $AppDir 'scripts\daemon.js')
 }
 
+# 原生启动器 keepWork.exe 会一直留在前台（cmd.Run 等 node win-launcher.js 返回），
+# 它锁着安装目录里的 keepWork.exe 本体：不结束它，便携版无法 Move 目录、安装版无法覆盖 exe。
+# 只按「安装目录里的那一个绝对路径」精确结束——同机可能有仓库目录/旧版的另一份 keepWork，
+# 按镜像名批量结束会误杀，并且会连带切断本更新脚本自己的输出管道。
+function Stop-NativeLauncherForUpdate {
+  param([Parameter(Mandatory = $true)][string]$LauncherPath)
+  if (-not (Test-Path -LiteralPath $LauncherPath -PathType Leaf)) { return }
+  $expected = [IO.Path]::GetFullPath($LauncherPath)
+  $exeName = [IO.Path]::GetFileName($expected)
+  $rows = @()
+  try {
+    $rows = @(Get-CimInstance Win32_Process -Filter ("Name = '" + $exeName.Replace("'", "''") + "'") -ErrorAction Stop)
+  } catch {
+    Write-ApplyLog "枚举 $exeName 失败: $($_.Exception.Message)"
+    return
+  }
+  $stopped = 0
+  foreach ($row in $rows) {
+    if ($null -eq $row) { continue }
+    $record = $null
+    try { $record = Get-StrictProcessRecord -ProcessId ([int]$row.ProcessId) } catch { continue }
+    if ($null -eq $record) { continue }
+    if ([int]$record.ProcessId -eq $PID) { continue }
+    if (-not (Test-SameWindowsPath -Left ([string]$record.ExecutablePath) -Right $expected)) { continue }
+    try {
+      Stop-VerifiedProcess -Process $record
+      $stopped++
+    } catch {
+      Write-ApplyLog "结束原生启动器 PID=$($record.ProcessId) 失败: $($_.Exception.Message)"
+    }
+  }
+  if ($stopped -gt 0) { Write-ApplyLog "已结束原生启动器数=$stopped（释放安装目录文件锁）" }
+}
+
 function Stop-WorkBuddyForUpdate {
   $processName = (@{'workbuddy-cn'='WorkBuddy.exe'; 'workbuddy-ai'='WorkBuddyAI.exe'; 'codebuddy-cn'='CodeBuddy CN.exe'; 'codebuddy-intl'='CodeBuddy.exe'})[$Profile]
   $stopped = Stop-VerifiedWorkBuddyProcesses -ProcessName $processName
@@ -74,6 +108,7 @@ function Stop-WorkBuddyForUpdate {
 function Rollback-App {
   param([string]$OldDir, [string]$TargetDir)
   Write-ApplyLog "开始回滚旧版本"
+  Stop-NativeLauncherForUpdate -LauncherPath (Join-Path $TargetDir 'keepWork.exe')
   Stop-WatchdogAndPort
   Stop-WorkBuddyForUpdate
   try { if (Test-Path -LiteralPath $TargetDir) { Remove-Item -LiteralPath $TargetDir -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
@@ -104,6 +139,10 @@ try {
   Write-ApplyLog "start attempt=$AttemptId src=$SrcPackage dst=$AppDir port=$Port pid=$PID"
   if (-not (Test-Path -LiteralPath $SrcPackage -PathType Leaf)) { throw "更新包不存在: $SrcPackage" }
   $isSetupPackage = ([IO.Path]::GetExtension($SrcPackage) -ieq '.exe')
+  # 顺序有讲究：先结束原生启动器 keepWork.exe（它是 daemon 的父进程，若先停 daemon，
+  # 它会立刻弹「启动失败」错误框），再停 watchdog（防止它把刚停掉的 daemon 重新拉起），
+  # 最后停 WorkBuddy 释放宿主安装目录的文件锁。
+  Stop-NativeLauncherForUpdate -LauncherPath (Join-Path $AppDir 'keepWork.exe')
   Stop-WatchdogAndPort
   Stop-WorkBuddyForUpdate
   $lifecycleValidated = $true
@@ -118,7 +157,11 @@ try {
   if ($isSetupPackage) {
     if ([string]::IsNullOrWhiteSpace($packageVersion)) { throw "安装器文件名缺少版本号: $packageName" }
     Write-ApplyLog "artifact inspect setup=$packageName packageVersion=$packageVersion"
-    $installer = Start-Process -FilePath $SrcPackage -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WorkingDirectory (Split-Path $SrcPackage) -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
+    # /DIR 必须显式指定当前安装目录：Inno 的 DefaultDirName 是 %LOCALAPPDATA%\Programs\<产品名>，
+    # 用户装在别处（或这是便携替换目标）时，静默安装会另装一份，旧目录残留且启动的还是旧版。
+    $installerArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $AppDir + '"'
+    Write-ApplyLog "setup args=$installerArgs"
+    $installer = Start-Process -FilePath $SrcPackage -ArgumentList $installerArgs -WorkingDirectory (Split-Path $SrcPackage) -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
     Write-ApplyLog "Setup.exe 已退出 code=$($installer.ExitCode)"
     if ($installer.ExitCode -ne 0) { throw "Setup.exe 安装失败 (code=$($installer.ExitCode))" }
     $sourceDaemonVersion = $packageVersion

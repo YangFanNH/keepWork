@@ -785,14 +785,26 @@ async function selectCdpPort(logFn = log) {
 
 /* ================= 自动更新（GitHub Releases 检查 + 下载 + 辅助脚本替换） =================
  * 业界标准（Sparkle 同款链路）：daemon 定时请求 GitHub Releases API 取最新 tag/资产，
- * 面板红点提示 → 用户点更新 → daemon 下载 dmg + SHA-256 校验 → 挂载拷贝出新 app →
- * 写 apply-update.sh 由独立脚本接管替换（运行中的 app 无法自删，必须由外部脚本完成）→ relaunch。
+ * 面板红点提示 → 用户点「立即更新」→ daemon 下载安装包 + SHA-256 校验 →
+ * 由独立脚本接管替换（运行中的 keepWork 无法自删，必须由外部脚本完成）→ 自动重启并验证版本。
+ *
+ * 平台差异（同一个 UPDATE_SOURCES，资产按形态选取）：
+ * - Windows 安装版：静默安装 Setup.exe（结束后先释放 keepWork / WorkBuddy 文件锁）。
+ * - Windows 便携版：解压 Portable ZIP 后用 robocopy /MIR 镜像替换安装目录。
+ * - macOS：apply-update.sh 替换 .app bundle 并刷新 LaunchServices 注册。
+ * - Linux：不提供自动更新，只提示手动安装新版 .deb。
  */
-// 1.3.1 起不再查询任何上游 Release：本仓库是独立维护分支，原上游更新源既 403/404
-// 又与本分支版本线无关，保留它只会让面板反复白等一次超时。
-// 数组留空即可 —— checkUpdate() 会直接返回「自动更新已停用」，下载/安装链路永远不会被触发。
-// 需要恢复托管更新时，把对应源写回这里即可（下载 URL 仍只从白名单 origin 派生）。
-const UPDATE_SOURCES = [];
+// 2.6.0 起恢复托管更新：本仓库已开源发布，更新源指向自己的 GitHub Releases。
+// 下载 URL 仍只从 downloadRoot 派生（selectUpdateAsset 校验前缀），避免被 Release
+// 里伪造的资产地址带到站外去下载。
+const UPDATE_REPO = 'YangFanNH/keepWork';
+const UPDATE_SOURCES = [
+  {
+    id: 'github',
+    api: `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`,
+    downloadRoot: `https://github.com/${UPDATE_REPO}/releases/download`,
+  },
+];
 const UPDATE_CHECK_INTERVAL = 6 * 3600 * 1000; // 每 6 小时检查一次（保留给恢复更新源后的节流）
 const UPDATE_REQ_TIMEOUT = 10000; // 网络超时，超时静默失败不阻塞面板
 const UPDATE_DIR = path.join(DATA_DIR, 'update'); // 下载/解包目录
@@ -817,6 +829,9 @@ const updateState = {
   checkedAt: 0,
   attemptId: null,
   source: null, // 本次/上次检查成功的更新源（github | gitee），用于粘性优先与面板展示
+  // 便携版与安装版的更新形态不同（前者替换目录、后者静默装 Setup.exe），
+  // 面板文案与按钮行为都依赖它，因此随状态一起下发。
+  portable: IS_PORTABLE_WIN,
 };
 let updateTimer = null;
 let updateDownloadPromise = null;
@@ -980,20 +995,19 @@ function selectBestUpdateCandidate(candidates) {
   })[0] || null;
 }
 
+// 资产选择逻辑抽到 update-assets.js：它是「便携版必须拿 ZIP、安装版必须拿 Setup.exe」
+// 这条规则的唯一实现，独立成纯函数才能被回归测试直接覆盖。
+const { selectUpdateAsset: pickUpdateAsset } = require('./update-assets.js');
+
 function selectUpdateAsset(source, rel) {
-  const assets = (rel.assets || []).filter((a) =>
-    a && typeof a.name === 'string' &&
-    typeof a.browser_download_url === 'string' &&
-    a.browser_download_url.startsWith(source.downloadRoot + '/')
-  );
   const packageName = PROFILE.packageName || ({'workbuddy-cn':'keepWork','workbuddy-ai':'keepWork-AI','codebuddy-cn':'CodeDaddy-CN','codebuddy-intl':'CodeDaddy'})[PROFILE.id];
-  if (!packageName) return null;
-  const matches = (asset, suffix) => asset.name.startsWith(packageName + '-') &&
-    new RegExp('^' + packageName + '-' + suffix + '$', 'i').test(asset.name);
-  return IS_WIN
-    ? (assets.find(a=>matches(a, 'Setup-\\d+\\.\\d+\\.\\d+\\.exe')) ||
-       assets.find(a=>matches(a, '\\d+\\.\\d+\\.\\d+-win64\\.zip')) || null)
-    : (assets.find(a=>matches(a, '\\d+\\.\\d+\\.\\d+\\.dmg')) || null);
+  return pickUpdateAsset({
+    assets: rel.assets || [],
+    downloadRoot: source.downloadRoot,
+    packageName,
+    platform: process.platform,
+    portable: IS_PORTABLE_WIN,
+  });
 }
 
 function makeUpdateCandidate(source, rel, order) {
@@ -1011,16 +1025,16 @@ function makeUpdateCandidate(source, rel, order) {
 
 // 检查更新：同时请求所有更新源，选择最高版本（同版本优先有包），结果写缓存。
 function checkUpdate(force) {
-  // 1.3.1 起更新源为空：不查询任何上游，只回报「已停用」。
+  // 更新源被清空时（自建分支/离线环境）不查询任何上游，只回报「已停用」。
   if (!UPDATE_SOURCES.length) {
     updateState.status = 'idle';
     updateState.hasUpdate = false;
     updateState.latest = DAEMON_VERSION;
-    updateState.message = '自动更新已停用（本分支不连接上游更新源），请手动安装新版本';
+    updateState.message = '自动更新已停用（未配置更新源），请手动安装新版本';
     updateState.checkedAt = Date.now();
     return Promise.resolve(updateState);
   }
-  // Linux 暂不提供自动更新。直接返回「无更新」，避免误下载 macOS 的 dmg。
+  // Linux 暂不提供自动更新。直接返回「无更新」，避免误下载其他平台的包。
   if (IS_LINUX) {
     updateState.status = 'idle';
     updateState.hasUpdate = false;
@@ -1029,7 +1043,6 @@ function checkUpdate(force) {
     updateState.checkedAt = Date.now();
     return Promise.resolve(updateState);
   }
-  if (IS_PORTABLE_WIN) return Promise.resolve(updateState);
   if (!force && updateTimer) {
     // 有缓存且未过期且非强制 → 直接返回缓存（面板高频打开不重复请求）
     if (Date.now() - updateState.checkedAt < UPDATE_CHECK_INTERVAL && updateState.latest) {
@@ -1104,7 +1117,6 @@ function checkUpdate(force) {
 // 下载安装包（macOS .dmg / Windows Setup.exe 或旧 ZIP），流式写文件更新 progress，带 SHA-256 校验
 // 同一 daemon 内只允许一个下载流程，避免并发请求互相删除/覆盖固定目标文件。
 function downloadUpdate() {
-  if (IS_PORTABLE_WIN) return Promise.reject(new Error('便携版请从发布页手动下载新版 ZIP'));
   if (updateDownloadPromise) return updateDownloadPromise;
   updateDownloadPromise = Promise.resolve()
     .then(() => downloadUpdateInternal())
@@ -1588,19 +1600,9 @@ function extractAppFromDmg(dmgPath) {
   });
 }
 
-// 安装：macOS 继续使用 apply-update.sh；Windows 打开已校验的可见 Setup.exe，
-// 由 Inno Setup 确认 WorkBuddy 已退出、替换文件并启动新版。
+// 安装：Windows 走 apply-update.ps1 的静默安装/镜像替换；macOS 走 apply-update.sh。
+// 两条路径都由独立进程执行，daemon 会被替换脚本结束，由新版本接管。
 function applyUpdate() {
-  if (updateState.status === 'installer-opened' && updateState.attemptId) {
-    updateDebug('installer-already-open', { attemptId: updateState.attemptId, assetName: updateState.assetName });
-    return Promise.resolve({
-      ok: true,
-      opened: true,
-      alreadyOpen: true,
-      status: 'installer-opened',
-      message: '安装程序已打开，请到任务栏选择安装窗口完成安装',
-    });
-  }
   if (updateApplyPromise) return updateApplyPromise;
   updateApplyPromise = applyUpdateOnce().finally(() => {
     updateApplyPromise = null;
@@ -1609,7 +1611,6 @@ function applyUpdate() {
 }
 
 function applyUpdateOnce() {
-  if (IS_PORTABLE_WIN) return Promise.reject(new Error('便携版不能运行安装式更新，请手动下载新版 ZIP'));
   if (!updateState.downloaded) {
     updateDebug('apply-error', { stage: 'preflight', error: '尚未下载完成', latest: updateState.latest });
     return Promise.reject(new Error('尚未下载完成'));
@@ -1643,42 +1644,76 @@ function applyUpdateOnce() {
   };
   const markSpawnFailure = (error) => markAttemptFailure(error, 'spawn-error');
   if (IS_WIN) {
-    const { launchWindowsInstaller } = require('./windows-installer-launch.js');
-    // Windows 更新只负责打开已经过 SHA-256 校验的可见 Setup.exe。
-    // 文件替换、WorkBuddy 退出确认和新版启动全部由 Inno Setup 接管；
-    // daemon/watchdog 在安装器真正开始复制前保持运行，因此 UI 不会失联。
+    // Windows 一律交给 apply-update.ps1（经 apply-update.vbs + wscript.exe 中介启动独立进程树）：
+    // 这是唯一能在 daemon 自己退出后继续跑完替换的通道（PowerShell 5.1 在 detached
+    // 无控制台环境下静默不执行），脚本负责
+    //   1) 结束 keepWork.exe / WorkBuddy 释放安装目录文件锁（不释放就既不能 Move 目录也不能覆盖 exe）
+    //   2) 安装版静默运行 Setup.exe（/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=安装目录）
+    //      便携版解压 Portable ZIP 后 robocopy /MIR 镜像替换安装目录
+    //   3) 启动新版并轮询 /api/status 校验 daemon 版本；ZIP 路径失败时回滚到 .old
+    // daemon 会被脚本按 PID 结束，随后由新版本 daemon 接管端口，面板据此判定「更新完成」。
     const updatePrefix = (PROFILE.packageName || (PROFILE.id === 'workbuddy-ai' ? 'keepWork-AI' : 'keepWork')) + '-';
-    const packageExt = /\.exe$/i.test(updateState.assetName || '') ? '.exe' : '.zip';
+    const packageExt = IS_PORTABLE_WIN ? '.zip' : '.exe';
     const srcPackage = path.join(UPDATE_DIR, updatePrefix + updateState.latest + packageExt);
     if (!fs.existsSync(srcPackage)) {
       const error = new Error('缺少已下载的新版本安装包');
       markAttemptFailure(error, 'preflight-error');
       return Promise.reject(error);
     }
-    if (packageExt !== '.exe') {
-      const error = new Error('此历史版本只提供 ZIP，无法使用新的可见安装流程；请从发布页下载 Setup.exe');
+    const assetName = String(updateState.assetName || '');
+    // 形态必须对得上：便携版喂 Setup.exe 会另装一份到 %LOCALAPPDATA%\Programs（与原便携目录并存），
+    // 安装版喂 ZIP 则绕开 Inno 的卸载登记与回滚，两种串包都要在启动脚本前拦住。
+    const shapeMatches = packageExt === '.zip' ? /\.zip$/i.test(assetName) : /\.exe$/i.test(assetName);
+    if (!shapeMatches) {
+      const error = new Error(
+        packageExt === '.zip'
+          ? '此版本未提供便携版 ZIP，请从发布页手动下载'
+          : '此版本未提供 Setup.exe，请从发布页手动下载'
+      );
       markAttemptFailure(error, 'unsupported-artifact');
       return Promise.reject(error);
     }
-    const expectedAsset = updatePrefix + `Setup-${updateState.latest}.exe`;
-    if (String(updateState.assetName || '').toLowerCase() !== expectedAsset.toLowerCase()) {
-      const error = new Error('安装包名称与目标 profile 或版本不一致');
+    if (!assetName.includes(updateState.latest)) {
+      const error = new Error('安装包名称与目标版本不一致');
       markAttemptFailure(error, 'artifact-identity');
       return Promise.reject(error);
     }
+    const scriptPath = path.join(__dirname, 'apply-update.ps1');
+    if (!fs.existsSync(scriptPath)) {
+      const error = new Error('缺少 apply-update.ps1');
+      markAttemptFailure(error, 'preflight-error');
+      return Promise.reject(error);
+    }
+    let vbsPath;
+    try {
+      vbsPath = resolveApplyUpdateVbs();
+    } catch (error) {
+      markAttemptFailure(error, 'spawn-error');
+      return Promise.reject(error);
+    }
+    const wscriptPath = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'wscript.exe');
     attempt.sourcePackage = srcPackage;
-    attempt.assetName = updateState.assetName;
+    attempt.assetName = assetName;
+    attempt.targetDir = KEEPWORK_DIR_WIN;
+    attempt.portable = IS_PORTABLE_WIN;
     writeUpdateAttempt(attempt);
-    updateDebug('installer-open', { attemptId: attempt.id, sourcePackage: srcPackage, assetName: updateState.assetName });
+    updateDebug('apply-script-start', {
+      script: 'apply-update.ps1', attemptId: attempt.id, sourcePackage: srcPackage,
+      targetDir: KEEPWORK_DIR_WIN, portable: IS_PORTABLE_WIN, via: path.basename(vbsPath), applyLog,
+    });
     return new Promise((resolve, reject) => {
       let settled = false;
-      const child = launchWindowsInstaller(srcPackage);
+      const child = spawn(
+        wscriptPath,
+        ['//nologo', vbsPath, scriptPath, srcPackage, KEEPWORK_DIR_WIN, String(ACTUAL_PORT), applyLog, attempt.id, PROFILE.id],
+        { detached: true, stdio: 'ignore', windowsHide: true }
+      );
       child.once('error', (error) => {
         if (settled) return;
         settled = true;
         markSpawnFailure(error);
         updateState.status = 'error';
-        updateState.message = '无法打开安装程序';
+        updateState.message = '无法启动更新脚本';
         updateState.error = error.message;
         reject(error);
       });
@@ -1686,14 +1721,15 @@ function applyUpdateOnce() {
         if (settled) return;
         settled = true;
         child.unref();
-        attempt.status = 'installer-opened';
-        attempt.installerPid = child.pid;
-        attempt.finishedAt = new Date().toISOString();
+        attempt.status = 'script-started';
+        attempt.scriptPid = child.pid;
         writeUpdateAttempt(attempt);
-        updateState.status = 'installer-opened';
-        updateState.message = '安装程序已打开';
-        updateDebug('installer-opened', { attemptId: attempt.id, pid: child.pid, assetName: updateState.assetName });
-        resolve({ ok: true, opened: true, status: 'installer-opened', message: '安装程序已打开，请到任务栏选择安装窗口完成安装' });
+        updateState.status = 'installing';
+        updateState.message = IS_PORTABLE_WIN
+          ? '正在替换便携目录，keepWork 将自动重启…'
+          : '正在静默安装新版本，keepWork 将自动重启…';
+        updateDebug('apply-script-spawned', { script: 'apply-update.ps1', attemptId: attempt.id, pid: child.pid, portable: IS_PORTABLE_WIN });
+        resolve({ ok: true, started: true, status: 'installing', message: updateState.message });
       });
     });
   }
@@ -14764,9 +14800,6 @@ function handleApi(req, res) {
   }
 
   // 自动更新：检查（GET /api/update-check，force=1 强制刷新）→ 下载（POST /api/update-download）→ 状态（GET /api/update-status）→ 安装（POST /api/update-apply）
-  if (IS_PORTABLE_WIN && ['/api/update-download', '/api/update-apply'].includes(p)) {
-    return json(res, 409, { ok: false, error: '便携版请从发布页手动下载新版 ZIP' });
-  }
   if (req.method === 'GET' && p === '/api/update-check') {
     const force = url.searchParams.get('force') === '1';
     return Promise.resolve(checkUpdate(force)).then((st) =>
@@ -14783,6 +14816,10 @@ function handleApi(req, res) {
         error: st.error || null,
         checkedAt: st.checkedAt,
         source: st.source || null,
+        portable: !!IS_PORTABLE_WIN,
+        // 没有可用资产时（例如 macOS 尚未发布 dmg）面板要把按钮换成「前往发布页」，
+        // 需要一个稳定的地址。
+        releaseUrl: st.releaseUrl || `https://github.com/${UPDATE_REPO}/releases`,
       })
     );
   }
@@ -14805,6 +14842,7 @@ function handleApi(req, res) {
       downloadRate: updateState.downloadRate,
       etaSeconds: updateState.etaSeconds,
       attemptId: updateState.attemptId,
+      portable: !!IS_PORTABLE_WIN,
     };
     if (hasApiToken(req)) {
       status.applyLog = path.join(UPDATE_DIR, 'apply.log');

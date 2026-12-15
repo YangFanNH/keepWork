@@ -2767,6 +2767,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records',
     '当前模型已触发频率限制，已停止自动发送': 'This model is rate limited; automatic sending stopped', '当前模型用量已达限制，已停止自动发送': 'This model has reached its usage limit; automatic sending stopped', '当前账号积分已耗尽': 'This account has no credits left', '模型：': 'Model: ',
     '无法打开安装程序': 'Could not open the installer',
+    '前往发布页': 'Go to releases',
+    '当前平台暂无自动安装包，请到发布页手动下载。': 'No auto-install package for this platform; download it from the releases page.',
+    '便携版：更新会替换当前 keepWork 目录，并自动重启到新版本。': 'Portable build: the update replaces the current keepWork folder and restarts into the new version.',
+    '下载完成，开始自动安装…': 'Download complete; starting automatic install…',
+    '正在静默安装新版本，keepWork 将自动重启…': 'Silently installing the new version; keepWork will restart automatically…',
+    '正在替换便携目录，keepWork 将自动重启…': 'Replacing the portable folder; keepWork will restart automatically…',
     '安装程序已打开，请按提示退出 WorkBuddy 并完成安装。': 'The installer is open. Please quit WorkBuddy as prompted and finish installing.',
     '安装程序已打开，请到任务栏选择安装窗口；按提示退出 WorkBuddy 后完成安装。': 'The installer is open. Select its window from the taskbar, then quit WorkBuddy as prompted to finish installing.',
     '停止旧服务…': 'Stopping old service…', '发现新版本，准备更新…': 'New version available; preparing to update…',
@@ -14084,11 +14090,35 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }).filter(function (l) {
             return l && !/^SHA-?256[:：]/i.test(l) && !/^[a-f0-9]{64}\s/i.test(l) && !/^https?:\/\//i.test(l) && !/full changelog/i.test(l);
           });
-          notes.textContent = noteLines.join('\n') || '有新版本可用，点击更新。';
+          // 便携版没有安装器，替换的是「当前这个 keepWork 目录」，不提前说清楚
+          // 会让用户以为点了会跳到别处安装。
+          var portNote = d.portable ? '便携版：更新会替换当前 keepWork 目录，并自动重启到新版本。' : '';
+          var body = noteLines.join('\n') || '有新版本可用，点击更新。';
+          notes.textContent = portNote ? portNote + '\n\n' + body : body;
         }
         var btn = aboutPane.querySelector('#wbs-update-btn');
         if (btn) {
-          btn.onclick = function () { startUpdate(); };
+          if (!d.dmgUrl) {
+            // 当前平台还没有可下载的安装包（例如 macOS 尚未发布 dmg）：
+            // 直接把按钮换成「前往发布页」，别让用户点了才收到「无可用安装包」。
+            btn.textContent = '前往发布页';
+            btn.disabled = false;
+            btn.onclick = function () {
+              var target = d.releaseUrl || 'https://github.com/YangFanNH/keepWork/releases';
+              api('/api/open-url', {
+                method: 'POST', headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ url: target }),
+              }).catch(function () {
+                toast('无法打开浏览器，请手动访问 ' + target, true, root);
+              });
+            };
+            var notesEl = aboutPane.querySelector('#wbs-update-notes');
+            if (notesEl) notesEl.textContent = '当前平台暂无自动安装包，请到发布页手动下载。\n\n' + notesEl.textContent;
+          } else {
+            btn.textContent = '立即更新';
+            btn.disabled = false;
+            btn.onclick = function () { startUpdate(); };
+          }
         }
       }).catch(function () {});
     }
@@ -14150,8 +14180,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return text;
     }
 
-    // 点击「立即更新」：后台下载并校验。Windows 下载完成后由用户明确打开
-    // 可见 Setup.exe；macOS 继续沿用原有自动安装与重启流程。
+    // 点击「立即更新」：后台下载并校验 → 下载完成后自动安装
+    // （Windows 调 apply-update.ps1：安装版静默装 Setup.exe、便携版镜像替换目录；macOS 替换 .app）
+    // → 替换脚本结束 daemon 并拉起新版，轮询到新 daemon 版本号才算完成。
     function startUpdate() {
       var btn = aboutPane.querySelector('#wbs-update-btn');
       var prog = aboutPane.querySelector('#wbs-update-progress');
@@ -14168,70 +14199,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var failure = formatUpdateFailure(e, '更新失败');
         if (prog) appendUpdateLog(prog, failure);
         try { toast(failure, true, root); } catch (_) {}
-      });
-    }
-
-    var windowsInstallerOpening = false;
-    function openWindowsInstaller(prog, btn) {
-      if (!btn || windowsInstallerOpening) return;
-      windowsInstallerOpening = true;
-      btn.disabled = true;
-      btn.textContent = '正在打开…';
-      appendUpdateLog(prog, '正在打开已校验的安装程序…');
-      api('/api/update-apply', { method: 'POST' }).then(function (result) {
-        if (!result || !result.ok || !result.opened) {
-          var rejected = new Error(formatUpdateFailure(result, '无法打开安装程序'));
-          rejected.payload = result;
-          throw rejected;
-        }
-        btn.textContent = '安装程序已打开';
-        appendUpdateLog(prog, '安装程序已打开，请到任务栏选择安装窗口；按提示退出 WorkBuddy 后完成安装。');
-      }).catch(function (error) {
-        windowsInstallerOpening = false;
-        btn.disabled = false;
-        btn.textContent = '打开安装程序';
-        var failure = formatUpdateFailure(error, '无法打开安装程序');
-        appendUpdateLog(prog, failure);
-        try { toast(failure, true, root); } catch (_) {}
-      });
-    }
-
-    function showWindowsInstallerReady(prog, btn, card, timer, keepDisabled) {
-      if (timer) clearInterval(timer);
-      appendUpdateLog(prog, '即将打开安装包…');
-      var bar = card ? card.querySelector('#wbs-update-bar') : null;
-      var barFill = bar ? bar.querySelector('#wbs-update-bar-fill') : null;
-      if (bar) bar.style.display = '';
-      if (barFill) barFill.style.width = '100%';
-      if (btn) {
-        btn.disabled = !!keepDisabled;
-        btn.textContent = '打开安装程序';
-        btn.onclick = keepDisabled ? null : function () { openWindowsInstaller(prog, btn); };
-      }
-    }
-
-    function openWindowsInstallerAfterDownload(prog, btn, card, timer, resolve, reject) {
-      if (windowsInstallerOpening) return;
-      windowsInstallerOpening = true;
-      showWindowsInstallerReady(prog, btn, card, timer, true);
-      api('/api/update-apply', { method: 'POST' }).then(function (result) {
-        if (!result || !result.ok || !result.opened) {
-          var rejected = new Error(formatUpdateFailure(result, '无法打开安装程序'));
-          rejected.payload = result;
-          throw rejected;
-        }
-        if (btn) {
-          btn.disabled = true;
-          btn.textContent = '安装包已打开';
-          btn.onclick = null;
-        }
-        resolve(true);
-      }).catch(function (error) {
-        windowsInstallerOpening = false;
-        var failure = formatUpdateFailure(error, '无法打开安装程序');
-        appendUpdateLog(prog, failure);
-        try { toast(failure, true, root); } catch (_) {}
-        reject(error);
       });
     }
 
@@ -14304,30 +14271,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               }
               appendUpdateLog(prog, (s.message || '正在下载…') + (s.progress ? ' ' + s.progress + '%' : '') + transfer);
             } else if (st === 'installing') {
-              // Windows 安装由用户打开的 Setup.exe 接管；兼容旧 daemon 的残留
-              // installing 状态时也必须停在安装包入口，不能再次触发自动重启流程。
-              if (WBS_PLATFORM === 'win32') {
-                if (s.downloaded) {
-                  showWindowsInstallerReady(prog, btn, card, timer);
-                  resolve(true);
-                }
-              } else {
-                appendUpdateLog(prog, '正在安装新版本…');
-                if (btn) btn.textContent = '安装中…';
-                fireApply();
-              }
+              // 替换脚本正在静默安装 / 镜像替换，随后会按 PID 结束 daemon；
+              // 端口断开后由 catch 转入「重启等待」，这里只更新文案，不结束流程。
+              appendUpdateLog(prog, s.message || '正在安装新版本…');
+              if (btn) btn.textContent = '安装中…';
             } else if (st === 'error') {
               clearInterval(timer);
               var statusError = new Error(formatUpdateFailure(s, '更新出错'));
               statusError.payload = s;
               reject(statusError);
             } else if (st === 'idle' && s.downloaded) {
-              if (WBS_PLATFORM === 'win32') {
-                openWindowsInstallerAfterDownload(prog, btn, card, timer, resolve, reject);
-              } else {
-                appendUpdateLog(prog, '下载完成，准备安装…');
-                fireApply();
-              }
+              // 下载并 SHA-256 校验通过 → 直接自动安装，不再要求用户点安装向导：
+              // 安装版由 apply-update.ps1 静默运行 Setup.exe，便携版解压 ZIP 镜像替换目录，
+              // macOS 解包 .app 后替换。三者的共同收尾都是「重启到新版本」。
+              appendUpdateLog(prog, '下载完成，开始自动安装…');
+              if (btn) btn.textContent = '安装中…';
+              fireApply();
             } else if (st === 'idle' && s.hasUpdate) {
               appendUpdateLog(prog, s.message || '发现新版本，准备更新…');
             }
