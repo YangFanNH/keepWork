@@ -32,6 +32,7 @@ const (
 	exitIdentityMismatch  = 12
 	exitPreserveLifecycle = 13
 	exitUsage             = 20
+	exitUserCancelled     = 21
 
 	processTerminate               = 0x0001
 	processQueryLimitedInformation = 0x1000
@@ -56,6 +57,7 @@ const (
 	idRetry                        = 4
 	mbYesNo                        = 0x00000004
 	mbIconQuestion                 = 0x00000020
+	mbDefButton2                   = 0x00000100
 	idYes                          = 6
 )
 
@@ -290,11 +292,94 @@ func relaunchWithDesktopToken(appDir string) error {
 // token: every use rechecks the real desktop and process token before proceeding.
 var errDesktopTokenElevated = errors.New("desktop Explorer token is elevated")
 
+// elevatedConsent 是 version 1 的单条记录格式：只保存一个 profile + appDir。
+// 读到旧文件时仍按它校验，并在下一次写入时迁移成 version 2 的目录列表。
 type elevatedConsent struct {
 	Version int    `json:"version"`
 	Profile string `json:"profile"`
 	AppDir  string `json:"appDir"`
 	UserSID string `json:"userSid"`
+}
+
+type elevatedConsentEntry struct {
+	Profile string `json:"profile"`
+	AppDir  string `json:"appDir"`
+}
+
+// elevatedConsentStore 是 version 2：同一用户 SID 下按目录集合保存许可，
+// 切换仓库目录 / 便携目录时不用重新执行 --accept-elevated-session。
+type elevatedConsentStore struct {
+	Version int                   `json:"version"`
+	UserSID string                `json:"userSid"`
+	Entries []elevatedConsentEntry `json:"entries"`
+}
+
+const maxElevatedConsentEntries = 32
+
+// decodeElevatedConsents 返回当前 SID 的有效目录列表。文件损坏、版本未知、
+// 或换了用户 SID 一律返回空（fail-closed：不能把别人的许可当自己的）。
+func decodeElevatedConsents(data []byte, sid string) []elevatedConsentEntry {
+	if sid == "" || len(strings.TrimSpace(string(data))) == 0 {
+		return nil
+	}
+	var probe struct {
+		Version int `json:"version"`
+	}
+	if json.Unmarshal(data, &probe) != nil {
+		return nil
+	}
+	switch probe.Version {
+	case 1:
+		var legacy elevatedConsent
+		if json.Unmarshal(data, &legacy) != nil || legacy.UserSID != sid ||
+			legacy.Profile == "" || legacy.AppDir == "" {
+			return nil
+		}
+		return []elevatedConsentEntry{{Profile: legacy.Profile, AppDir: filepath.Clean(legacy.AppDir)}}
+	case 2:
+		var store elevatedConsentStore
+		if json.Unmarshal(data, &store) != nil || store.UserSID != sid {
+			return nil
+		}
+		entries := make([]elevatedConsentEntry, 0, len(store.Entries))
+		for _, entry := range store.Entries {
+			if entry.Profile == "" || entry.AppDir == "" {
+				continue
+			}
+			entries = append(entries, elevatedConsentEntry{Profile: entry.Profile, AppDir: filepath.Clean(entry.AppDir)})
+		}
+		return entries
+	default:
+		return nil
+	}
+}
+
+func elevatedConsentEntryMatches(entry elevatedConsentEntry, profile, appDir string) bool {
+	return entry.Profile == profile && filepath.IsAbs(appDir) &&
+		filepath.IsAbs(entry.AppDir) && samePath(entry.AppDir, appDir)
+}
+
+// mergeElevatedConsent 把 (profile, appDir) 追加进兼容运行目录列表，返回新的
+// version 2 JSON。旧版单条记录会保留并迁移；同目录（大小写/分隔符差异）去重；
+// 记录数超过上限时丢弃最旧的条目。
+func mergeElevatedConsent(existing []byte, profile, appDir, sid string) ([]byte, error) {
+	if sid == "" || profile == "" || !filepath.IsAbs(appDir) {
+		return nil, errors.New("invalid elevated consent parameters")
+	}
+	cleaned := filepath.Clean(appDir)
+	entries := decodeElevatedConsents(existing, sid)
+	merged := make([]elevatedConsentEntry, 0, len(entries)+1)
+	for _, entry := range entries {
+		if entry.Profile == profile && samePath(entry.AppDir, cleaned) {
+			continue
+		}
+		merged = append(merged, entry)
+	}
+	merged = append(merged, elevatedConsentEntry{Profile: profile, AppDir: cleaned})
+	if len(merged) > maxElevatedConsentEntries {
+		merged = merged[len(merged)-maxElevatedConsentEntries:]
+	}
+	return json.Marshal(elevatedConsentStore{Version: 2, UserSID: sid, Entries: merged})
 }
 
 func tokenDword(token syscall.Handle, kind uint32) (uint32, error) {
@@ -399,7 +484,7 @@ func desktopSessionSupportsElevated() bool {
 }
 
 func elevatedSessionAllowed(profile, appDir string) bool {
-	if !desktopSessionSupportsElevated() {
+	if !desktopSessionSupportsElevated() || !filepath.IsAbs(appDir) {
 		return false
 	}
 	dir, err := dataDir(profile)
@@ -410,13 +495,16 @@ func elevatedSessionAllowed(profile, appDir string) bool {
 	if err != nil {
 		return false
 	}
-	var consent elevatedConsent
-	if json.Unmarshal(data, &consent) != nil {
+	sid, err := currentUserSID()
+	if err != nil {
 		return false
 	}
-	sid, err := currentUserSID()
-	return err == nil && consent.Version == 1 && consent.Profile == profile &&
-		filepath.IsAbs(appDir) && samePath(consent.AppDir, appDir) && consent.UserSID == sid
+	for _, entry := range decodeElevatedConsents(data, sid) {
+		if elevatedConsentEntryMatches(entry, profile, appDir) {
+			return true
+		}
+	}
+	return false
 }
 
 func saveElevatedConsent(profile, appDir string) error {
@@ -431,7 +519,9 @@ func saveElevatedConsent(profile, appDir string) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(elevatedConsent{1, profile, filepath.Clean(appDir), sid})
+	consentPath := filepath.Join(dir, "windows-elevated-consent.json")
+	existing, _ := os.ReadFile(consentPath)
+	data, err := mergeElevatedConsent(existing, profile, appDir, sid)
 	if err != nil {
 		return err
 	}
@@ -439,7 +529,23 @@ func saveElevatedConsent(profile, appDir string) error {
 		return err
 	}
 	// A partial write cannot grant consent: readers require complete valid JSON.
-	return os.WriteFile(filepath.Join(dir, "windows-elevated-consent.json"), data, 0600)
+	return os.WriteFile(consentPath, data, 0600)
+}
+
+// promptElevatedSessionConsent 在便携包 / 首次运行遇到「桌面无法降权且当前目录
+// 未授权」时，用与安装器相同口径的原生风险确认框询问一次；确认由调用方写许可。
+func promptElevatedSessionConsent(profile, appDir string) bool {
+	name := productName(profile)
+	message := fmt.Sprintf(
+		"这台电脑的 Windows 桌面本身使用管理员权限，无法自动切换到普通用户权限。常见于关闭 UAC 或使用内建 Administrator 账户的电脑。\n\n"+
+			"是否允许 %s 以管理员权限兼容运行？\n\n"+
+			"继续后，%s 和由它启动的客户端将以管理员权限运行；客户端中的命令、插件和自动操作也会拥有更高权限，误操作可能影响系统文件和设置。\n\n"+
+			"此选择仅保存到当前用户、当前客户端和此目录：\n%s\n\n"+
+			"以后同一目录不再询问；恢复普通权限桌面后会自动按普通权限启动。\n\n"+
+			"选择“是”继续启动；选择“否”退出。",
+		name, name, filepath.Clean(appDir))
+	// 默认按钮设为「否」，避免回车误触；高权限运行必须由用户明确确认。
+	return messageBox(name, message, mbYesNo|mbIconQuestion|mbDefButton2) == idYes
 }
 
 func helperAppDir() string {
@@ -1688,6 +1794,25 @@ func helperMain(appDir, profile string) (bool, int) {
 		}
 		return true, exitAccessDenied
 	}
+	if hasArgument("--confirm-dir-switch") {
+		fromDir := strings.TrimSpace(argumentValue("--from-dir"))
+		toDir := strings.TrimSpace(argumentValue("--to-dir"))
+		if !filepath.IsAbs(fromDir) || !filepath.IsAbs(toDir) || samePath(fromDir, toDir) ||
+			strings.ContainsAny(fromDir, "\r\n") || strings.ContainsAny(toDir, "\r\n") {
+			return true, exitUsage
+		}
+		name := productName(profile)
+		message := fmt.Sprintf(
+			"检测到 %s 的后台服务正在由另一个目录的 keepWork 运行：\n\n%s\n\n"+
+				"是否停止旧后台服务并切换到：\n\n%s\n\n"+
+				"停止旧服务会中断它正在进行的会话同步与自动化任务；如果旧目录的客户端仍在使用，请先保存工作。\n\n"+
+				"选择“是”停止旧服务并继续启动；选择“否”取消本次启动。",
+			name, filepath.Clean(fromDir), filepath.Clean(toDir))
+		if messageBox(name, message, mbYesNo|mbIconQuestion|mbDefButton2) != idYes {
+			return true, exitUserCancelled
+		}
+		return true, 0
+	}
 	if hasArgument("--launch-context") {
 		elevated, err := isElevated()
 		if err != nil {
@@ -1854,14 +1979,40 @@ func main() {
 		} else {
 			relaunchErr = errDesktopTokenElevated
 		}
-		allowed := errors.Is(relaunchErr, errDesktopTokenElevated) && elevatedSessionAllowed(profile, appDir)
+		desktopTokenElevated := errors.Is(relaunchErr, errDesktopTokenElevated)
+		allowed := desktopTokenElevated && elevatedSessionAllowed(profile, appDir)
+		consentNote := ""
+		messageShown := false
+		if !allowed && desktopTokenElevated && desktopSessionSupportsElevated() {
+			// 便携包没有安装程序：首次在 UAC 关闭 / 管理员桌面运行时在这里确认一次，
+			// 同意后自动把当前目录加入兼容运行列表并继续启动。
+			if promptElevatedSessionConsent(profile, appDir) {
+				if saveErr := saveElevatedConsent(profile, appDir); saveErr != nil {
+					consentNote = "prompt=accepted-save-failed"
+					messageBox(productName(profile), "无法保存管理员会话兼容选择："+saveErr.Error(), mbOK|mbIconError)
+					messageShown = true
+				} else {
+					allowed = true
+					consentNote = "prompt=accepted"
+				}
+			} else {
+				consentNote = "prompt=declined"
+				messageShown = true
+			}
+		}
 		if dir, dirErr := dataDir(profile); dirErr == nil {
-			if file := appendLog(dir, "desktop relaunch:", relaunchErr, "elevatedConsent="+strconv.FormatBool(allowed)); file != nil {
+			args := []any{"desktop relaunch:", relaunchErr, "elevatedConsent=" + strconv.FormatBool(allowed)}
+			if consentNote != "" {
+				args = append(args, consentNote)
+			}
+			if file := appendLog(dir, args...); file != nil {
 				file.Close()
 			}
 		}
 		if !allowed {
-			messageBox(productName(profile), "无法自动切换到普通用户权限。\n\n请重新运行新版安装程序；若检测到桌面无法降权，可阅读风险提示并选择兼容安装。普通电脑请确认 UAC 已开启，然后直接双击快捷方式。", mbOK|mbIconWarning)
+			if !messageShown {
+				messageBox(productName(profile), "无法自动切换到普通用户权限。\n\n请重新运行新版安装程序；若检测到桌面无法降权，可阅读风险提示并选择兼容安装。普通电脑请确认 UAC 已开启，然后直接双击快捷方式。", mbOK|mbIconWarning)
+			}
 			os.Exit(exitElevated)
 		}
 	}

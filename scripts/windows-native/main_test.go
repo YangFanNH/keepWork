@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -234,5 +235,86 @@ func TestTerminateExactProcessTreatsExitedProcessAsDone(t *testing.T) {
 	active, code, termErr := terminateExactProcess(pid, cmdPath, "WorkBuddy")
 	if termErr != nil || code != 0 || active {
 		t.Fatalf("exited process reported as failure: active=%v code=%d err=%v", active, code, termErr)
+	}
+}
+
+func TestElevatedConsentMigratesLegacyAndKeepsMultipleDirs(t *testing.T) {
+	sid := "S-1-5-21-test"
+	first := `E:\AIOperateRepo\keepwork`
+	second := `E:\Download\keepWork-Portable-2.4.10`
+	legacy, err := json.Marshal(elevatedConsent{1, profileCN, first, sid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries := decodeElevatedConsents(legacy, sid); len(entries) != 1 ||
+		!elevatedConsentEntryMatches(entries[0], profileCN, first) {
+		t.Fatalf("legacy consent not decoded: %+v", entries)
+	}
+	if entries := decodeElevatedConsents(legacy, "S-1-5-21-other"); len(entries) != 0 {
+		t.Fatalf("legacy consent leaked across SID: %+v", entries)
+	}
+	if entries := decodeElevatedConsents(legacy, sid); len(entries) == 1 &&
+		elevatedConsentEntryMatches(entries[0], profileCN, second) {
+		t.Fatal("other directory must not match")
+	}
+
+	merged, err := mergeElevatedConsent(legacy, profileCN, second, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := decodeElevatedConsents(merged, sid)
+	if len(entries) != 2 {
+		t.Fatalf("expected legacy + new directory, got %+v", entries)
+	}
+	if !elevatedConsentEntryMatches(entries[0], profileCN, first) ||
+		!elevatedConsentEntryMatches(entries[1], profileCN, second) {
+		t.Fatalf("merged entries wrong: %+v", entries)
+	}
+	var store elevatedConsentStore
+	if err := json.Unmarshal(merged, &store); err != nil || store.Version != 2 || store.UserSID != sid {
+		t.Fatalf("store header wrong: %+v err=%v", store, err)
+	}
+
+	// 大小写 / 尾分隔符差异不应产生重复条目。
+	deduped, err := mergeElevatedConsent(merged, profileCN, `e:\download\keepwork-portable-2.4.10\`, sid)
+	if err != nil || len(decodeElevatedConsents(deduped, sid)) != 2 {
+		t.Fatalf("dedupe failed: err=%v entries=%+v", err, decodeElevatedConsents(deduped, sid))
+	}
+
+	// 不同 SID 覆写时不能继承旧用户的目录。
+	other, err := mergeElevatedConsent(merged, profileCN, `D:\keepWork`, "S-1-5-21-other")
+	if err != nil || len(decodeElevatedConsents(other, sid)) != 0 {
+		t.Fatalf("other SID inherited entries: err=%v entries=%+v", err, decodeElevatedConsents(other, sid))
+	}
+	if entries := decodeElevatedConsents(other, "S-1-5-21-other"); len(entries) != 1 ||
+		!elevatedConsentEntryMatches(entries[0], profileCN, `D:\keepWork`) {
+		t.Fatalf("other SID entry missing: %+v", entries)
+	}
+
+	// 损坏文件与非法参数保持 fail-closed。
+	if len(decodeElevatedConsents([]byte("{broken"), sid)) != 0 {
+		t.Fatal("broken consent file must be ignored")
+	}
+	if _, err := mergeElevatedConsent(nil, profileCN, "relative\\dir", sid); err == nil {
+		t.Fatal("relative appDir accepted")
+	}
+	if _, err := mergeElevatedConsent(nil, profileCN, second, ""); err == nil {
+		t.Fatal("empty SID accepted")
+	}
+
+	// 超出上限时保留最新条目。
+	many := legacy
+	for index := 0; index < maxElevatedConsentEntries+5; index++ {
+		dir := fmt.Sprintf(`E:\keepWork-%02d`, index)
+		many, err = mergeElevatedConsent(many, profileCN, dir, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entries := decodeElevatedConsents(many, sid); len(entries) != maxElevatedConsentEntries {
+		t.Fatalf("entry cap failed: %d", len(entries))
+	} else if !elevatedConsentEntryMatches(entries[len(entries)-1], profileCN,
+		fmt.Sprintf(`E:\keepWork-%02d`, maxElevatedConsentEntries+4)) {
+		t.Fatalf("newest entry not preserved: %+v", entries[len(entries)-1])
 	}
 }

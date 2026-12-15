@@ -109,16 +109,27 @@ node tools/verify-sources.js
 手工部署时至少要补这一份（内容为宿主可执行文件路径与 profile），否则启动器以退出码 4 结束。
 
 系统**关闭了 UAC**（或整机以管理员运行）时，桌面 Explorer 本身是提权的，启动器无法把自己
-降回普通用户，会提示「无法自动切换到普通用户权限」。这是预期行为：提权运行的注入进程会带着
-管理员权限操作宿主，属于已知风险。确认接受后用安装包的「兼容安装」，或手工记录一次许可：
+降回普通用户，会进入「管理员会话兼容运行」流程。这是预期行为：提权运行的注入进程会带着
+管理员权限操作宿主，属于已知风险。
+
+- **首次运行**：启动器弹出与安装器相同口径的原生风险确认框（默认按钮为「否」）。点「是」
+  会自动把当前目录记入许可并继续启动；点「否」退出。便携包不需要安装程序也能自助完成。
+- **多目录许可**：许可按目录列表保存（同一用户下仓库目录、便携目录各自确认一次即可，来回
+  切换不用重复操作）；旧版单条记录会自动迁移。
+- **跨目录切换**：检测到同一 profile 的后台服务正由另一个 keepWork 目录运行时，启动器会先
+  弹确认框；同意后自动调用 `--stop-lifecycle` 精确停止旧后台服务（等待退出）再继续启动，
+  不再要求你先回原目录手动退出。
+- **恢复普通权限桌面**后会自动按普通权限启动，不再询问。
+
+仍提供命令行记录许可（脚本 / 无人值守场景）：
 
 ```powershell
 .\keepWork.exe --accept-elevated-session --profile workbuddy-cn --app-dir (Get-Location).Path
 .\keepWork.exe --check-elevated-session  --profile workbuddy-cn --app-dir (Get-Location).Path
 ```
 
-许可写到 `%APPDATA%\keepWork\windows-elevated-consent.json`，绑定当前用户 SID 与安装目录；
-换目录或换用户需要重新记录。
+许可写到 `%APPDATA%\keepWork\windows-elevated-consent.json`（version 2 目录列表，兼容读取
+旧版单条记录），绑定当前用户 SID、profile 与目录；换用户需要重新确认。
 
 ---
 

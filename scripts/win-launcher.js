@@ -1797,6 +1797,32 @@ function stopNativeLifecycle() {
   }
 }
 
+// 停止另一目录 keepWork 的 lifecycle：helper 仍按 --caller-pid 排除当前启动链，
+// 只结束旧目录经路径验证的 watchdog/daemon（以及旧目录残留的启动器进程）。
+function stopNativeLifecycleFrom(targetAppDir) {
+  const result = runNativeHelper([
+    '--stop-lifecycle', '--profile', PROFILE.id, '--app-dir', targetAppDir,
+    '--caller-pid', String(process.pid),
+  ], { timeout: 30000 });
+  if (result.status !== 0) {
+    const detail = String(result.stderr || '').trim();
+    throw new Error('无法停止另一目录的 keepWork 后台进程（错误码 ' + result.status + '）' + (detail ? ': ' + detail : ''));
+  }
+}
+
+// 跨目录切换前用原生 MessageBox 询问一次（与安装器相同的「知情确认」口径）。
+// 超时给足 5 分钟：弹窗由用户点击，不能按普通 helper 的 20 秒掐断。
+function confirmSwitchDaemonDirectory(fromAppDir) {
+  const result = runNativeHelper([
+    '--confirm-dir-switch', '--profile', PROFILE.id,
+    '--from-dir', fromAppDir, '--to-dir', KEEPWORK_APP_DIR,
+  ], { timeout: 5 * 60 * 1000 });
+  if (result.status === 0) return true;
+  if (result.status === 21) return false;
+  const detail = String(result.stderr || '').trim();
+  throw new Error('无法确认切换后台服务目录（错误码 ' + result.status + '）' + (detail ? ': ' + detail : ''));
+}
+
 async function ensureDaemonNative(nodeBin) {
   fs.mkdirSync(path.join(DATA_DIR, 'accounts'), { recursive: true });
   let status = await readStatus();
@@ -1805,7 +1831,32 @@ async function ensureDaemonNative(nodeBin) {
     return true;
   }
   if (status && status.appDir && !sameWindowsPath(status.appDir, KEEPWORK_APP_DIR)) {
-    throw new Error('当前客户端 profile 已由另一目录的 keepWork 运行；请先从原目录停止后台服务');
+    const previousAppDir = String(status.appDir);
+    log('当前 profile 的 daemon 由另一目录运行: ' + previousAppDir + '，等待用户确认切换');
+    if (!confirmSwitchDaemonDirectory(previousAppDir)) {
+      const cancelError = new Error('用户取消切换后台服务目录（旧后台仍在 ' + previousAppDir + ' 运行）');
+      cancelError.cancelled = true;
+      throw cancelError;
+    }
+    log('用户确认切换后台服务目录，停止旧 lifecycle: ' + previousAppDir);
+    setDaemonStartupLabel('正在停止旧目录的后台服务…');
+    stopNativeLifecycleFrom(previousAppDir);
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await sleep(250);
+      let remaining = null;
+      try {
+        remaining = await readStatus();
+      } catch (_) {
+        continue;
+      }
+      if (!remaining) {
+        status = null;
+        break;
+      }
+    }
+    if (status) {
+      throw new Error('旧目录的 keepWork 后台服务仍未退出（' + previousAppDir + '），请稍后重试');
+    }
   }
   if (status) {
     log('daemon 身份或版本不匹配（' + daemonStatusDiffText(status) + '），先检查旧托管 Node 生命周期');
@@ -2088,6 +2139,11 @@ if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
     finishStartupProgress(code === 0 ? '启动完成' : '启动未完成，请查看日志');
     process.exit(code);
   }).catch((error) => {
+    if (error && error.cancelled === true) {
+      log('原生启动已取消: ' + (error && error.message || error));
+      finishStartupProgress('已取消启动');
+      process.exit(0);
+    }
     log('原生启动路径异常: ' + (error && error.stack || error));
     finishStartupProgress('启动失败，请查看日志');
     console.error(error && error.message || error);

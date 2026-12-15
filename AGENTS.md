@@ -81,6 +81,7 @@ pwsh -File scripts/build-windows-native.ps1 `
 ## 数据在哪（不在仓库里）
 
 - 应用数据：Windows `%APPDATA%\keepWork`（`meta.json`、日志、分叉登记簿 `session-diverged.json`）
+- 提权兼容许可：`%APPDATA%\keepWork\windows-elevated-consent.json`（v2 目录列表，绑定用户 SID + profile + 绝对目录，兼容读旧版单条记录）。`main.go` 的 `promptElevatedSessionConsent` 在 UAC 关闭桌面首次运行弹原生风险确认框并自动写许可；`win-launcher.js` 的 `confirmSwitchDaemonDirectory` 在跨目录 daemon 冲突时确认后调用 `--stop-lifecycle --caller-pid` 切换。两处确认框默认按钮均为「否」，不可改成静默授权
 - 旧品牌目录：`<同一父目录>/WorkDaddy`。`ensureDirs` 启动时调
   `migratePreviousBrandDataDir` 做一次性导入（只复制不移动、不覆盖、跳过缓存与日志、
   旧 daemon 未退出就跳过），标记文件 `.brand-migration.json`。

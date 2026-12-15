@@ -106,5 +106,29 @@ check('状态文件长时间不更新时显示已等待秒数',
 check('进度窗口宽度容纳较长的阶段文案',
   /\$form\.Width=460/.test(progressScript));
 
+// ---- 跨目录切换：确认后自动停旧后台，不再直接报错 ----
+const switchConfirm = slice('function confirmSwitchDaemonDirectory', 'async function ensureDaemonNative');
+const ensureDaemonNative = slice('async function ensureDaemonNative', 'const startWatchdog');
+check('跨目录切换前弹原生确认框',
+  /confirmSwitchDaemonDirectory\(previousAppDir\)/.test(ensureDaemonNative) &&
+  /--confirm-dir-switch/.test(switchConfirm));
+check('用户取消跨目录切换时安静退出（cancelled -> exit 0）',
+  /cancelError\.cancelled = true/.test(ensureDaemonNative) &&
+  /error\.cancelled === true/.test(source) &&
+  /finishStartupProgress\('已取消启动'\)/.test(source));
+check('确认后按旧目录停止 lifecycle 并等待 daemon 消失',
+  /stopNativeLifecycleFrom\(previousAppDir\)/.test(ensureDaemonNative) &&
+  /'--app-dir', targetAppDir/.test(stopNative) &&
+  /'--caller-pid', String\(process\.pid\)/.test(stopNative));
+check('首次提权兼容运行弹原生风险确认框并自动写许可',
+  /func promptElevatedSessionConsent\(/.test(goSource) &&
+  /promptElevatedSessionConsent\(profile, appDir\)/.test(goSource) &&
+  /saveElevatedConsent\(profile, appDir\)/.test(goSource));
+check('提权许可支持多目录并兼容旧版单条记录',
+  /elevatedConsentStore/.test(goSource) && /func mergeElevatedConsent\(/.test(goSource) &&
+  /case 1:/.test(goSource) && /case 2:/.test(goSource));
+check('跨目录确认框与提权确认框默认按钮都是「否」',
+  /mbYesNo\|mbIconQuestion\|mbDefButton2/.test(goSource));
+
 console.log(`\n${failed ? '失败' : '通过'}：${passed} 项通过，${failed} 项失败`);
 process.exit(failed ? 1 : 0);
