@@ -842,6 +842,14 @@ const RULES = [
     why: '换品牌图标后关于页仍显示旧机器人（2026-12-11 用户截图）',
   },
   {
+    id: 'inject-fab-logo-intrinsic-size',
+    file: 'inject.js',
+    needle: 'wbs-fab-logo" src="\' + WBS_LOGO + \'" width="72" height="72"',
+    min: 1,
+    title: '悬浮球图标带固有尺寸兜底',
+    why: '图源 SVG 固有尺寸 1024×1024，尺寸只靠 CSS；启动阶段样式表短暂失配一帧就会闪出全尺寸大图标（2026-12-15 用户反馈），删掉 width/height 属性即复现',
+  },
+  {
     id: 'inject-native-history-nav',
     file: 'inject.js',
     needle: 'nativeHistoryNavPresent',

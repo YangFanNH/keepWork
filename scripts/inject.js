@@ -5084,7 +5084,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '<span class="wbs-fab-health-dot" title="会话状态" style="display:none"></span>',
       '<div class="click">',
       '<button class="button up" type="button" aria-label="' + WBS_BRAND + '，点击打开面板，可拖动">',
-      '<img class="wbs-fab-logo" src="' + WBS_LOGO + '" alt="" draggable="false">',
+      // width/height 是固有尺寸兜底：图源 SVG 自身是 1024×1024，尺寸全靠 CSS 那条
+      // .wbs-fab .wbs-fab-logo{width:72px;height:72px}。启动阶段宿主重建根节点／样式表
+      // 被整体替换的那一帧，CSS 会短暂与元素失配，缺固有尺寸就会按 1024px 画一帧
+      // （用户可见的「大图标闪一下」）。属性兜底后最坏也只有 72px，再被 scale(0.5) 缩到 36px。
+      '<img class="wbs-fab-logo" src="' + WBS_LOGO + '" width="72" height="72" alt="" draggable="false">',
       '</button>',
       '</div>',
       '</div>',
