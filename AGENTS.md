@@ -18,7 +18,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（122 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/verify-sources.js`（129 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
    `node tools/run-tests.js`（34 套回归）。
 
 ## 常用命令
