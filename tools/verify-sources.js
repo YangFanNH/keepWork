@@ -850,6 +850,14 @@ const RULES = [
     why: '图源 SVG 固有尺寸 1024×1024，尺寸只靠 CSS；启动阶段样式表短暂失配一帧就会闪出全尺寸大图标（2026-12-15 用户反馈），删掉 width/height 属性即复现',
   },
   {
+    id: 'inject-root-reveal-when-styled',
+    file: 'inject.js',
+    needle: "cs.position === 'fixed' && cs.transform !== 'none'",
+    min: 1,
+    title: '面板挂在样式就绪后才解除初始隐藏',
+    why: '仅靠 img 的 width/height 只能把闪帧从 1024px 压到 72px（用户实测「闪得小了但还在闪」）；root 必须先用内联 visibility:hidden 挂上，确认计算样式吃到面板规则（fixed + scale）再解锁，删掉这段就会退回逐帧闪烁',
+  },
+  {
     id: 'inject-native-history-nav',
     file: 'inject.js',
     needle: 'nativeHistoryNavPresent',

@@ -5074,6 +5074,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
 
     var root = el('div', 'wbs-root');
+    // 样式就绪前先不绘制（内联属性，不依赖样式表）：启动阶段宿主会重建根节点／整体替换
+    // 样式表，中间只要有一次绘制，`.wbs-fab` 就会按「样式缺失」渲染一帧——图标按固有尺寸
+    // 画、不吃 scale(0.5)、也不贴右下角，这正是用户可见的「图标闪一下」。解锁在插入后用
+    // revealWhenStyled 轮询计算样式，确认吃到面板规则（fixed + scale）才放开。
+    root.style.visibility = 'hidden';
     root.setAttribute('data-wbs-profile', PROFILE_ID);
     if (CAPS.panelAppearance === 'light') root.classList.add('wbs-panel-light');
     if (!CAPS.theme) root.classList.add('wbs-no-theme');
@@ -5124,6 +5129,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '</div>',
     ].join('');
     document.body.appendChild(root);
+    // 等计算样式真正生效再解除 root 的 visibility:hidden（配合上面创建时的内联隐藏）。
+    // 判据是「fab 已 fixed 且 transform 不是 none」——只有面板 CSS 整块吃到才成立；
+    // 主机若在这之后又替换样式表，MutationObserver 会把 root 挪回 body（样式仍在），
+    // 所以只需盯住首次就绪。120 帧（约 2s）与 2.5s 定时器都是绝对兜底：
+    // 样式一直不生效也必须让面板可用，不能因为一次 UI 加固把功能锁死。
+    (function revealWhenStyled() {
+      var fabNode = root.querySelector('.wbs-fab');
+      var tries = 0;
+      var revealed = false;
+      function reveal() {
+        if (revealed) return;
+        revealed = true;
+        try { root.style.visibility = ''; } catch (_) {}
+      }
+      function styled() {
+        if (!fabNode || !root.isConnected) return false;
+        try {
+          var cs = window.getComputedStyle(fabNode);
+          return cs.position === 'fixed' && cs.transform !== 'none';
+        } catch (_) { return false; }
+      }
+      function tick() {
+        if (revealed) return;
+        if (styled() || ++tries > 120) { reveal(); return; }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+        else setTimeout(tick, 16);
+      }
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+      else setTimeout(tick, 16);
+      setTimeout(reveal, 2500);
+    })();
     if (CAPS.apiTransport === 'cdp') {
       nativePanelMount = preserveNativePanelMount(document, root, MutationObserver);
       registerDisposer(nativePanelMount);
