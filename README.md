@@ -137,7 +137,7 @@ node tools/verify-sources.js
 
 ```bash
 npm run check      # 语法 + 版本号 + 96 项源码不变量 + 打包完整性
-npm test           # 30 套回归（秒级）
+npm test           # 34 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 node tools/run-tests.js session          # 只跑文件名含 session 的几套

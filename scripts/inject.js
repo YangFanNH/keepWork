@@ -21438,6 +21438,205 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     setBuildInterval(pollLiveCredit, 2000);
 
+    // ===== 生成速率（TPS）=====
+    // 唯一数据源是 messageStore 里当前这条 assistant 消息（5.13.1 实测，2026-12-15）：
+    //   usage.outputTokens          精确，但只在分段/工具调用边界跳变（实测 5~10s 一次），
+    //                               做不了瞬时值，只能算「本轮均速」并校准字符系数。
+    //   content 字数                平滑增长（实测约 300 字/秒），瞬时值只能靠它。
+    //   extra.executorStartedAt     真实开始执行时刻，均速的分母；拿轮询起点当分母会算低。
+    // 全程只读：不改宿主状态、不点击、不发送。
+    // 字/token 系数不写死：每轮用已完成消息的「字数 ÷ outputTokens」实测校准（实测约 3.3），
+    // 所以即便正文里混了工具 JSON、思考片段，估算也会自动对齐到真实 token 口径。
+    var TOKEN_RATE_INTERVAL = 1000;
+    var TOKEN_RATE_WINDOW_MS = 4000;   // 瞬时值窗口：最近 4s 的字符增量
+    var TOKEN_RATE_KEEP_MS = 5000;     // 结束后继续显示最终均速 5s
+    var TOKEN_RATE_STALL_MS = 8000;    // 8s 没有新增字符即视为停止（防宿主漏发 complete 卡住徽标）
+    var tokenRateCharsPerToken = 3.3;
+    var tokenRateState = { badge: null, samples: [], requestId: '', lastGrowthAt: 0, finishedAt: 0, finalTps: null };
+
+    function tokenRateContentLength(content) {
+      if (typeof content === 'string') return content.length;
+      if (!content || typeof content !== 'object') return 0;
+      if (Object.prototype.toString.call(content) === '[object Array]') {
+        var total = 0;
+        for (var i = 0; i < content.length; i += 1) {
+          var part = content[i];
+          total += tokenRateContentLength(part && (part.text || part.content || part));
+        }
+        return total;
+      }
+      return tokenRateContentLength(content.text || content.value || '');
+    }
+
+    // 读当前会话的流式消息。只取计数与时间戳，绝不读正文内容本身。
+    function readTokenRate() {
+      if (!WBS_COMPAT || typeof WBS_COMPAT.findConversationControllers !== 'function') return null;
+      var selected = '';
+      if (typeof WBS_COMPAT.getSelectedConversationId === 'function') {
+        try { selected = String(WBS_COMPAT.getSelectedConversationId(document) || ''); } catch (_) { selected = ''; }
+      }
+      var controller = usageController(selected);
+      if (!controller || !controller.messageStore || typeof controller.messageStore.getState !== 'function') return null;
+      var state = null;
+      try { state = controller.messageStore.getState(); } catch (_) { return null; }
+      var messages = state && state.messages;
+      if (!messages || typeof messages.length !== 'number') return null;
+      var streamingId = String(state.streamingRequestId || state.streamingMessageId || '');
+      var target = null, last = null, ratio = 0;
+      for (var i = 0; i < messages.length; i += 1) {
+        var item = messages[i];
+        if (!item || (item.messageType || item.role) !== 'assistant') continue;
+        if (/^timeline:/.test(String(item.id || ''))) continue;
+        last = item;
+        if (streamingId && String(item.requestId || '') === streamingId) target = item;
+        // 校准只认已完成消息：流式中 tokens 还在涨，拿它算系数会把系数算小。
+        var usage = item.usage || {};
+        var tokens = Number(usage.outputTokens) || 0;
+        var chars = tokenRateContentLength(item.content);
+        if (item.complete === true && tokens > 0 && chars > 0) {
+          var candidate = chars / tokens;
+          if (candidate > 0.8 && candidate < 8) ratio = candidate;
+        }
+      }
+      if (!target) target = last;
+      if (!target) return { active: false, requestId: '', tokens: 0, chars: 0, startedAt: 0, finishedAt: 0, ratio: ratio };
+      var targetUsage = target.usage || {};
+      var extra = target.extra || {};
+      var ended = target.complete === true || target.isEnd === true;
+      return {
+        active: !ended,
+        requestId: String(target.requestId || ''),
+        tokens: Number(targetUsage.outputTokens) || 0,
+        chars: tokenRateContentLength(target.content),
+        startedAt: Number(extra.executorStartedAt) || Number(extra.processingStartedAt) || 0,
+        finishedAt: Number(target.finishTime) || 0,
+        ratio: ratio,
+      };
+    }
+
+    function tokenRateInstant(sample, now) {
+      var samples = tokenRateState.samples;
+      if (samples.length < 2) return null;
+      var oldest = samples[samples.length - 1];
+      for (var i = samples.length - 1; i >= 0; i -= 1) {
+        if (now - samples[i].at > TOKEN_RATE_WINDOW_MS) break;
+        oldest = samples[i];
+      }
+      var span = (now - oldest.at) / 1000;
+      if (span <= 0.4) return null;
+      var delta = sample.chars - oldest.chars;
+      if (delta <= 0) return { tps: 0, charsPerSec: 0, span: span };
+      return { tps: delta / span / tokenRateCharsPerToken, charsPerSec: delta / span, span: span };
+    }
+
+    function tokenRateAverage(sample, now) {
+      if (!sample.tokens || !sample.startedAt) return null;
+      var end = sample.finishedAt > sample.startedAt ? sample.finishedAt : now;
+      var span = (end - sample.startedAt) / 1000;
+      if (span < 1) return null;
+      return sample.tokens / span;
+    }
+
+    function formatTokPerSec(value) {
+      var number = Number(value);
+      if (!isFinite(number) || number < 0) return '—';
+      return number >= 100 ? String(Math.round(number)) : number.toFixed(1);
+    }
+
+    function ensureTokenRateBadge() {
+      var existing = document.querySelector('.wbs-token-rate');
+      if (existing) { tokenRateState.badge = existing; return existing; }
+      var toolbar = null;
+      try {
+        var match = WBS_COMPAT && typeof WBS_COMPAT.findComposerToolbar === 'function'
+          ? WBS_COMPAT.findComposerToolbar(document) : null;
+        toolbar = match && match.element;
+      } catch (_) { toolbar = null; }
+      if (!toolbar) return null;
+      var badge = document.createElement('span');
+      badge.className = 'wbs-token-rate';
+      badge.setAttribute('role', 'status');
+      badge.setAttribute('aria-live', 'off');
+      // 贴在官方「上下文用量」左边：生成时人眼正好看这里，且不用改宿主任何节点结构。
+      var anchor = toolbar.querySelector('.cr-context-usage-tooltip-trigger') || toolbar.querySelector('.cr-enhance-button-tooltip');
+      if (anchor && anchor.parentElement === toolbar) toolbar.insertBefore(badge, anchor);
+      else if (toolbar.firstChild) toolbar.insertBefore(badge, toolbar.firstChild);
+      else toolbar.appendChild(badge);
+      tokenRateState.badge = badge;
+      return badge;
+    }
+
+    function tokenRateRender(text, title, active) {
+      var badge = ensureTokenRateBadge();
+      if (!badge) return;
+      if (badge.textContent !== text) badge.textContent = text;
+      if (badge.getAttribute('title') !== title) badge.setAttribute('title', title);
+      badge.classList.toggle('is-active', !!active);
+      if (badge.style.display !== '') badge.style.display = '';
+    }
+
+    function tokenRateHide() {
+      var nodes = document.querySelectorAll('.wbs-token-rate');
+      for (var i = 0; i < nodes.length; i += 1) nodes[i].style.display = 'none';
+    }
+
+    function pollTokenRate() {
+      if (!alive || WBS_PROFILE_IS_AI) return;
+      var now = Date.now();
+      var sample = null;
+      try { sample = readTokenRate(); } catch (_) { sample = null; }
+      if (!sample || !sample.requestId) { tokenRateHide(); return; }
+      if (sample.ratio) tokenRateCharsPerToken = sample.ratio;
+
+      if (sample.active) {
+        if (tokenRateState.requestId !== sample.requestId) {
+          tokenRateState.requestId = sample.requestId;
+          tokenRateState.samples = [];
+          tokenRateState.lastGrowthAt = 0;
+          tokenRateState.finishedAt = 0;
+          tokenRateState.finalTps = null;
+        }
+        var previous = tokenRateState.samples[tokenRateState.samples.length - 1];
+        if (!previous || sample.chars > previous.chars) tokenRateState.lastGrowthAt = now;
+        tokenRateState.samples.push({ at: now, tokens: sample.tokens, chars: sample.chars });
+        while (tokenRateState.samples.length > 12) tokenRateState.samples.shift();
+        // 停止判定：宿主偶尔不发 complete，靠「多久没有新字符」兜底，否则徽标会一直挂着。
+        if (tokenRateState.lastGrowthAt && now - tokenRateState.lastGrowthAt > TOKEN_RATE_STALL_MS) {
+          if (!tokenRateState.finishedAt) {
+            tokenRateState.finishedAt = now;
+            tokenRateState.finalTps = tokenRateAverage(sample, now);
+          }
+        } else {
+          var instant = tokenRateInstant(sample, now);
+          var average = tokenRateAverage(sample, now);
+          var primary = instant && instant.charsPerSec > 0 ? instant.tps : average;
+          var detail = [];
+          if (instant && instant.span) {
+            detail.push('瞬时 ' + (instant.charsPerSec > 0 ? formatTokPerSec(instant.tps) : '等待输出') + ' tok/s（近 ' + Math.round(instant.span) + 's）');
+          }
+          if (average) detail.push('本轮均速 ' + formatTokPerSec(average) + ' tok/s');
+          if (sample.tokens) detail.push('已输出 ' + sample.tokens + ' tokens');
+          tokenRateRender(formatTokPerSec(primary) + ' tok/s', detail.join(' · ') || '生成速率', true);
+          return;
+        }
+      } else if (!tokenRateState.requestId || tokenRateState.requestId !== sample.requestId) {
+        // 没跟踪过这轮（或已切到别的轮次）：直接收起。打开旧会话不该凭空冒出「本轮 xx」。
+        tokenRateHide();
+        return;
+      } else if (!tokenRateState.finishedAt) {
+        tokenRateState.finishedAt = now;
+        tokenRateState.finalTps = tokenRateAverage(sample, now);
+      }
+
+      if (tokenRateState.finishedAt && tokenRateState.finalTps && now - tokenRateState.finishedAt <= TOKEN_RATE_KEEP_MS) {
+        tokenRateRender('本轮 ' + formatTokPerSec(tokenRateState.finalTps) + ' tok/s',
+          '本轮平均生成速率（按 executorStartedAt 到结束计算）· 共 ' + sample.tokens + ' tokens', false);
+        return;
+      }
+      tokenRateHide();
+    }
+    setBuildInterval(pollTokenRate, TOKEN_RATE_INTERVAL);
+
     // ===== 调试：暴露内部状态到 window.__wbsDiag（控制台可调） =====
     // Alt+D 切换调试面板可见。诊断期临时功能，确认修复后可移除。
     window.__wbsDiag = {
@@ -21453,6 +21652,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       get sendInfo() { var s = findSendButton(); if (!s) return null; var r = s.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), cls: (s.className || '').toString(), dis: !!s.disabled, ariaDis: s.getAttribute('aria-disabled') || '' }; },
       get composerInfo() { var e = findComposer(); if (!e) return null; return { tag: e.tagName, cls: (e.className || '').toString().slice(0, 80), textLen: (e.innerText || e.textContent || '').length }; },
       get sessionHealth() { return { sessionId: sessionHealth.sessionId, observed: sessionHealth.observed, result: sessionHealth.result }; },
+      get tokenRate() {
+        return {
+          charsPerToken: tokenRateCharsPerToken,
+          samples: tokenRateState.samples.length,
+          requestId: tokenRateState.requestId,
+          finalTps: tokenRateState.finalTps,
+          badge: (function () { var n = document.querySelector('.wbs-token-rate'); return n ? { text: n.textContent, title: n.getAttribute('title'), visible: n.style.display !== 'none' } : null; })(),
+        };
+      },
+      pollTokenRate: pollTokenRate,
     };
     var debugPanel = document.createElement('div');
     debugPanel.id = 'wbs-debug-panel';
@@ -22078,6 +22287,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-blur-val{font-size:11px;color:var(--wb-icon-tertiary,#888);flex-shrink:0;min-width:22px;text-align:right;font-variant-numeric:tabular-nums}',
     /* 所见即所得定制器浮层 */
     /* 暂存提示词：position: fixed 用 right 锚定（left:auto），hover 时 width 增大 → 左边向左展开（参考 wbs-fab）；默认隐藏，JS 控制 display */
+    '.wbs-token-rate{display:inline-flex;align-items:center;height:22px;padding:0 8px;margin:0 4px;border-radius:11px;font:500 11px/1 var(--wb-font-family,system-ui,-apple-system,sans-serif);font-variant-numeric:tabular-nums;letter-spacing:.01em;white-space:nowrap;cursor:default;user-select:none;flex-shrink:0;color:var(--wb-icon-secondary,#667085);background:var(--wb-bg-tertiary,rgba(0,0,0,.04));transition:color .15s,background .15s}',
+    '.wbs-token-rate.is-active{color:var(--wb-button-primary-bg,#2f6bff)}',
     '.wbs-stash-inline{position:fixed;left:auto;display:flex;align-items:center;justify-content:flex-start;gap:0;width:32px;height:32px;border-radius:50%;background:var(--wb-button-primary-bg);cursor:pointer;flex-shrink:0;color:var(--wb-button-primary-fg);box-shadow:0 1px 3px rgba(0,0,0,.2);overflow:hidden;padding:0 8px;transition:width .18s,border-radius .18s,padding .15s,background .15s;z-index:auto;top:0;right:0}',
     // 新版布局内联进操作栏按钮组（flex）：取消 fixed 参与布局，保持与其他按钮一致的圆形
     '.wbs-stash-inline.wbs-stash-inline-inline{position:static;left:auto;right:auto;top:auto;border-radius:50%;box-shadow:none}',

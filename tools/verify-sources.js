@@ -977,6 +977,14 @@ const RULES = [
     title: '静默安装显式指定 /DIR 安装目录',
     why: 'Inno 的 DefaultDirName 是 %LOCALAPPDATA%\\Programs，用户装在别处时静默安装会另装一份，旧目录残留',
   },
+  {
+    id: 'inject-token-rate',
+    file: 'inject.js',
+    needle: '// ===== 生成速率（TPS）=====',
+    min: 1,
+    title: '生成速率徽标：outputTokens 算均速、正文字符增量算瞬时',
+    why: '官方更新整包覆盖 scripts/ 后徽标会静默消失；outputTokens 只在分段边界跳变，改成直接差分它会长期显示 0',
+  },
 ];
 
 function readSource(file) {
