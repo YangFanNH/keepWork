@@ -63,7 +63,7 @@ pwsh -File scripts/build-windows-native.ps1 `
 
 | 想改 | 去哪 | 注意 |
 |------|------|------|
-| 面板 UI / 交互 | `scripts/inject.js` | 1.6 MB，别格式化；改完跑 `test-session-panel-ux` / `test-panel-window` |
+| 面板 UI / 交互 | `scripts/inject.js` | 1.6 MB，别格式化；改完跑 `test-session-panel-ux` / `test-panel-window`。**别再加分支按钮**：WorkBuddy 原生已有「从此处开始新对话」，keepWork 的自建分支（`wbs-fork-button`、`/api/sessions/fork`、`session-fork.js`）已删除。**头像默认保留账号原生头像**（`wbsAvatarLibrary` 默认 `native`，旧版 `workbuddy`/`default` 自动迁移），只有用户显式选预设或上传才替换 |
 | 宿主启动 / 重启 | `win-launcher.js` + `windows-native/main.go` + `windows-process-boundary.js` | **5.13+ 真实进程是 `versions/<ver>/WorkBuddy-app.exe`，`WorkBuddy.exe` 只是 stub**；两边必须都按安装根识别，改完跑 `test-versioned-workbuddy-process`。**启动器请求 `--stop-lifecycle` 必须带 `--caller-pid`**：helper 会结束安装目录里的 `keepWork.exe`，那是启动器的父进程，父进程一死 stdout 管道就 EPIPE（改完跑 `test-native-startup-recovery`） |
 | 品牌图标 | `tools/make-ico.js` | 唯一真源；`node tools/make-ico.js --all` 生成 ICO/ICNS/前景 PNG。关于页与悬浮球都走 `WBS_LOGO`，**别再硬编码 base64 / CSS 机器人** |
 | 右侧对话栏 | `inject.js` 的 `fallbackVisible` + `restartFallbackClock` | **没有开关**：默认先隐藏，4.5s 宽限期确认原生栏不出现才补位；原生一挂载 MutationObserver 立即收起；keepWork 栏用品牌蓝区分；改完跑 `test-native-history-nav` |

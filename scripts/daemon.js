@@ -195,7 +195,6 @@ const {
   resolveArchiveTarget,
 } = require('./secure-transfer.js');
 const { writeSessionTransfer, readSessionTransfer, receiveSessionUpload, createSessionExportJobs } = require('./session-transfer.js');
-const { forkedTitle, planForkAtMessage } = require('./session-fork.js');
 const { pipeline: transferPipeline } = require('node:stream/promises');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
 const {
@@ -5631,46 +5630,6 @@ async function insertCopiedSession(src, targetUid, newId) {
   return Object.assign({}, src, {
     id: newId, user_id: targetUid, updated_at: updatedAt, last_activity_at: lastActivityAt,
   });
-}
-
-async function createForkSession(src, selection) {
-  const root = PROFILE.dataRoot;
-  const sourceFiles = collectSessionArchiveFiles(root, src.id).filter((entry) => {
-    const parts = entry.path.split('/');
-    return parts.length === 3 && parts[0] === 'projects' && parts[2] === src.id + '.jsonl';
-  });
-  if (sourceFiles.length !== 1) throw new Error('无法唯一定位源会话记录');
-  const source = sourceFiles[0].source;
-  const stat = await fs.promises.lstat(source);
-  if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw new Error('源会话记录不可读取');
-  const contents = await fs.promises.readFile(source, 'utf8');
-  if (Buffer.byteLength(contents) !== stat.size) throw new Error('源会话记录已变化，请重试');
-  const plan = planForkAtMessage(contents, selection);
-  if (!plan.ok) throw new Error(plan.reason);
-
-  const id = crypto.randomUUID();
-  const target = path.join(path.dirname(source), id + '.jsonl');
-  // Resume restores runtime identity from the records, not the new filename.
-  // Rebind only the source envelope; message IDs, payloads and child sessions
-  // must keep their original identities.
-  const text = plan.records.slice(0, plan.keptRecords).map(({ line, value }) => {
-    if (!value || value.sessionId !== src.id) return line;
-    return JSON.stringify(Object.assign({}, value, { sessionId: id }));
-  }).join('\n') + '\n';
-  ensureArchiveParentNoFollow(root, target);
-  await fs.promises.writeFile(target, text, { flag: 'wx', mode: 0o600 });
-  try {
-    const now = Date.now();
-    const title = forkedTitle(src.custom_title || src.title);
-    await insertCopiedSession(Object.assign({}, src, {
-      title, custom_title: title, status: 'Pending', is_background_automation: 0,
-      created_at: now, updated_at: now, last_activity_at: now,
-    }), src.user_id, id);
-  } catch (error) {
-    await fs.promises.unlink(target).catch(() => {});
-    throw error;
-  }
-  return { id, sourceId: src.id, keptMessages: plan.keep, droppedMessages: plan.drop };
 }
 
 async function prepareSessionExport(ids) {
@@ -14250,28 +14209,6 @@ function handleApi(req, res) {
         if (directory) await fs.promises.rm(directory, { recursive: true, force: true });
       }
     })();
-  }
-  // 从当前账号的消息位置创建同工作区会话，不修改原会话。
-  if (req.method === 'POST' && p === '/api/sessions/fork') {
-    return readBody(req).then(async (body) => {
-      const id = body && body.id;
-      const uid = String((currentAccount() || {}).uid || '').trim();
-      if (PROFILE.kind !== 'workbuddy' || !uid || !isValidSessionId(id)) {
-        return json(res, 400, { ok: false, error: '无法分支当前会话' });
-      }
-      try {
-        const rows = await sqliteQuery(
-          'SELECT ' + SESSION_COPY_COLUMNS.join(',') +
-            " FROM sessions WHERE id = ? AND (user_id = ? OR user_id = '') AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 LIMIT 1;",
-          [id, uid]
-        );
-        if (!rows.length) return json(res, 404, { ok: false, error: '当前账号下没有该会话' });
-        const result = await createForkSession(rows[0], body);
-        return json(res, 200, Object.assign({ ok: true }, result));
-      } catch (error) {
-        return json(res, 400, { ok: false, error: error.message });
-      }
-    });
   }
   // 切号前置检查的只读查询：当前账号是否还有会话在运行（渲染探针 + DB working 兜底）。
   // 闸门点击「重新检测」/ 自动轮询都走这里，只读不写。

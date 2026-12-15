@@ -985,6 +985,22 @@ const RULES = [
     title: '生成速率徽标：outputTokens 算均速、正文字符增量算瞬时',
     why: '官方更新整包覆盖 scripts/ 后徽标会静默消失；outputTokens 只在分段边界跳变，改成直接差分它会长期显示 0',
   },
+  {
+    id: 'inject-avatar-native-default',
+    file: 'inject.js',
+    needle: "selected: 'native'",
+    min: 1,
+    title: '头像默认保留账号原生头像（不覆盖微信/账号头像）',
+    why: '默认值若是品牌 logo 会把多账号各自的账号头像全盖成同一张图；原生头像由 WorkBuddy 自己渲染，keepWork 只做显式替换',
+  },
+  {
+    id: 'inject-no-fork-button',
+    file: 'inject.js',
+    needle: 'wbs-fork-button',
+    max: 0,
+    title: '不再注入自建分支按钮（用 WorkBuddy 原生「从此处开始新对话」）',
+    why: '原生工具条已有分支入口，keepWork 再插一个会重复；重复的分支实现与 daemon 分支接口已移除',
+  },
 ];
 
 function readSource(file) {

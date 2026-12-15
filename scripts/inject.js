@@ -1891,7 +1891,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var n;
     if ((n = document.querySelector('.wbs-root'))) n.remove();
     if ((n = document.getElementById('wbs-window-logo'))) n.remove();
-    var st = document.querySelectorAll('.wbs-stash-inline, .wbs-stash-btn, .wbs-explore-inline, .wbs-explore-pop, #wbs-qp-insert-tooltip, .wbs-fork-button');
+    var st = document.querySelectorAll('.wbs-stash-inline, .wbs-stash-btn, .wbs-explore-inline, .wbs-explore-pop, #wbs-qp-insert-tooltip');
     for (var i = 0; i < st.length; i++) st[i].remove();
     var nav = document.querySelectorAll('.wbs-message-nav-root');
     for (var ni = 0; ni < nav.length; ni++) nav[ni].remove();
@@ -2444,7 +2444,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '派出前当前 Buddy 查询失败': 'Could not load current Buddy before departure', '旅行地点查询失败': 'Could not load travel destinations', 'Buddy 派出失败': 'Buddy departure failed',
     '账号 {account}：Buddy 已派出旅行': 'Account {account}: Buddy departed', '账号 {account}：暂无可用旅行地点': 'Account {account}: No travel destinations available', '账号 {account}：尚未选择 Buddy，暂不派出': 'Account {account}: No Buddy selected; skipping departure',
     '账号 {account}：今天已经处理过旅行，跳过': 'Account {account}: Travel already handled today; skipping', '账号 {account}：旅行处理失败：{reason}': 'Account {account}: Travel failed: {reason}', '部分账号 Buddy 操作失败，请查看运行记录': 'Some Buddy actions failed. Check the run log.',
-    ' 分支到新会话': ' Start a new conversation here', '账号设置': 'Account settings', '悬浮窗口': 'Hover popovers', '排序方式': 'Sort by', '积分不足时的账号切换建议': 'Suggest switching accounts when credits run low',
+    '账号设置': 'Account settings', '悬浮窗口': 'Hover popovers', '排序方式': 'Sort by', '积分不足时的账号切换建议': 'Suggest switching accounts when credits run low',
     '查询失败，请重新选择时间重试': 'Query failed. Select a time range to retry.',
     '查询已中断，请重新选择时间重试': 'Query interrupted. Select a time range to retry.',
     '无法读取查询进度，请重新选择时间重试': 'Could not read progress. Select a time range to retry.',
@@ -2552,7 +2552,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '账号': 'Accounts', '主题': 'Theme', '会话': 'Sessions', '模型': 'Models', '增强': 'Enhance', '自动化': 'Automation', '电脑': 'Computer', '关于': 'About', '设置': 'Settings',
     '导出': 'Export', '导入': 'Import', '删除': 'Delete', '编辑': 'Edit', '保存': 'Save', '内置': 'Built-in', '取消': 'Cancel', '确定': 'Confirm', '确认': 'Confirm', '复制': 'Copy', '切换': 'Switch', '启用': 'Enable', '停用': 'Disable', '停止': 'Stop', '立即运行': 'Run now', '新建任务': 'New task', '刷新': 'Refresh', '步骤 JSON': 'Steps JSON', '任务说明': 'Task description', '任务名称': 'Task name', '调度': 'Schedule', '手动运行': 'Manual', '手动': 'Manual', '每小时': 'Hourly', '每天': 'Daily', '选择任务': 'Select tasks', '查看接口': 'View capabilities', '拾取元素': 'Pick element', '复制 XPath': 'Copy XPath', '运行中': 'Running', '已成功': 'Succeeded', '失败': 'Failed', '未运行': 'Not run', '页面加载完成': 'Page loaded', '账号切换完成': 'Account switched', '新自动化任务': 'New automation task', '任务已保存': 'Task saved', '任务已开始运行': 'Task started', '步骤 JSON 格式无效': 'Invalid steps JSON', '步骤 JSON 必须是数组': 'Steps JSON must be an array', '查看接口说明': 'View interface docs', '自动化接口协议': 'Automation interface protocol', '复制全部': 'Copy all', '接口协议已复制': 'Interface protocol copied', '暂无自动化任务': 'No automations yet', '编辑任务': 'Edit task', '触发方式': 'Trigger', '插入点击步骤': 'Insert click step', 'XPath 已复制': 'XPath copied', '点击步骤已插入': 'Click step inserted', '请先拾取元素': 'Pick an element first', '加载自动化失败': 'Failed to load automations', '读取接口失败': 'Failed to read interfaces', '批量操作失败': 'Batch operation failed', '删除失败': 'Delete failed', '确认删除该任务？': 'Delete this task?', '执行': 'Apply', '已拾取': 'Picked', '运行失败': 'Run failed', '（副本）': ' (copy)', '查看提示词': 'View prompt', '交给 WorkBuddy 创建': 'Ask WorkBuddy to create', '正在打开新任务…': 'Opening a new task…', '已创建新会话，WorkBuddy 完成后任务会自动出现': 'New session created. The task will appear after WorkBuddy finishes.', 'WorkBuddy 创建失败': 'WorkBuddy creation failed', '加载示例失败': 'Failed to load examples', '暂无示例': 'No examples available', '运行日志': 'Run logs', '暂无运行日志': 'No run logs yet', '开始时间': 'Started', '结束时间': 'Finished', '捕获错误': 'Caught error', '暂无执行日志': 'No execution log entries', '执行日志': 'Execution log', '尚未结束': 'Still running',
     '暂存提示词': 'Stash prompt', '暂存': 'Stashed', '引用文本': 'Quote text', '快捷短语': 'Quick phrases', '点击后发送': 'Send on click', '仅插入到对话框': 'Insert into dialog only', '拖动排序': 'Drag to reorder', '排序失败:': 'Reorder failed:', '插入失败:': 'Insert failed:', '编辑 →': 'Edit →', '新增': 'Add', '批量操作': 'Batch actions', '批量管理': 'Batch manage', '全选': 'Select all', '取消全选': 'Deselect all', '已选 0': 'Selected 0',
-    '分支到新会话': 'Start a new conversation here', '从这里开始新会话': 'Start a new conversation here', '复制到这条回复为止的聊天内容，在当前工作区继续聊；原会话不变。': 'Copy the conversation up to this reply into a new conversation in the current workspace. The original stays unchanged.', '正在创建分支会话…': 'Creating branch session…', '分支会话已创建，正在打开…': 'Branch created. Opening…', '分支会话已创建，但无法自动打开，请在会话列表中查找。': 'Branch created but could not open automatically. Check the sessions list.', '新会话未出现在列表中，请在会话列表中查找。': 'The new session is not listed yet. Check the sessions list.', '无法确认所选消息的分支位置，请稍后重试': 'Cannot confirm this reply position. Try again shortly.', '分支失败: ': 'Branch failed: ',
+    
     '账号汇总': 'Account summary', '账号数': 'Accounts', '总积分': 'Total credits', '手机': 'Phone', '有效期至': 'Expires', '当前使用中': 'Currently active', '隐藏敏感信息': 'Mask sensitive info', '显示明文': 'Show plaintext', '登录新账号': 'Log in a new account', '没有可导出的账号备份': 'No account backups to export', '还没有备份账号。打开/登录一次 WorkBuddy 后会自动备份，稍后再来查看。': 'No account backups yet. Open or log in to WorkBuddy once and check again later.',
     '软件渲染（闪屏兼容）': 'Software rendering (flicker workaround)',
     '关闭硬件加速并使用软件渲染，可能降低性能。保存后请完全退出 WorkBuddy AI，再通过 keepWork AI 启动；关闭此开关可恢复默认。': 'Disables hardware acceleration and uses software rendering, which may reduce performance. After saving, fully quit WorkBuddy AI and launch it through keepWork AI. Turn this off to restore the default.',
@@ -2678,7 +2678,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '开启后仍有确认弹窗时自动替你点「允许」，所有自动批准记录在审计日志': 'Auto-clicks “Allow” on remaining dialogs; all auto-approvals are logged',
     '在会话左侧显示消息索引': 'Show the message index on the left side of sessions', '用户提示词列表': 'User prompt list', '选中会话消息中的文字后显示引用按钮': 'Show the quote button after selecting session message text',
     '状态机日志': 'state machine log', '监控激活会话中': 'Monitoring active sessions',
-    '更换头像': 'Change avatar', '黑色半透明遮罩，压暗背景图': 'Black translucent overlay that dims the wallpaper',
+    '更换头像': 'Change avatar', '原生': 'Native', '使用账号原生头像': 'Use the account\'s original avatar', '黑色半透明遮罩，压暗背景图': 'Black translucent overlay that dims the wallpaper',
     '机器人自动停靠': 'Auto-dock robot', '闲置 5 秒后收起到窗口右侧，鼠标靠近边缘展开': 'Tuck into the right edge after 5 idle seconds; move near the edge to reveal',
     '时间': 'Time', '自动同步': 'Auto-sync', '模型名': 'Model name', '自定义名称': 'Custom name', '确认操作': 'Confirm operation', '小贴士': 'Tip',
     '解决 WorkBuddy 不支持多个同名模型的问题。': 'Solves WorkBuddy not supporting multiple models with the same name.',
@@ -3368,8 +3368,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   }
 
   function createAvatarLibrary(storage) {
-    var key = 'wbsAvatarLibrary', state = { selected: 'workbuddy', items: [] };
+    // 'native' = 保留账号原生头像（不覆盖左下角头像），是默认值；
+    // 'default' / 'workbuddy' / 'keepwork' / custom-* 是用户主动选择的替换头像。
+    var key = 'wbsAvatarLibrary', state = { selected: 'native', items: [], version: 2 };
     function validImage(src) { return typeof src === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(src); }
+    var migrated = false;
     try {
       var saved = JSON.parse(storage.getItem(key) || 'null');
       if (saved && Array.isArray(saved.items)) {
@@ -3378,14 +3381,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (!item || typeof item.id !== 'string' || !/^custom-[a-z0-9-]+$/.test(item.id) || ids.has(item.id) || !validImage(item.src)) return false;
           ids.add(item.id); return true;
         }).map(function (item) { return { id: item.id, src: item.src }; });
-        if (saved.selected === 'default' || saved.selected === 'workbuddy' || saved.selected === 'keepwork' || ids.has(saved.selected)) state.selected = saved.selected;
+        if (saved.selected === 'native' || saved.selected === 'default' || saved.selected === 'workbuddy' || saved.selected === 'keepwork' || ids.has(saved.selected)) state.selected = saved.selected;
+        // v1 默认值是 workbuddy（硬编码 WorkBuddy logo），会盖掉账号原生头像。
+        // 一次性迁移成 native；之后用户主动选 workbuddy 会被 v2 标记保留。
+        if (saved.version !== 2) {
+          if (state.selected === 'workbuddy' || state.selected === 'default') state.selected = 'native';
+          migrated = true;
+        }
       } else {
         var legacy = storage.getItem('wbsAvatar');
         if (validImage(legacy)) { state.items = [{ id: 'custom-legacy', src: legacy }]; state.selected = 'custom-legacy'; }
         else if (legacy === 'keepwork') state.selected = 'keepwork';
       }
     } catch (_) {}
-    function snapshot() { return { selected: state.selected, items: state.items.map(function (item) { return { id: item.id, src: item.src }; }) }; }
+    function snapshot() { return { version: 2, selected: state.selected, items: state.items.map(function (item) { return { id: item.id, src: item.src }; }) }; }
+    if (migrated) { try { storage.setItem(key, JSON.stringify(snapshot())); } catch (_) {} }
     function commit(next) {
       storage.setItem(key, JSON.stringify(next));
       state = next;
@@ -3394,7 +3404,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     return {
       snapshot: snapshot,
       select: function (id) {
-        if (id !== 'default' && id !== 'workbuddy' && id !== 'keepwork' && !state.items.some(function (item) { return item.id === id; })) return;
+        if (id !== 'native' && id !== 'default' && id !== 'workbuddy' && id !== 'keepwork' && !state.items.some(function (item) { return item.id === id; })) return;
         var next = snapshot(); next.selected = id; commit(next);
       },
       add: function (src) {
@@ -3407,12 +3417,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       remove: function (id) {
         if (!state.items.some(function (item) { return item.id === id; })) return;
         var next = snapshot(); next.items = next.items.filter(function (item) { return item.id !== id; });
-        next.selected = 'keepwork'; commit(next);
+        next.selected = 'native'; commit(next);
       },
     };
   }
 
   function resolveAvatarChoice(saved, official, brand, defaultAvatar) {
+    if (saved === 'native') return null;
     if (saved === 'default') return { preset: 'default', src: defaultAvatar };
     if (saved === 'keepwork') return { preset: 'keepwork', src: brand };
     if (typeof saved === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(saved)) return { preset: 'custom', src: saved };
@@ -5115,7 +5126,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function applyInjectedI18n() {
       applyI18n(root);
-      var nodes = document.querySelectorAll('.wbs-stash-inline,.wbs-queue-tag,.wbs-message-nav-root,.wbs-fork-button,#wbs-fork-tooltip,#wbs-qp-insert-tooltip,#wbs-auto-inspector,#wbs-auto-inspect-tip');
+      var nodes = document.querySelectorAll('.wbs-stash-inline,.wbs-queue-tag,.wbs-message-nav-root,#wbs-qp-insert-tooltip,#wbs-auto-inspector,#wbs-auto-inspect-tip');
       for (var i = 0; i < nodes.length; i++) applyI18n(nodes[i]);
     }
     window.__wbsSetLanguage = setLanguage;
@@ -5486,19 +5497,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         setFallbackVisible(true);
       }, FALLBACK_GRACE_MS);
     }
-    // 会话用量开关使用 renderer localStorage，默认开启，不依赖 daemon 状态。
-    var FORK_ENABLED_KEY = 'keepwork.session.forkEnabled';
-    var FORK_OPEN_KEY = 'keepwork.session.pendingForkOpen.' + PROFILE_ID;
-    function readForkEnabled() {
-      try { return localStorage.getItem(FORK_ENABLED_KEY) !== '0'; } catch (_) { return true; }
-    }
-    function writeForkEnabled(enabled) {
-      try { localStorage.setItem(FORK_ENABLED_KEY, enabled ? '1' : '0'); } catch (_) {}
-    }
+    // 会话开关使用 renderer localStorage，默认开启，不依赖 daemon 状态。
     var sessState = {
       stash: true,
       usageSummary: conversationUsageEnabled,
-      fork: readForkEnabled(),
       phrase: true,
       themeTakeover: CAPS.themeTakeover !== false,
       phrases: [],
@@ -5519,12 +5521,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var pane0 = enhancePane;
       var swS = pane0 && pane0.querySelector('#wbs-sess-stash');
       var swU = pane0 && pane0.querySelector('#wbs-sess-usage-summary');
-      var swF = pane0 && pane0.querySelector('#wbs-sess-fork');
       var swP = pane0 && pane0.querySelector('#wbs-sess-phrase');
       var area = pane0 && pane0.querySelector('#wbs-qp-area');
       if (swS) swS.checked = !!sessState.stash;
       if (swU) swU.checked = !!conversationUsageEnabled;
-      if (swF) swF.checked = !!sessState.fork;
       if (swP) swP.checked = !!sessState.phrase;
       var themeSwitch = themePane && themePane.querySelector('#wbs-theme-takeover');
       if (themeSwitch) themeSwitch.checked = sessState.themeTakeover;
@@ -7117,142 +7117,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         console.log('[WBS] 右侧对话栏切换为' + (present ? ' WorkBuddy 自带' : ' 等待 keepWork 备用'));
       } catch (_) {}
     }, 500);
-    var forkBusy = false;
-    var forkSyncTimer = null;
-    var forkTooltip = el('span', 'wbs-telemetry-tooltip wbs-fork-tooltip');
-    forkTooltip.id = 'wbs-fork-tooltip';
-    forkTooltip.setAttribute('role', 'tooltip');
-    forkTooltip.appendChild(el('span', 'wbs-fork-tooltip-title', '分支到新会话'));
-    forkTooltip.appendChild(el('span', 'wbs-fork-tooltip-description', '复制到这条回复为止的聊天内容，在当前工作区继续聊；原会话不变。'));
-    mountPersistentOverlay(forkTooltip);
-    applyI18n(forkTooltip);
-    function hideForkTooltip() { forkTooltip.classList.remove('is-visible'); }
-    function showForkTooltip(button) {
-      if (!sessState.fork) return;
-      var rect = button.getBoundingClientRect();
-      forkTooltip.classList.add('is-visible');
-      var width = forkTooltip.offsetWidth;
-      var height = forkTooltip.offsetHeight;
-      forkTooltip.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - width - 8, rect.left + rect.width / 2 - width / 2))) + 'px';
-      forkTooltip.style.top = Math.round(rect.bottom + height + 10 < window.innerHeight ? rect.bottom + 7 : rect.top - height - 7) + 'px';
-    }
-    listen(document, 'pointerover', function (event) { var button = event.target.closest && event.target.closest('.wbs-fork-button'); if (button) showForkTooltip(button); });
-    listen(document, 'pointerout', function (event) {
-      var button = event.target.closest && event.target.closest('.wbs-fork-button');
-      if (button && (!event.relatedTarget || !button.contains(event.relatedTarget))) hideForkTooltip();
-    });
-    listen(document, 'focusin', function (event) { var button = event.target.closest && event.target.closest('.wbs-fork-button'); if (button) showForkTooltip(button); });
-    listen(document, 'focusout', function (event) { if (event.target.closest && event.target.closest('.wbs-fork-button')) hideForkTooltip(); });
-    listen(window, 'scroll', hideForkTooltip, true);
-    registerDisposer(function () { forkTooltip.remove(); });
-    function syncForkButtons() {
-      if (!sessState.fork) {
-        hideForkTooltip();
-        document.querySelectorAll('.wbs-fork-button').forEach(function (button) { button.remove(); });
-        return;
-      }
-      var footers = document.querySelectorAll('.cr-document[data-root-id] .conversation-finished-footer');
-      for (var i = 0; i < footers.length; i++) {
-        var footer = footers[i];
-        var feedback = footer.querySelector('[class*="assistantFeedback"]');
-        if (!feedback || feedback.querySelector('.wbs-fork-button')) continue;
-        var frame = footer.closest('.cr-frame[data-cr-frame-id]');
-        if (!frame) continue;
-        var button = el('button', 'wbs-fork-button');
-        button.type = 'button';
-        button.setAttribute('aria-label', '从这里开始新会话');
-        button.setAttribute('aria-describedby', forkTooltip.id);
-        button.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6 8v1a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V8M12 12v6"/></svg>';
-        feedback.insertBefore(button, feedback.firstChild);
-        applyI18n(button);
-      }
-    }
-    function scheduleForkButtons() {
-      if (forkSyncTimer) return;
-      forkSyncTimer = setBuildTimeout(function () {
-        forkSyncTimer = null;
-        syncForkButtons();
-      }, 120);
-    }
-    listen(document, 'click', function (event) {
-      var button = event.target && event.target.closest && event.target.closest('.wbs-fork-button');
-      if (!button) return;
-      event.preventDefault();
-      event.stopPropagation();
-      hideForkTooltip();
-      if (!sessState.fork || forkBusy) return;
-      var frame = button.closest('.cr-frame[data-cr-frame-id]');
-      var conversation = frame && frame.closest('.cr-document[data-root-id]');
-      var messageList = conversation && conversation.closest('.cr-message-list');
-      var adapter = messageList && WBS_COMPAT.findMessageNavigationAdapter(document, {
-        conversationElement: conversation,
-        scrollElement: messageList,
-        viewportElement: messageList.parentElement,
-        contentElement: messageList,
-      });
-      var id = conversation && conversation.getAttribute('data-root-id');
-      var selection = adapter && WBS_COMPAT.findSessionForkSelection(frame, adapter.messageStore);
-      if (!id || !adapter || String(adapter.controller.conversationId) !== id || !selection) {
-        toast('无法确认所选消息的分支位置，请稍后重试', true, root);
-        return;
-      }
-      forkBusy = true;
-      button.disabled = true;
-      toast('正在创建分支会话…', false, root);
-      api('/api/sessions/fork', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(Object.assign({ id: id }, selection)),
-      }).then(function (result) {
-        try {
-          sessionStorage.setItem(FORK_OPEN_KEY, JSON.stringify({ id: result.id, at: Date.now() }));
-        } catch (_) {
-          toast('分支会话已创建，但无法自动打开，请在会话列表中查找。', true, root);
-          forkBusy = false;
-          button.disabled = false;
-          return;
-        }
-        toast('分支会话已创建，正在打开…', false, root);
-        setBuildTimeout(function () { location.reload(); }, 250);
-      }).catch(function (error) {
-        toast('分支失败: ' + (error.message || error), true, root);
-        forkBusy = false;
-        button.disabled = false;
-      });
-    }, true);
-    var pendingFork = null;
-    try {
-      pendingFork = JSON.parse(sessionStorage.getItem(FORK_OPEN_KEY) || 'null');
-      if (!pendingFork || !/^[0-9a-f-]{36}$/i.test(pendingFork.id) || !Number.isSafeInteger(pendingFork.at) ||
-          Date.now() - pendingFork.at > 45000 || pendingFork.at > Date.now()) pendingFork = null;
-      if (!pendingFork) sessionStorage.removeItem(FORK_OPEN_KEY);
-    } catch (_) { pendingFork = null; }
-    if (pendingFork) {
-      var forkOpenStarted = Date.now();
-      var forkOpenTimer = setBuildInterval(function () {
-        if (!pendingFork) { clearInterval(forkOpenTimer); return; }
-        var items = document.querySelectorAll('.conversation-item[data-conversation-id]');
-        for (var i = 0; i < items.length; i++) {
-          if (items[i].getAttribute('data-conversation-id') !== pendingFork.id) continue;
-          var card = items[i].querySelector('.conversation-agent-card') || items[i];
-          try { sessionStorage.removeItem(FORK_OPEN_KEY); } catch (_) {}
-          pendingFork = null;
-          clearInterval(forkOpenTimer);
-          card.click();
-          return;
-        }
-        if (Date.now() - forkOpenStarted > 15000) {
-          try { sessionStorage.removeItem(FORK_OPEN_KEY); } catch (_) {}
-          pendingFork = null;
-          clearInterval(forkOpenTimer);
-          toast('新会话未出现在列表中，请在会话列表中查找。', true, root);
-        }
-      }, 500);
-    }
     function onDomChange() {
       if (!alive) return;
       guardSessionChange();
       if (messageNavigation) messageNavigation.sync();
-      scheduleForkButtons();
       scheduleFabPos();
       if (typeof syncGlassComposerTriggerBackgrounds === 'function') syncGlassComposerTriggerBackgrounds();
       watchRow();
@@ -13610,6 +13478,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         (codeBuddyTheme ? '' : '<div class="wbs-pcard wbs-avatar-card">' +
         '<div class="wbs-pcard-title">头像</div>' +
         '<div class="wbs-avatar-row">' +
+        '<label class="wbs-avatar-option" title="使用账号原生头像"><input type="radio" name="wbs-avatar-preset" value="native"><span class="wbs-avatar-default-mark" aria-hidden="true">原</span><span>原生</span></label>' +
         '<label class="wbs-avatar-option wbs-avatar-default-option" title="默认头像"><input type="radio" name="wbs-avatar-preset" value="default"><img class="wb-avatar__img" data-avatar-image="default" alt="默认头像"></label>' +
         '<label class="wbs-avatar-option" title="WorkBuddy"><input type="radio" name="wbs-avatar-preset" value="workbuddy"><img class="wb-avatar__img" data-avatar-image="workbuddy" alt="WorkBuddy"></label>' +
         '<label class="wbs-avatar-option" title="keepWork"><input type="radio" name="wbs-avatar-preset" value="keepwork"><img data-avatar-image="keepwork" alt="keepWork"></label>' +
@@ -13757,11 +13626,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<span class="wbs-nd-title">会话用量汇总</span>' +
         '<span class="wbs-nd-hint">在会话底部显示 Token、积分和模型汇总</span>' +
         '<label class="wbs-switch" title="在会话底部显示 Token、积分和模型汇总"><input type="checkbox" id="wbs-sess-usage-summary"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">分支到新会话</span>' +
-        '<span class="wbs-nd-hint">复制到这条回复为止的聊天内容，在当前工作区继续聊；原会话不变</span>' +
-        '<label class="wbs-switch"><input type="checkbox" id="wbs-sess-fork" aria-label="分支到新会话"><span class="wbs-switch-slider"></span></label>' +
         '</div>' +
         '<div class="wbs-nd-row">' +
         '<span class="wbs-nd-title">快捷短语</span>' +
@@ -15902,7 +15766,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       var selected = saved.items.find(function (item) { return item.id === saved.selected; });
       var choice = resolveAvatarChoice(selected ? selected.src : saved.selected, OFFICIAL_AVATAR, WBS_AVATAR_LOGO, DEFAULT_AVATAR);
-      var target = choice.src;
+      var target = choice && choice.src;
       var wrap = document.querySelector('.user-menu-trigger-avatar');
       root.querySelectorAll('input[name="wbs-avatar-preset"]').forEach(function (input) {
         input.checked = input.value === saved.selected;
@@ -18502,15 +18366,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         swU.addEventListener('change', function () {
           sessState.usageSummary = !!this.checked;
           setConversationUsageEnabled(sessState.usageSummary);
-        });
-      }
-      var swF = pane2.querySelector('#wbs-sess-fork');
-      if (swF) {
-        swF.checked = sessState.fork;
-        swF.addEventListener('change', function () {
-          sessState.fork = !!this.checked;
-          writeForkEnabled(sessState.fork);
-          syncForkButtons();
         });
       }
       var swP = pane2.querySelector('#wbs-sess-phrase');
@@ -21798,7 +21653,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       debugPanel.remove();
       var tags = document.querySelectorAll('.wbs-queue-tag');
       Array.prototype.forEach.call(tags, function (tag) { tag.remove(); });
-      document.querySelectorAll('.wbs-fork-button').forEach(function (button) { button.remove(); });
       if (css) css.remove();
       if (window.__wbsDiag === buildDiag) {
         try { delete window.__wbsDiag; } catch (e) { window.__wbsDiag = null; }
@@ -21938,12 +21792,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '@media(max-width:620px){.wbs-session-usage-summary{padding-left:0;padding-right:0}.wbs-session-usage-main{gap:9px}.wbs-session-usage-popover{width:calc(100vw - 16px)}}',
     '.wbs-daily-rings,.wbs-status-popover{--wbs-ring-growth:var(--wb-button-primary-bg);--wbs-ring-rewards:var(--wb-button-primary-bg);--wbs-ring-cat:var(--wb-button-primary-bg);--wbs-tip-credit:var(--wb-button-primary-bg);--wbs-liquid-fill:var(--wb-button-primary-bg);--wbs-liquid-bg:color-mix(in srgb,var(--wb-button-primary-bg) 12%,var(--wb-bg-secondary,#f6f7f8));--wbs-liquid-ink:color-mix(in srgb,var(--wb-button-primary-bg) 72%,var(--wb-color-text-primary,#1f1f1f))}',
     '.wbs-root.wbs-no-stash .wbs-stash-inline{display:none !important}',
-    '.wbs-fork-button{display:flex;flex:0 0 24px;align-items:center;justify-content:center;width:24px;height:24px;box-sizing:border-box;padding:0;border:0;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,rgba(0,0,0,.7));cursor:pointer;transition:color .15s ease,background-color .15s ease}',
-    '.wbs-fork-button:hover{background:var(--wb-bg-hover,rgba(0,0,0,.06));color:var(--wb-color-text-primary,#1f1f1f)}',
-    '.wbs-fork-button:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:2px}',
-    '.wbs-fork-button:disabled{opacity:.45;cursor:default}',
-    'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
-    'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
     '.wbs-message-nav-root{--wbs-nav-accent:#4c8dff;--wbs-nav-accent-strong:#1e3fa8;--wbs-nav-surface:#f6f9ff;--wbs-nav-text:#17233d;position:fixed;width:40px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wbs-nav-text,#17233d)}',
     '.wbs-message-nav-rail{display:flex;width:40px;height:100%;box-sizing:border-box;flex-direction:column;align-items:flex-end;justify-content:flex-start;gap:0;overflow:hidden;padding:6px 6px 6px 0;border:0;border-radius:10px;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:auto;touch-action:none;cursor:pointer;scrollbar-width:none;transition:background-color .18s ease,box-shadow .18s ease}',
     '.wbs-message-nav-rail:hover,.wbs-message-nav-rail:focus-within{background:rgba(76,141,255,.12);box-shadow:0 5px 18px rgba(24,58,150,.16);backdrop-filter:blur(14px) saturate(1.12);-webkit-backdrop-filter:blur(14px) saturate(1.12)}',
@@ -22834,9 +22682,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-qp-insert-tooltip{position:fixed;z-index:2147483647;box-sizing:border-box;width:max-content;max-width:calc(100vw - 16px);transform:none;overflow-wrap:anywhere}.wbs-qp-insert-tooltip.is-visible{opacity:1;visibility:visible;transform:none}',
     '.wbs-explore-action-tip .wbs-explore-tip{opacity:0!important;visibility:hidden!important;pointer-events:none!important}',
     'html.cb-dark .wbs-qp-insert-tooltip,html[data-theme="dark"] .wbs-qp-insert-tooltip,body[data-vscode-theme-name*="dark" i] .wbs-qp-insert-tooltip{background:var(--wb-bg-popover,#202126);color:var(--wb-color-text-primary,#f2f3f5);border-color:var(--wb-border-default,rgba(255,255,255,.16));box-shadow:0 6px 18px rgba(0,0,0,.4)}',
-    '.wbs-fork-tooltip{position:fixed;z-index:2147483647;box-sizing:border-box;width:max-content;max-width:min(255px,calc(100vw - 16px));transform:none;overflow-wrap:anywhere;white-space:normal}.wbs-fork-tooltip.is-visible{opacity:1;visibility:visible;transform:none}',
-    '.wbs-fork-tooltip-title{display:block;font-size:14px;font-weight:600;line-height:1.35}.wbs-fork-tooltip-description{display:block;margin-top:3px;font-size:11px;line-height:1.5}',
-    'html.cb-dark .wbs-fork-tooltip,html[data-theme="dark"] .wbs-fork-tooltip,body[data-vscode-theme-name*="dark" i] .wbs-fork-tooltip{background:var(--wb-bg-popover,#202126);color:var(--wb-color-text-primary,#f2f3f5);border-color:var(--wb-border-default,rgba(255,255,255,.16));box-shadow:0 6px 18px rgba(0,0,0,.4)}',
     '.wbs-telemetry-switch{flex:0 0 36px}',
     '.wbs-about-foot{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px}',
     '.wbs-about-ver{font-family:ui-monospace,SF Mono,Menlo,monospace;font-size:11px;font-weight:500;color:var(--wb-icon-tertiary,#999);letter-spacing:.3px}',
