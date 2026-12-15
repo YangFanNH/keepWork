@@ -5,8 +5,10 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -181,5 +183,56 @@ func TestLifecycleIgnoresRecycledReadablePID(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".daemon.lock")); !os.IsNotExist(err) {
 		t.Fatalf("stale lock remains: %v", err)
+	}
+}
+
+func TestRootFirstWorkBuddyMatchesOrdersParentsBeforeChildren(t *testing.T) {
+	matches := []processRecord{
+		{PID: 30, ParentPID: 10},
+		{PID: 10, ParentPID: 1},
+		{PID: 20, ParentPID: 10},
+		{PID: 40, ParentPID: 99}, // 另一个根进程（例如 stub），同样先结束
+	}
+	ordered := rootFirstWorkBuddyMatches(matches)
+	if len(ordered) != 4 || ordered[0].PID != 10 || ordered[1].PID != 40 {
+		t.Fatalf("roots must be terminated first: %+v", ordered)
+	}
+	if ordered[2].PID != 30 || ordered[3].PID != 20 {
+		t.Fatalf("children order changed: %+v", ordered)
+	}
+	if len(rootFirstWorkBuddyMatches(nil)) != 0 {
+		t.Fatal("empty input must stay empty")
+	}
+}
+
+func TestTerminateExactProcessTreatsExitedProcessAsDone(t *testing.T) {
+	cmd := exec.Command("cmd.exe", "/c", "exit", "0")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cmd.exe unavailable: %v", err)
+	}
+	pid := cmd.Process.Pid
+	// 保留一个句柄，让进程退出后内核对象仍存在，复现「刚退出就被检查」的竞态窗口。
+	keep, err := openProcess(uint32(pid), synchronize|processQueryLimitedInformation)
+	if err != nil {
+		_ = cmd.Wait()
+		t.Fatalf("hold process handle: %v", err)
+	}
+	defer syscall.CloseHandle(keep)
+	if waitResult, _, _ := procWaitForSingleObject.Call(uintptr(keep), 5000); waitResult != waitObject0 {
+		_ = cmd.Wait()
+		t.Fatal("cmd.exe did not exit in time")
+	}
+	_ = cmd.Wait()
+	// 已退出的句柄必须判为 signaled：这是竞态分支按成功处理的依据。
+	if !processHandleSignaled(syscall.Handle(keep)) {
+		t.Fatal("exited process handle was not reported as signaled")
+	}
+	cmdPath, err := exec.LookPath("cmd.exe")
+	if err != nil || !filepath.IsAbs(cmdPath) {
+		t.Skipf("cannot resolve absolute cmd.exe path: %q %v", cmdPath, err)
+	}
+	active, code, termErr := terminateExactProcess(pid, cmdPath, "WorkBuddy")
+	if termErr != nil || code != 0 || active {
+		t.Fatalf("exited process reported as failure: active=%v code=%d err=%v", active, code, termErr)
 	}
 }

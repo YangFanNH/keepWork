@@ -770,6 +770,22 @@ const RULES = [
     why: '--stop-lifecycle 若不排除调用者，会把刚请求它干活的启动器一起结束',
   },
   {
+    id: 'native-terminate-exited-child',
+    file: 'windows-native/main.go',
+    needle: 'if processHandleSignaled(handle) {',
+    min: 1,
+    title: '结束多进程宿主时把已退出子进程按成功处理',
+    why: 'WorkBuddy 5.13 的 Electron 子进程会随主进程退出；对刚退出的进程调用 TerminateProcess 返回 ERROR_ACCESS_DENIED，误判成权限不足会弹错误码 11 并中断重启（2026-12-15）',
+  },
+  {
+    id: 'native-kill-roots-first',
+    file: 'windows-native/main.go',
+    needle: 'func rootFirstWorkBuddyMatches(',
+    min: 1,
+    title: '结束宿主时先杀 stub/主进程再清子进程',
+    why: '先杀 gpu/renderer 子进程会被 Electron 立即拉起，且更容易撞上子进程退出竞态',
+  },
+  {
     id: 'daemon-versioned-app',
     file: 'daemon.js',
     needle: 'PROFILE_QUERY_PROCESS_NAMES',

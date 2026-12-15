@@ -942,11 +942,22 @@ func terminateExactProcess(pid int, expectedPath string, label string) (bool, in
 	}
 	defer syscall.CloseHandle(handle)
 	if err := verifySameProcessSecurity(handle); err != nil {
+		// 进程可能刚好在这几毫秒内退出（句柄仍可打开但令牌不再可读）；
+		// 已退出按成功处理，还活着才报权限不足。
+		if processHandleSignaled(handle) {
+			return false, 0, nil
+		}
 		return false, exitAccessDenied, err
 	}
 	result, _, callErr := procTerminateProcess.Call(uintptr(handle), 0)
 	if result == 0 {
 		if errors.Is(callErr, syscall.ERROR_ACCESS_DENIED) {
+			// WorkBuddy 是 Electron 多进程应用：主进程退出后，gpu/renderer/utility
+			// 子进程会在同一瞬间自行退出。对已经终止的进程调用 TerminateProcess
+			// 会返回 ERROR_ACCESS_DENIED（实测），不能把它误判成权限不足（错误码 11）。
+			if processHandleSignaled(handle) {
+				return false, 0, nil
+			}
 			return false, exitAccessDenied, fmt.Errorf("PID %d %s cannot be terminated with the current launcher permissions: %w", pid, label, callErr)
 		}
 		return false, exitFailure, callErr
@@ -956,6 +967,14 @@ func terminateExactProcess(pid int, expectedPath string, label string) (bool, in
 		return false, exitFailure, fmt.Errorf("PID %d did not exit: %v", pid, callErr)
 	}
 	return true, 0, nil
+}
+
+// processHandleSignaled 判断带 SYNCHRONIZE 权限的进程句柄是否已经发出退出信号。
+// 用于区分「进程已经退出」（正常，不算失败）与「还活着但杀不掉」（真正权限不足）；
+// 等到 2 秒是因为正在退出的子进程可能要一点时间走完内核清理。
+func processHandleSignaled(handle syscall.Handle) bool {
+	waitResult, _, _ := procWaitForSingleObject.Call(uintptr(handle), 2000)
+	return waitResult == waitObject0
 }
 
 func terminateExactNode(pid int, expectedNode string) (bool, int, error) {
@@ -1157,13 +1176,33 @@ func terminateWorkBuddyTarget(profile string, target workBuddyTarget) int {
 	}
 	// 每个 PID 都按 CIM 快照里的真实路径再验证并结束：stub 在安装根，
 	// 版本化主程序在 versions/<ver>/，二者路径不同，不能共用一个 expectedPath。
-	for _, match := range matches {
+	for _, match := range rootFirstWorkBuddyMatches(matches) {
 		if _, code, stopErr := terminateExactProcess(int(match.PID), match.Path, "WorkBuddy"); stopErr != nil {
 			fmt.Fprintln(os.Stderr, stopErr)
 			return code
 		}
 	}
 	return 0
+}
+
+// rootFirstWorkBuddyMatches 把父进程不在匹配集合里的根进程（stub、Electron 主进程）
+// 排到前面先结束：主进程退出后 gpu/renderer/utility 子进程会跟着回收，避免先杀子进程
+// 被 Electron 立即拉起，也减少逐个子进程强杀时的退出竞态。
+func rootFirstWorkBuddyMatches(matches []processRecord) []processRecord {
+	ids := make(map[uint32]bool, len(matches))
+	for _, match := range matches {
+		ids[match.PID] = true
+	}
+	roots := make([]processRecord, 0, len(matches))
+	children := make([]processRecord, 0, len(matches))
+	for _, match := range matches {
+		if ids[match.ParentPID] {
+			children = append(children, match)
+			continue
+		}
+		roots = append(roots, match)
+	}
+	return append(roots, children...)
 }
 
 func terminateWorkBuddy(profile string) int {
