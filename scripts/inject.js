@@ -7130,7 +7130,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     syncGlassComposerTriggerBackgrounds();
     syncStash(); // 初始检查
-    scheduleForkButtons();
     setBuildTimeout(wrapQueueReorder, 800);
 
     // ===== 悬浮按钮位置：可在窗口内任意放置（不吸附边缘）=====

@@ -1017,6 +1017,14 @@ const RULES = [
     title: '不再注入自建分支按钮（用 WorkBuddy 原生「从此处开始新对话」）',
     why: '原生工具条已有分支入口，keepWork 再插一个会重复；重复的分支实现与 daemon 分支接口已移除',
   },
+  {
+    id: 'inject-no-fork-startup',
+    file: 'inject.js',
+    needle: 'scheduleForkButtons',
+    max: 0,
+    title: '不再调用已删除的分支启动函数（防注入脚本顶层中断）',
+    why: '移除分支功能时若漏删启动调用，会让 inject.js 顶层抛 ReferenceError，面板拖拽/打开全部失效',
+  },
 ];
 
 function readSource(file) {
