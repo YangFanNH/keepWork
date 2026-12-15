@@ -75,8 +75,30 @@ if ! command -v "$GO_BIN" >/dev/null 2>&1 && [ ! -x "$GO_BIN" ]; then
 fi
 NATIVE_LAUNCHER="$NODE_CACHE/keepWork.exe"
 echo "==> 编译原生 Windows 启动器"
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 "$GO_BIN" build -trimpath \
-  -ldflags '-s -w -H=windowsgui' -o "$NATIVE_LAUNCHER" ./scripts/windows-native/main.go
+# 图标与版本信息由 go-winres 生成 rsrc_windows_amd64.syso，再被包模式 go build 链进 exe。
+# 必须用包模式（go build .）：文件模式（go build main.go）不会链接同目录 .syso，
+# 打出来的 keepWork.exe 没有图标与版本信息（2026-12-15 用户反馈便携版 exe 图标不正确）。
+WINRES_BIN="${KEEPWORK_WINRES:-}"
+if [ -z "$WINRES_BIN" ]; then
+  for candidate in go-winres go-winres.exe; do
+    if command -v "$candidate" >/dev/null 2>&1; then WINRES_BIN="$(command -v "$candidate")"; break; fi
+  done
+fi
+if [ -z "$WINRES_BIN" ]; then
+  for candidate in "$HOME/go/bin/go-winres.exe" "$HOME/go/bin/go-winres"; do
+    if [ -x "$candidate" ]; then WINRES_BIN="$candidate"; break; fi
+  done
+fi
+if [ -n "$WINRES_BIN" ] && [ -x "$WINRES_BIN" ]; then
+  "$WINRES_BIN" make --in "$DIR/scripts/windows-native/winres/winres.json" \
+    --out "$DIR/scripts/windows-native/rsrc" --arch amd64 \
+    --product-version "$VERSION" --file-version "$VERSION"
+else
+  echo "警告：未找到 go-winres，本次构建的 keepWork.exe 不含图标与版本信息" >&2
+  echo "      安装方式：go install github.com/tc-hib/go-winres@latest（或设置 KEEPWORK_WINRES）" >&2
+fi
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 "$GO_BIN" -C "$DIR/scripts/windows-native" build -trimpath \
+  -ldflags '-s -w -H=windowsgui' -o "$NATIVE_LAUNCHER" .
 test -s "$NATIVE_LAUNCHER"
 NODE_ARCHIVE_PATH="${KEEPWORK_NODE_ARCHIVE:-$NODE_CACHE/$NODE_ARCHIVE}"
 if [ ! -f "$NODE_ARCHIVE_PATH" ]; then

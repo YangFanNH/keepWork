@@ -786,6 +786,22 @@ const RULES = [
     why: '先杀 gpu/renderer 子进程会被 Electron 立即拉起，且更容易撞上子进程退出竞态',
   },
   {
+    id: 'win-zip-native-icon-resources',
+    file: 'build-win-zip.sh',
+    needle: 'go-winres',
+    min: 1,
+    title: 'Windows 便携包构建先跑 go-winres 生成图标/版本资源',
+    why: '不生成 .syso 就打出来的 keepWork.exe 没有图标与版本信息（2026-12-15 用户反馈便携版图标不正确）',
+  },
+  {
+    id: 'win-zip-native-package-mode',
+    file: 'build-win-zip.sh',
+    needle: '-C "$DIR/scripts/windows-native" build',
+    min: 1,
+    title: 'Windows 便携包用包模式 go build 链接 .syso',
+    why: '文件模式 go build main.go 不会链接同目录的 rsrc_windows_amd64.syso，图标与版本信息会静默丢失',
+  },
+  {
     id: 'daemon-versioned-app',
     file: 'daemon.js',
     needle: 'PROFILE_QUERY_PROCESS_NAMES',
