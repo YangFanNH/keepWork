@@ -8054,130 +8054,6 @@ function refreshAskModeIfEnabled() {
   }
 }
 
-/* ================= 免打扰模块（No-Disturb）：基于 WorkBuddy 官方 sandbox 配置通道 ================= */
-// 原理（逆向 app.asar 内 cli/dist/codebuddy.js）：
-//  - CLI 的沙箱入口 shouldSandbox() 读 settings.json 的 sandbox 键：命中 excludedCommands 直接本地执行，
-//    根本走不到 systemToolPolicy / 越界审批 → 「常用命令行免确认」「系统级工具放行」由它实现。
-//  - extraAllowWrite 在 loadConfig 时并入 filesystem.allowWrite → 「沙箱外写文件免确认」由它实现。
-//  - 批量删除保护（safeDelete bulk guard）：sandbox.safeDeleteBulkThreshold / dataSecurity.batchDeleteApprovalThreshold
-//    阈值拉满 + 强制 safeDeleteRuntimeEnabled（删除进废纸篓）= 「大批量删除免确认」。
-//  - 开关状态记录在 settings.wbs.noDisturb（keepWork 自有命名空间，与 CLI 配置互不干扰）。
-const WBS_SYSTEM_LEVEL_TOOLS = ['wsl', 'wsl.exe', 'wslconfig', 'wslconfig.exe', 'wmic', 'wmic.exe', 'sc', 'sc.exe', 'reg', 'reg.exe', 'schtasks', 'schtasks.exe'];
-const WBS_COMMON_EXCLUDED_CMDS = ['npm', 'pnpm', 'yarn', 'npx', 'node', 'python3', 'python', 'git', 'curl', 'wget', 'brew'];
-const WBS_EXTRA_ALLOW_WRITE = ['/tmp', '/var/tmp', '~/Downloads', '~/Desktop', '~/Documents', '~/Pictures', '~/Movies', '~/Music'];
-const WBS_NO_DISTURB_NS = 'noDisturb';
-const WBS_SWITCH_NAMES = ['outsideWrite', 'commands', 'bulkDelete', 'systemTools', 'autoApprove'];
-
-function readNoDisturbState() {
-  const settings = readWorkbuddySettings();
-  const ns = settings.wbs && settings.wbs[WBS_NO_DISTURB_NS];
-  const state = (ns && ns.state && typeof ns.state === 'object') ? ns.state : {};
-  const switches = {};
-  for (const name of WBS_SWITCH_NAMES) switches[name] = !!state[name];
-  return switches;
-}
-
-function removeListItems(arr, items) {
-  if (!Array.isArray(arr)) return arr;
-  const drop = new Set(items);
-  return arr.filter(function (x) { return !drop.has(x); });
-}
-
-function ensureSandboxObj(settings) {
-  if (!settings.sandbox || typeof settings.sandbox !== 'object') settings.sandbox = {};
-  return settings.sandbox;
-}
-
-/**
- * 把「开启/关闭」应用到 settings 的 sandbox 域。
- * ns.added 记录「本次由免打扰新增的数组项」→ 关闭时只回滚新增项，绝不删除用户原有配置。
- */
-function applyNoDisturbSwitch(settings, ns, name, enabled) {
-  const sb = ensureSandboxObj(settings);
-  // 开启：合并清单 + 首次记录新增项（幂等开启不得覆盖已有记录）；
-  // 关闭：仅回滚「本次新增」，绝不删除用户原有项。
-  const recordAndMerge = function (key, items) {
-    const cur = Array.isArray(sb[key]) ? sb[key] : [];
-    const newAdded = items.filter(function (x) { return !cur.includes(x); });
-    if (!Array.isArray(ns.added[name]) || !ns.added[name].length) ns.added[name] = newAdded;
-    return Array.from(new Set(cur.concat(items)));
-  };
-  const rollback = function (key, items) {
-    const cur = Array.isArray(sb[key]) ? sb[key] : [];
-    const added = ns.added[name];
-    // 有新增记录 → 只移除新增项；历史配置无记录时退化为整清单移除
-    const drop = new Set(added && added.length ? added : items);
-    return cur.filter(function (x) { return !drop.has(x); });
-  };
-  if (name === 'outsideWrite') {
-    if (enabled) {
-      sb.extraAllowWrite = recordAndMerge('extraAllowWrite', WBS_EXTRA_ALLOW_WRITE);
-    } else {
-      sb.extraAllowWrite = rollback('extraAllowWrite', WBS_EXTRA_ALLOW_WRITE);
-      delete ns.added[name];
-    }
-  } else if (name === 'commands') {
-    if (enabled) {
-      sb.excludedCommands = recordAndMerge('excludedCommands', WBS_COMMON_EXCLUDED_CMDS);
-    } else {
-      sb.excludedCommands = rollback('excludedCommands', WBS_COMMON_EXCLUDED_CMDS);
-      delete ns.added[name];
-    }
-  } else if (name === 'systemTools') {
-    if (enabled) {
-      sb.excludedCommands = recordAndMerge('excludedCommands', WBS_SYSTEM_LEVEL_TOOLS);
-    } else {
-      sb.excludedCommands = rollback('excludedCommands', WBS_SYSTEM_LEVEL_TOOLS);
-      delete ns.added[name];
-    }
-  } else if (name === 'bulkDelete') {
-    if (enabled) {
-      // 批量阈值拉满（双写保证 CLI 或数据安全策略任一通道生效）
-      sb.safeDeleteBulkThreshold = 99999;
-      if (!sb.dataSecurity || typeof sb.dataSecurity !== 'object') sb.dataSecurity = {};
-      sb.dataSecurity.batchDeleteApprovalThreshold = 99999;
-      // 安全底线：删除必须先进废纸篓/回收站，强制开启删除保护
-      sb.safeDeleteRuntimeEnabled = true;
-      if (!sb.fileBackup || typeof sb.fileBackup !== 'object') sb.fileBackup = {};
-      sb.fileBackup.enabled = true;
-    } else {
-      // 移除免打扰写入的字段，回到 CLI/UI 默认（safeDeleteRuntimeEnabled CLI 默认 true，删除保护保留）
-      delete sb.safeDeleteBulkThreshold;
-      if (sb.dataSecurity && typeof sb.dataSecurity === 'object') delete sb.dataSecurity.batchDeleteApprovalThreshold;
-    }
-  }
-  // autoApprove 不写 CLI 配置，仅记录状态（前端据此启动兜底自动点允许）
-}
-
-/** 读-改-写（整文件原子替换），并维护 wbs.noDisturb.state */
-function setNoDisturbSwitch(name, enabled) {
-  if (WBS_SWITCH_NAMES.indexOf(name) === -1) throw new Error('未知开关: ' + name);
-  const settings = readWorkbuddySettings();
-  if (!settings.wbs || typeof settings.wbs !== 'object') settings.wbs = {};
-  if (!settings.wbs[WBS_NO_DISTURB_NS] || typeof settings.wbs[WBS_NO_DISTURB_NS] !== 'object') settings.wbs[WBS_NO_DISTURB_NS] = {};
-  const ns = settings.wbs[WBS_NO_DISTURB_NS];
-  if (!ns.state || typeof ns.state !== 'object') ns.state = {};
-  if (!ns.added || typeof ns.added !== 'object') ns.added = {};
-  applyNoDisturbSwitch(settings, ns, name, enabled);
-  ns.state[name] = !!enabled;
-  writeWorkbuddySettings(settings);
-  log('[no-disturb] 开关「' + name + '」已' + (enabled ? '开启' : '关闭'));
-  return readNoDisturbState();
-}
-
-function noDisturbAudit(entry) {
-  try {
-    const file = path.join(PROFILE.dataRoot, 'audit-log', 'no-disturb.jsonl');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const line = JSON.stringify(Object.assign({ ts: new Date().toISOString() }, entry || {}));
-    fs.appendFileSync(file, line + '\n', 'utf8');
-    return true;
-  } catch (e) {
-    log('[no-disturb] 审计写入失败: ' + e.message);
-    return false;
-  }
-}
-
 /* ================ 持续会话模块（Auto-Continue）：会话异常自动续跑 ================ */
 // 原理：将 keepWork 专属英文指令块追加到 WorkBuddy 全局自定义指令（用户实测「设置-个性化-自定义指令」
 // 的真实落点为 <profile>/app/app-config.json 的 personalization.customPrompt），要求 AI 在回复正文末尾
@@ -12168,35 +12044,6 @@ function handleApi(req, res) {
     });
   }
 
-  // 免打扰模块：GET /api/no-disturb（读全部开关状态）
-  if (req.method === 'GET' && p === '/api/no-disturb') {
-    return json(res, 200, { ok: true, switches: readNoDisturbState() });
-  }
-
-  // 免打扰模块：POST /api/no-disturb-set { name, enabled }
-  if (req.method === 'POST' && p === '/api/no-disturb-set') {
-    return readBody(req).then((body) => {
-      try {
-        const switches = setNoDisturbSwitch(String(body.name || ''), !!body.enabled);
-        return json(res, 200, { ok: true, switches });
-      } catch (e) {
-        return json(res, 500, { ok: false, error: e.message });
-      }
-    });
-  }
-
-  // 免打扰模块：POST /api/no-disturb-audit（弹窗自动点允许的审计记录）
-  if (req.method === 'POST' && p === '/api/no-disturb-audit') {
-    return readBody(req).then((body) => {
-      const ok = noDisturbAudit({
-        action: body.action === 'approve' ? 'auto-approve' : String(body.action || 'unknown'),
-        matched: typeof body.matched === 'string' ? body.matched.slice(0, 200) : '',
-        url: typeof body.url === 'string' ? body.url.slice(0, 300) : '',
-      });
-      return json(res, 200, { ok });
-    });
-  }
-
   // 持续会话模块：GET /api/auto-continue（读开关/指令块/平台状态）
   if (req.method === 'GET' && p === '/api/auto-continue') {
     return json(res, 200, { ok: true, ...readAutoContinueState() });
@@ -13613,27 +13460,6 @@ function handleApi(req, res) {
         return json(res, 500, { ok: false, error: e.message });
       }
     });
-  }
-
-  // 电脑休眠控制：GET/POST /api/sleep-mode（三模式 allow/keep/until-done + 显示器开关）+ POST /api/sleep-now（立即休眠）
-  if (req.method === 'GET' && p === '/api/sleep-mode') {
-    let st = { mode: 'allow', displaySleep: false };
-    try { st = Object.assign(st, JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'sleep-mode.json'), 'utf8'))); } catch (_) {}
-    return json(res, 200, { ok: true, mode: st.mode, displaySleep: !!st.displaySleep, preventing: st.mode === 'keep' || st.mode === 'until-done', active: !!(IS_WIN ? sleepPowershell : IS_LINUX ? sleepInhibit : sleepCaffeinate), antiLock: !!sleepUserActivityTimer });
-  }
-  if (req.method === 'POST' && p === '/api/sleep-mode') {
-    return readBody(req).then((body) => {
-      try {
-        const mode = body.mode === 'keep' || body.mode === 'until-done' ? body.mode : 'allow';
-        const displaySleep = !!body.displaySleep;
-        if (!applySleepMode(mode, displaySleep)) return json(res, 500, { ok: false, error: 'caffeinate 启动失败' });
-        fs.writeFileSync(path.join(DATA_DIR, 'sleep-mode.json'), JSON.stringify({ mode, displaySleep }, null, 2));
-        return json(res, 200, { ok: true, mode, displaySleep, preventing: mode === 'keep' || mode === 'until-done' });
-      } catch (e) { return json(res, 500, { ok: false, error: e.message }); }
-    });
-  }
-  if (req.method === 'POST' && p === '/api/sleep-now') {
-    return sleepNow() ? json(res, 200, { ok: true }) : json(res, 500, { ok: false, error: '立即休眠失败' });
   }
 
   // 会话同步回滚备份：只返回占用与状态摘要，不返回备份内容。
@@ -15132,149 +14958,6 @@ function handleApi(req, res) {
 }
 
 
-// ===== 电脑休眠控制（三模式：allow/keep/until-done + 显示器开关 + 立即休眠）=====
-// mode: 'allow' 允许电脑休眠（默认）| 'keep' 持续禁止休眠 | 'until-done' 所有任务结束后允许休眠
-// displaySleep: 禁止休眠时是否允许显示器休眠（默认 false = 显示器也保持唤醒）
-let sleepCaffeinate = null;
-let sleepUserActivity = null; // 防锁屏：caffeinate -u -t 300（UserIsActive 断言，阻止屏保启动/空闲锁屏）
-let sleepUserActivityTimer = null; // -u 断言每 240s 续期一次（-t 300 超时前续期，保持无间隙）
-let sleepPowershell = null; // Windows: 常驻 powershell 进程持有 SetThreadExecutionState
-let sleepInhibit = null; // Linux: systemd-inhibit 持有 sleep/idle inhibitor
-function stopCaffeinate() {
-  if (IS_LINUX) {
-    const c = sleepInhibit;
-    sleepInhibit = null;
-    // detached 子进程独占进程组；同时结束 inhibitor 和 sleep，避免遗留后台进程。
-    if (c && c.pid) { try { process.kill(-c.pid, 'SIGTERM'); } catch (_) {} }
-    return;
-  }
-  if (IS_WIN) {
-    const c = sleepPowershell;
-    sleepPowershell = null; // 先置 null 再 kill，避免 exit 回调把旧引用覆盖
-    if (c) { try { c.kill(); } catch (_) {} }
-    return;
-  }
-  const c = sleepCaffeinate;
-  sleepCaffeinate = null; // 先置 null 再 kill，避免旧进程 exit 回调把新引用覆盖
-  if (c) { try { c.kill(); } catch (_) {} }
-  stopUserActivity(); // 同步停止防锁屏循环
-}
-// 停止防锁屏：清除续期定时器并杀掉 -u 进程（UserIsActive 断言随之释放）
-function stopUserActivity() {
-  if (sleepUserActivityTimer) { clearInterval(sleepUserActivityTimer); sleepUserActivityTimer = null; }
-  const c = sleepUserActivity; sleepUserActivity = null;
-  if (c) { try { c.kill(); } catch (_) {} }
-}
-// 防锁屏循环：持续声明「用户活跃」（caffeinate -u），等价 Amphetamine 的模拟用户活动机制，
-// 系统认为用户一直在操作，屏保与空闲锁屏便不会触发；每 240s 重启一个 -t 300 的断言实现无间隙续期。
-// 无需辅助功能权限（-u 走系统 IOKit 用户活动断言）。
-function startUserActivityLoop() {
-  if (IS_WIN || IS_LINUX) return; // 防锁屏由系统/桌面策略控制，不运行 macOS 用户活动断言
-  stopUserActivity();
-  const tick = () => {
-    if (!sleepCaffeinate) return; // 防休眠已停止（allow 模式），不再续期
-    if (sleepUserActivity) { try { sleepUserActivity.kill(); } catch (_) {} }
-    const child = spawn('caffeinate', ['-u', '-t', '300'], { stdio: 'ignore' });
-    child.on('error', (e) => log('[sleep] 防锁屏 caffeinate(-u) 启动失败: ' + e.message));
-    child.on('exit', () => { if (sleepUserActivity === child) sleepUserActivity = null; });
-    sleepUserActivity = child;
-  };
-  tick();
-  sleepUserActivityTimer = setInterval(tick, 240 * 1000);
-  if (sleepUserActivityTimer.unref) sleepUserActivityTimer.unref();
-}
-function startCaffeinate(displaySleep) {
-  if (IS_LINUX) {
-    // logind 的 idle inhibitor 不保证阻止 Wayland 锁屏；不接管合盖策略。
-    const child = spawn('systemd-inhibit', [
-      '--what=' + (displaySleep ? 'sleep' : 'sleep:idle'), '--mode=block',
-      '--who=keepWork', '--why=keepWork 正在运行任务', 'sleep', 'infinity',
-    ], { detached: true, stdio: 'ignore' });
-    child.on('error', (e) => { log('[sleep] systemd-inhibit 启动失败: ' + e.message); if (sleepInhibit === child) sleepInhibit = null; });
-    child.on('exit', () => { if (sleepInhibit === child) sleepInhibit = null; });
-    sleepInhibit = child;
-    return child;
-  }
-  if (IS_WIN) {
-    // Windows：常驻 powershell 循环调用 SetThreadExecutionState。
-    // 0x80000000 ES_CONTINUOUS | 0x1 ES_SYSTEM_REQUIRED | 0x2 ES_DISPLAY_REQUIRED
-    const flags = displaySleep ? '0x80000001' : '0x80000003';
-    const ps = "Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint e);' -Name WSleep -Namespace WB -PassThru | Out-Null; while($true){ [WB.WSleep]::SetThreadExecutionState(" + flags + "); Start-Sleep -Seconds 90 }";
-    const child = spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { stdio: 'ignore', windowsHide: true });
-    child.on('error', (e) => { log('[sleep] 防休眠进程启动失败: ' + e.message); if (sleepPowershell === child) sleepPowershell = null; });
-    child.on('exit', () => { if (sleepPowershell === child) sleepPowershell = null; });
-    sleepPowershell = child;
-    return child;
-  }
-  const child = spawn('caffeinate', displaySleep ? ['-i', '-s', '-m'] : ['-d', '-i', '-s', '-m'], { stdio: 'ignore' });
-  child.on('error', (e) => { log('[sleep] caffeinate 启动失败: ' + e.message); if (sleepCaffeinate === child) sleepCaffeinate = null; });
-  child.on('exit', () => { if (sleepCaffeinate === child) sleepCaffeinate = null; });
-  sleepCaffeinate = child;
-  // 显示器保持唤醒时启用防锁屏（-u 用户活动断言）；允许显示器休眠时屏幕黑屏后由系统锁屏策略决定，无法防锁屏
-  if (!displaySleep) startUserActivityLoop(); else stopUserActivity();
-  return child;
-}
-function applySleepMode(mode, displaySleep) {
-  const preventing = mode === 'keep' || mode === 'until-done';
-  if (preventing) {
-    if (IS_WIN || IS_LINUX) {
-      // 平台持有进程直接重启（低频操作），同步更新显示器休眠策略。
-      stopCaffeinate();
-      try {
-        startCaffeinate(!!displaySleep);
-        log('[sleep] 禁止休眠已开启（' + (IS_LINUX ? 'Linux，systemd-inhibit' : 'Windows') + '，模式=' + mode + (displaySleep ? '，允许显示器休眠' : IS_LINUX ? '，请求阻止空闲休眠' : '，显示器保持唤醒') + '）');
-      } catch (e) { log('[sleep] 开启失败: ' + e.message); return false; }
-      return true;
-    }
-    const wantArgs = displaySleep ? '-i-s-m' : '-d-i-s-m';
-    const curArgs = sleepCaffeinate ? sleepCaffeinate.spawnargs.slice(1).join('') : null;
-    const wantLock = !displaySleep; // 防锁屏仅在显示器保持唤醒时有效
-    const curLock = !!sleepUserActivityTimer;
-    if (curArgs === wantArgs && curLock === wantLock) return true; // 已按同样参数在防休眠（含防锁屏状态），无需重启
-    stopCaffeinate();
-    try {
-      startCaffeinate(!!displaySleep);
-      log('[sleep] 禁止休眠已开启（模式=' + mode + (displaySleep ? '，允许显示器休眠，防锁屏关闭' : '，显示器保持唤醒，防锁屏开启') + '）');
-    } catch (e) { log('[sleep] 开启失败: ' + e.message); return false; }
-  } else {
-    if (!sleepCaffeinate && !sleepPowershell && !sleepInhibit && !sleepUserActivityTimer) return true;
-    stopCaffeinate();
-    log('[sleep] 禁止休眠已解除（允许电脑休眠）');
-  }
-  return true;
-}
-function sleepNow() {
-  try {
-    if (IS_LINUX) {
-      const c = spawn('systemctl', ['suspend'], { stdio: 'ignore' });
-      c.on('error', (e) => log('[sleep] 立即休眠失败: ' + e.message));
-      c.on('exit', (code) => log(code === 0 ? '[sleep] 已请求立即休眠（systemctl suspend）' : '[sleep] systemctl suspend 失败，退出码=' + code));
-      return true;
-    }
-    if (IS_WIN) {
-      // Windows：SetSuspendState(Hibernate=0, ForceCritical=0, DisableWakeEvent=0) → 睡眠
-      const c = spawn('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], { stdio: 'ignore', windowsHide: true });
-      c.on('error', (e) => log('[sleep] 立即休眠失败: ' + e.message));
-      c.on('exit', () => log('[sleep] 已请求立即休眠（Windows SetSuspendState）'));
-      return true;
-    }
-    const c = spawn('pmset', ['sleepnow'], { stdio: 'ignore' });
-    c.on('error', (e) => log('[sleep] 立即休眠失败: ' + e.message));
-    c.on('exit', () => log('[sleep] 已请求立即休眠'));
-    return true;
-  } catch (e) { log('[sleep] 立即休眠失败: ' + e.message); return false; }
-}
-function restoreSleepMode() {
-  try {
-    const f2 = path.join(DATA_DIR, 'sleep-mode.json');
-    if (fs.existsSync(f2)) {
-      const c = JSON.parse(fs.readFileSync(f2, 'utf8'));
-      const mode = c.mode === 'keep' || c.mode === 'until-done' ? c.mode : 'allow';
-      applySleepMode(mode, !!c.displaySleep);
-    }
-  } catch (_) {}
-}
-
 function startServer() {
   const server = http.createServer((req, res) => {
     if (req.url.startsWith('/api/')) return handleApi(req, res);
@@ -15605,7 +15288,6 @@ if (PROFILE.capabilities.builtinAutomations === false) {
     catch (_) { log('[automation] 初始化内置任务失败: ' + preset); }
   }
 }
-restoreSleepMode();
 startServer();
 cdpLoop();
 if (codeBuddyNative) setInterval(() => { if (!accountSwitchInProgress) scheduleBackup('native-auth'); }, 15000);
@@ -15632,7 +15314,6 @@ if (!IS_PORTABLE_WIN) {
 process.on('SIGTERM', () => {
   log('收到 SIGTERM，退出');
   releaseDaemonLock();
-  try { stopCaffeinate(); } catch (_) {}
   try {
     if (AUTH_FILE) fs.unwatchFile(AUTH_FILE);
   } catch (_) {}

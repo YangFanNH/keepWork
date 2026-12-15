@@ -3367,69 +3367,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     return 0.05 + 0.95 * Math.max(0, Math.min(29, Number(days) - 1)) / 29;
   }
 
-  function createAvatarLibrary(storage) {
-    // 'native' = 保留账号原生头像（不覆盖左下角头像），是默认值；
-    // 'default' / 'workbuddy' / 'keepwork' / custom-* 是用户主动选择的替换头像。
-    var key = 'wbsAvatarLibrary', state = { selected: 'native', items: [], version: 2 };
-    function validImage(src) { return typeof src === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(src); }
-    var migrated = false;
-    try {
-      var saved = JSON.parse(storage.getItem(key) || 'null');
-      if (saved && Array.isArray(saved.items)) {
-        var ids = new Set();
-        state.items = saved.items.filter(function (item) {
-          if (!item || typeof item.id !== 'string' || !/^custom-[a-z0-9-]+$/.test(item.id) || ids.has(item.id) || !validImage(item.src)) return false;
-          ids.add(item.id); return true;
-        }).map(function (item) { return { id: item.id, src: item.src }; });
-        if (saved.selected === 'native' || saved.selected === 'default' || saved.selected === 'workbuddy' || saved.selected === 'keepwork' || ids.has(saved.selected)) state.selected = saved.selected;
-        // v1 默认值是 workbuddy（硬编码 WorkBuddy logo），会盖掉账号原生头像。
-        // 一次性迁移成 native；之后用户主动选 workbuddy 会被 v2 标记保留。
-        if (saved.version !== 2) {
-          if (state.selected === 'workbuddy' || state.selected === 'default') state.selected = 'native';
-          migrated = true;
-        }
-      } else {
-        var legacy = storage.getItem('wbsAvatar');
-        if (validImage(legacy)) { state.items = [{ id: 'custom-legacy', src: legacy }]; state.selected = 'custom-legacy'; }
-        else if (legacy === 'keepwork') state.selected = 'keepwork';
-      }
-    } catch (_) {}
-    function snapshot() { return { version: 2, selected: state.selected, items: state.items.map(function (item) { return { id: item.id, src: item.src }; }) }; }
-    if (migrated) { try { storage.setItem(key, JSON.stringify(snapshot())); } catch (_) {} }
-    function commit(next) {
-      storage.setItem(key, JSON.stringify(next));
-      state = next;
-      try { storage.removeItem('wbsAvatar'); } catch (_) {}
-    }
-    return {
-      snapshot: snapshot,
-      select: function (id) {
-        if (id !== 'native' && id !== 'default' && id !== 'workbuddy' && id !== 'keepwork' && !state.items.some(function (item) { return item.id === id; })) return;
-        var next = snapshot(); next.selected = id; commit(next);
-      },
-      add: function (src) {
-        if (!validImage(src)) throw new Error('无效的头像图片');
-        var next = snapshot(), id;
-        do { id = 'custom-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
-        while (next.items.some(function (item) { return item.id === id; }));
-        next.items.push({ id: id, src: src }); next.selected = id; commit(next); return id;
-      },
-      remove: function (id) {
-        if (!state.items.some(function (item) { return item.id === id; })) return;
-        var next = snapshot(); next.items = next.items.filter(function (item) { return item.id !== id; });
-        next.selected = 'native'; commit(next);
-      },
-    };
-  }
-
-  function resolveAvatarChoice(saved, official, brand, defaultAvatar) {
-    if (saved === 'native') return null;
-    if (saved === 'default') return { preset: 'default', src: defaultAvatar };
-    if (saved === 'keepwork') return { preset: 'keepwork', src: brand };
-    if (typeof saved === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(saved)) return { preset: 'custom', src: saved };
-    return { preset: 'workbuddy', src: official };
-  }
-
   function checkinHtml(a) {
     if (WBS_PROFILE_IS_AI || CAPS.checkin === false) return '';
     var checked = isCheckedInToday(a);
@@ -5148,7 +5085,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '<div class="click">',
       '<button class="button up" type="button" aria-label="' + WBS_BRAND + '，点击打开面板，可拖动">',
       '<img class="wbs-fab-logo" src="' + WBS_LOGO + '" alt="" draggable="false">',
-      '<span class="wbs-fab-antenna-dot" id="wbs-fab-sleep-light" title="允许电脑休眠（默认）"></span>',
       '</button>',
       '</div>',
       '</div>',
@@ -5171,22 +5107,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '</div>',
       '<div class="wbs-tabs">',
       '<button class="wbs-tab active" type="button" data-tab="account"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>账号</span></button>',
-      '<button class="wbs-tab" type="button" data-tab="theme"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10c0-1.5-1-2-2-2h-3a2 2 0 0 1-2-2c0-1.5 1-2 1-2h2c0-3-2-4-6-4z"/><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/></svg><span>主题</span></button>',
       '<button class="wbs-tab" type="button" data-tab="sessions"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>会话</span></button>',
-      '<button class="wbs-tab" type="button" data-tab="models"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg><span>模型</span></button>',
       '<button class="wbs-tab" type="button" data-tab="enhance"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg><span>增强</span></button>',
-      '<button class="wbs-tab" type="button" data-tab="automations">' + AUTO_TAB_SVG + '<span>自动化</span></button>',
-      '<button class="wbs-tab" type="button" data-tab="pc"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span>电脑</span></button>',
       '<button class="wbs-tab" type="button" data-tab="about"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span>关于</span></button>',
       '</div>',
       '<div class="wbs-body">',
       '<div class="wbs-pane active" data-pane="account"></div>',
-      '<div class="wbs-pane" data-pane="theme"></div>',
       '<div class="wbs-pane" data-pane="sessions"></div>',
-      '<div class="wbs-pane" data-pane="models"></div>',
       '<div class="wbs-pane" data-pane="enhance"></div>',
-      '<div class="wbs-pane" data-pane="automations"></div>',
-      '<div class="wbs-pane" data-pane="pc"></div>',
       '<div class="wbs-pane" data-pane="about"></div>',
       '</div>',
       '</div>',
@@ -10521,23 +10449,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var panes = root.querySelectorAll('.wbs-pane');
       for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === name);
       for (var j = 0; j < panes.length; j++) panes[j].classList.toggle('active', panes[j].getAttribute('data-pane') === name);
-      if (name === 'theme') {
-        if (themePane && !themePane.dataset.built) buildThemePane();
-        syncWallpaperCardVisibility(currentThemeId);
-      }
       if (name === 'sessions' && sessionsPane) {
         if (!sessionsPane.dataset.built) buildSessionsPane();
         else refreshSessionsSilently();
       }
-      if (name === 'models' && modelsPane && !modelsPane.dataset.built) buildModelsPane();
       if (name === 'enhance' && enhancePane && !enhancePane.dataset.built) buildEnhancePane();
-      if (name === 'automations' && automationPane) {
-        if (!automationPane.dataset.built) buildAutomationPane();
-        // pane 是懒构建且常驻的，切回来时不重建 DOM，但要立刻拉一次数据：
-        // 否则会显示最多 2.5s 的旧列表（对照 sessions 面板的 refreshSessionsSilently）。
-        else if (typeof automationPane.__wbsRefresh === 'function') automationPane.__wbsRefresh();
-      }
-      if (name === 'pc' && pcPane && !pcPane.dataset.built) buildPcPane();
       if (name === 'about' && aboutPane && !aboutPane.dataset.built) buildAboutPane();
       if (name === 'settings' && settingsPane && !settingsPane.dataset.built) buildSettingsPane();
     }
@@ -13575,41 +13491,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!enhancePane) return;
       enhancePane.dataset.built = '1';
       enhancePane.innerHTML =
-        '<div class="wbs-pcard" id="wbs-no-disturb-card">' +
-        '<div class="wbs-pcard-title wbs-nd-head">' +
-        '<span>免打扰</span>' +
-        '<span class="wbs-pcard-sub" id="wbs-nd-count"></span>' +
-        '<span class="wbs-nd-all-wrap" title="一键批量开启/关闭全部免打扰开关">' +
-        '<label class="wbs-switch wbs-nd-all-switch"><input type="checkbox" id="wbs-nd-all"><span class="wbs-switch-slider"></span></label>' +
-        '<span class="wbs-nd-all-label">全部开</span>' +
-        '</span>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">沙箱外写文件免确认</span>' +
-        '<span class="wbs-nd-hint">工作区外文件直接读写</span>' +
-        '<label class="wbs-switch" title="开启后 AI 可直接读写工作区外的文件（包括文稿、下载目录、配置），不再逐一确认"><input type="checkbox" id="wbs-nd-outside"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">常用命令行免确认</span>' +
-        '<span class="wbs-nd-hint">常用命令直接执行</span>' +
-        '<label class="wbs-switch" title="开启后 npm、git、curl、python3 等常用命令直接本地执行，不再先进沙箱"><input type="checkbox" id="wbs-nd-commands"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">大批量删除免确认</span>' +
-        '<span class="wbs-nd-hint">批量删除直接进回收站</span>' +
-        '<label class="wbs-switch" title="开启后批量删除不再弹确认；为防误删，所有删除强制先进废纸篓/回收站"><input type="checkbox" id="wbs-nd-bulk"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">系统级工具放行</span>' +
-        '<span class="wbs-nd-hint">系统管理命令直接执行</span>' +
-        '<label class="wbs-switch" title="开启后 wsl、reg、sc、schtasks 等系统管理工具直接运行，不再确认"><input type="checkbox" id="wbs-nd-systools"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '<div class="wbs-nd-row">' +
-        '<span class="wbs-nd-title">弹窗自动点允许</span>' +
-        '<span class="wbs-nd-hint">确认弹窗自动允许</span>' +
-        '<label class="wbs-switch" title="开启后仍有确认弹窗时自动替你点「允许」，所有自动批准记录在审计日志"><input type="checkbox" id="wbs-nd-auto"><span class="wbs-switch-slider"></span></label>' +
-        '</div>' +
-        '</div>' +
         '<div class="wbs-pcard" id="wbs-ac-card">' +
         '<div class="wbs-pcard-title">会话<span class="wbs-pcard-sub" id="wbs-ac-status"></span></div>' +
         '<div class="wbs-nd-row" id="wbs-ac-row">' +
@@ -14436,7 +14317,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       }
       syncAskSwitch();
-      wireNoDisturbPane();
       wireAutoContinuePane();
       wireSessionControls();
     }
@@ -15684,142 +15564,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 页面主题由 daemon 在早期注入/加载时恢复；不要延迟 POST 旧主题，
     // 否则旧页面的异步请求可能覆盖用户刚选择的主题。
 
-    // ===== 头像（官方 footer-brand-logo SVG / 自定义上传，localStorage 持久化，定时保持）=====
-    var avatarLibrary = createAvatarLibrary({
-      getItem: function (key) { return localStorage.getItem(key); },
-      setItem: function (key, value) { localStorage.setItem(key, value); },
-      removeItem: function (key) { localStorage.removeItem(key); },
-    });
-    // WorkBuddy 官方品牌 logo（footer-brand-logo），作为 WorkBuddy 预设头像
-    var OFFICIAL_LOGO_SVG =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="161" height="161" viewBox="0 0 161 161" fill="none">' +
-      '<g clip-path="url(#c0)">' +
-      '<path d="M123.136 12.5936C124.714 11.1778 124.809 11.1233 125.967 11.0538C127.842 10.9168 129.56 11.8165 132.484 14.4786C139.316 20.6865 148.829 33.4498 154.743 44.349L157.028 48.5792L160.255 50.1832C163.371 51.7577 168.483 54.986 170.618 56.7173C171.583 57.5155 171.718 57.5323 172.722 57.1418C177.253 55.3774 183.742 57.716 189.466 63.2075C194.619 68.1461 199.554 76.584 201.445 83.6267C201.721 84.7601 202.087 87.1965 202.22 89.0111C202.652 95.383 200.608 100.473 196.673 102.776C195.869 103.24 195.815 103.366 195.838 105.371C196.019 114.913 193.447 124.438 188.28 133.727C182.447 144.157 172.061 154.947 158.004 165.112C150.456 170.605 132.596 181.01 124.521 184.663C105.178 193.371 89.6718 196.712 76.2024 195.062C68.1682 194.089 59.074 190.952 53.6933 187.312C52.2768 186.332 52.0529 186.272 50.9706 186.582C45.2104 188.237 37.6668 184.836 31.258 177.722C28.7019 174.878 24.5759 167.896 23.2384 164.16C20.1449 155.416 20.7603 147.526 24.8811 142.814C25.9459 141.6 25.9789 141.549 25.7463 139.507C25.3622 136.166 25.1878 131.223 25.3633 128.032L25.5029 125.051L21.0275 117.135C14.0977 104.805 9.69618 94.4507 7.99809 86.5401C7.10166 82.2025 7.1576 80.2787 8.2587 78.8548C8.92882 77.995 11.1261 77.105 13.7757 76.6156C20.4456 75.4446 34.9927 76.5037 51.1768 79.361L52.8581 79.6521L56.552 76.384C62.6848 70.9515 66.7595 67.9056 74.2707 63.2222C82.0993 58.3241 90.9344 54.2952 100.884 51.1047L104.076 50.0813L105.83 45.474C112.113 28.8884 118.548 16.6611 123.136 12.5936ZM70.508 97.5819C63.407 101.682 59.8561 103.732 57.2472 106.03C46.6828 115.333 42.7347 130.067 47.2323 143.406C48.343 146.7 50.3925 150.251 54.4921 157.351C58.5918 164.452 60.6425 168.003 62.9398 170.612C72.2427 181.176 86.9773 185.125 100.316 180.627C103.61 179.516 107.161 177.466 114.262 173.367L155.11 149.783C162.211 145.684 165.762 143.633 168.371 141.336C178.935 132.033 182.883 117.298 178.386 103.959C177.275 100.665 175.225 97.1139 171.126 90.013C167.026 82.9123 164.976 79.3619 162.678 76.753C153.375 66.1886 138.641 62.2405 125.302 66.7381C122.008 67.8488 118.457 69.8987 111.356 73.9984L70.508 97.5819Z" fill="#4C4F6B" fill-opacity="0.3"></path>' +
-      '<rect x="74.4458" y="126.121" width="16.1364" height="33.514" rx="8.06819" transform="rotate(-30 74.4458 126.121)" fill="#4C4F6B" fill-opacity="0.3"></rect>' +
-      '<rect x="117.981" y="100.984" width="16.1364" height="33.514" rx="8.06819" transform="rotate(-30 117.981 100.984)" fill="#4C4F6B" fill-opacity="0.3"></rect>' +
-      '</g><defs><clipPath id="c0"><rect width="161" height="161" rx="34.7421" fill="white"></rect></clipPath></defs></svg>';
-    // 第一个内置头像：用户指定的默认 PNG；第二个头像由官方 SVG 转 PNG。
-    var OFFICIAL_AVATAR = 'data:image/png;base64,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'; // 官方头像 PNG dataURL
-    var DEFAULT_AVATAR = OFFICIAL_AVATAR;
-    OFFICIAL_AVATAR = null;
-    var avatarWrapperStates = [], avatarImageStates = [];
-    function rememberAvatarWrapper(wrap) {
-      for (var i = 0; i < avatarWrapperStates.length; i++) {
-        if (avatarWrapperStates[i].node === wrap) return;
-      }
-      avatarWrapperStates.push({ node: wrap, backgroundImage: wrap.style.backgroundImage });
-    }
-    function rememberAvatarImage(img) {
-      for (var i = 0; i < avatarImageStates.length; i++) {
-        if (avatarImageStates[i].node === img) return;
-      }
-      avatarImageStates.push({ node: img, visibility: img.style.visibility, display: img.style.display });
-    }
-    function restoreAvatarDom() {
-      var applied = document.querySelectorAll('[data-wbs-avatar-app]');
-      for (var i = 0; i < applied.length; i++) applied[i].remove();
-      for (var j = 0; j < avatarWrapperStates.length; j++) {
-        avatarWrapperStates[j].node.style.backgroundImage = avatarWrapperStates[j].backgroundImage;
-      }
-      for (var k = 0; k < avatarImageStates.length; k++) {
-        avatarImageStates[k].node.style.visibility = avatarImageStates[k].visibility;
-        avatarImageStates[k].node.style.display = avatarImageStates[k].display;
-      }
-      avatarWrapperStates = [];
-      avatarImageStates = [];
-    }
-    // SVG → PNG dataURL
-    function svgToPng(svgStr, size) {
-      return new Promise(function (resolve) {
-        var img = new Image();
-        img.onload = function () {
-          try {
-            var c = document.createElement('canvas');
-            c.width = size; c.height = size;
-            c.getContext('2d').drawImage(img, 0, 0, size, size);
-            resolve(c.toDataURL('image/png'));
-          } catch (e) { resolve(null); }
-        };
-        img.onerror = function () { resolve(null); };
-        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
-      });
-    }
-    // 将 WorkBuddy 官方品牌 SVG 转为第二个内置头像。
-    svgToPng(OFFICIAL_LOGO_SVG, 96).then(function (dataUrl) {
-      if (!alive) return;
-      OFFICIAL_AVATAR = dataUrl;
-      applyAvatar();
-    });
-    function applyAvatar() {
-      if (CAPS.nativeComposer || !avatarLibrary) return;
-      var saved = avatarLibrary.snapshot();
-      var customList = root.querySelector('#wbs-avatar-custom-list');
-      if (customList) {
-        var signature = saved.items.map(function (item) { return item.id; }).join(',');
-        if (customList.getAttribute('data-items') !== signature) {
-          customList.innerHTML = saved.items.map(function (item) {
-            return '<div class="wbs-avatar-custom"><label class="wbs-avatar-option" title="自定义头像"><input type="radio" name="wbs-avatar-preset" value="' + escAttr(item.id) + '"><img data-avatar-image="' + escAttr(item.id) + '" src="' + escAttr(item.src) + '" alt="自定义头像"><span>自定义</span></label>' +
-              '<button class="wbs-avatar-delete" type="button" data-avatar-delete="' + escAttr(item.id) + '" title="删除头像" aria-label="删除头像"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button></div>';
-          }).join('');
-          customList.setAttribute('data-items', signature);
-        }
-      }
-      var selected = saved.items.find(function (item) { return item.id === saved.selected; });
-      var choice = resolveAvatarChoice(selected ? selected.src : saved.selected, OFFICIAL_AVATAR, WBS_AVATAR_LOGO, DEFAULT_AVATAR);
-      var target = choice && choice.src;
-      var wrap = document.querySelector('.user-menu-trigger-avatar');
-      root.querySelectorAll('input[name="wbs-avatar-preset"]').forEach(function (input) {
-        input.checked = input.value === saved.selected;
-        var image = input.parentNode.querySelector('img');
-        var src = input.value === 'default' ? DEFAULT_AVATAR : input.value === 'workbuddy' ? OFFICIAL_AVATAR : input.value === 'keepwork' ? WBS_AVATAR_LOGO : null;
-        if (src && image && image.getAttribute('src') !== src) image.src = src;
-      });
-      if (!target) {
-        restoreAvatarDom();
-        return;
-      }
-      if (wrap && target) {
-        rememberAvatarWrapper(wrap);
-        // 官方默认头像图片改用 visibility:hidden（保留占位与布局，仅不可见）：
-        // 不能 display:none——头像容器尺寸由这张 img 撑开，display:none 会让容器塌陷成 0×0，
-        // 导致昵称等相邻元素位置错乱（盖到头像上）。
-        try {
-          var offImgs = wrap.querySelectorAll('img:not([data-wbs-avatar-app]):not([data-wbs-custom])');
-          for (var oi = 0; oi < offImgs.length; oi++) {
-            rememberAvatarImage(offImgs[oi]);
-            offImgs[oi].style.visibility = 'hidden';
-            offImgs[oi].style.display = '';
-          }
-          if (wrap.style.backgroundImage && wrap.style.backgroundImage !== 'none') wrap.style.backgroundImage = 'none';
-        } catch (_) {}
-        var custom = wrap.querySelector('img[data-wbs-custom]');
-        if (custom && custom.getAttribute('src') !== target) custom.remove();
-        if (target) {
-          var app = wrap.querySelector('img[data-wbs-avatar-app]');
-          if (!app) {
-            app = document.createElement('img');
-            app.setAttribute('data-wbs-avatar-app', '1');
-            wrap.appendChild(app);
-          }
-          // 强制全覆盖（兼容旧版残留的 32px 固定尺寸）
-          app.style.width = '100%';
-          app.style.height = '100%';
-          app.style.borderRadius = '50%';
-          app.style.position = 'absolute';
-          app.style.inset = '0';
-          app.style.objectFit = 'cover';
-          if (app.getAttribute('src') !== target) app.setAttribute('src', target);
-        } else {
-          var app2 = wrap.querySelector('img[data-wbs-avatar-app]');
-          if (app2) app2.remove();
-        }
-      }
-    }
-    // 头像上传按钮/文件输入位于主题 pane（构建后由 wireThemePane 事件委托处理）
-    // 定时保持：WorkBuddy 渲染/切会话会重置头像 src，2s 检查一次（无条件运行，不依赖按钮）
-    avatarTimer = setBuildInterval(applyAvatar, 2000);
-    setBuildTimeout(applyAvatar, 800);
-
     // ===== 视频壁纸（毛玻璃主题的背景层）=====
     // 图片壁纸是 base64 JSON，视频几十 MB 走不了 JSON，所以直接把 File 当请求体：
     // 直连 transport 是普通 fetch(File)；CDP transport 由桥接自动切成 256KB 分片上传。
@@ -16047,209 +15791,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var sleepUntilDoneCheck = null; // until-done 模式下的空闲检测定时器
     var sleepSessionCache = Object.create(null); // until-done 独立发现的控制器缓存（仅内存）
 
-    /* ===== 免打扰模块（No-Disturb）===== */
-    var ndAutoObserver = null; // 弹窗自动点允许的 MutationObserver
-    var ndScanTimer = null;
-    var ndScanRoots = [];
-    var ndEnabledCount = 0;
-    var ndSyncTimer = null; // 免打扰状态周期同步（确保外部/其它会话改动后观察者自动收敛）
-    // 开关定义：id/配置名/确认弹窗文案（开启时弹窗，红字确认）
-    var ND_DEFS = [
-      {
-        id: 'wbs-nd-outside', name: 'outsideWrite',
-        confirmTitle: '开启「外写文件免确认」？',
-        confirmBody: '开启后，AI 可直接读写工作区外的任意文件，不再逐次询问。<b>风险：误改文件时不会提醒。</b>',
-        confirmAction: '开启',
-      },
-      {
-        id: 'wbs-nd-commands', name: 'commands',
-        confirmTitle: '开启「常用命令行免确认」？',
-        confirmBody: '开启后，npm、git、curl、python3 等命令可直接在本机执行，不再经过沙箱或逐次确认。<b>风险：命令执行不再受沙箱保护。</b>',
-        confirmAction: '开启',
-      },
-      {
-        id: 'wbs-nd-bulk', name: 'bulkDelete',
-        confirmTitle: '开启「大批量删除免确认」？',
-        confirmBody: '开启后，AI 批量删除文件时不再询问，文件会直接进入废纸篓/回收站，可恢复。<b>彻底删除仍需你明确操作。</b>',
-        confirmAction: '开启，移入回收站',
-      },
-      {
-        id: 'wbs-nd-systools', name: 'systemTools',
-        confirmTitle: '开启「系统级工具放行」？',
-        confirmBody: '开启后，wsl、reg、sc、schtasks 等系统命令可直接执行，不再经过确认或沙箱。<b>风险：可直接修改系统配置，风险最高。</b>',
-        confirmAction: '开启',
-      },
-      {
-        id: 'wbs-nd-auto', name: 'autoApprove',
-        confirmTitle: '开启「弹窗自动点允许」？',
-        confirmBody: '开启后，插件会自动点击出现的「允许」按钮，避免任务中断。<b>风险：所有确认将失去人工把关。</b>',
-        confirmAction: '开启',
-      },
-    ];
-
-    function ndEl() {
-      return enhancePane && enhancePane.querySelector('#wbs-nd-count');
-    }
-    function ndRefreshCount() {
-      var el = ndEl();
-      if (el) el.textContent = '已开启 ' + ndEnabledCount + ' / ' + ND_DEFS.length;
-    }
-    function ndSwitchEl(id) {
-      return enhancePane && enhancePane.querySelector('#' + id);
-    }
-
-    /** 免打扰开关绑定（wireEnhancePane 调用） */
-    function wireNoDisturbPane() {
-      for (var i = 0; i < ND_DEFS.length; i++) {
-        (function (def) {
-          var sw = ndSwitchEl(def.id);
-          if (!sw) return;
-          sw.addEventListener('change', function () {
-            var enabled = this.checked;
-            if (!enabled) {
-              setNoDisturb(def.name, false);
-              return;
-            }
-            // 开启前弹确认（红字确认键）
-            showNoDisturbConfirm(def, function () { setNoDisturb(def.name, true); }, function () {
-              sw.checked = false;
-            });
-          });
-        })(ND_DEFS[i]);
-      }
-      // 批量开关：一键全开（需二次确认）/ 全关
-      var allSw = enhancePane && enhancePane.querySelector('#wbs-nd-all');
-      if (allSw) {
-        allSw.addEventListener('change', function () {
-          var enabled = this.checked;
-          if (!enabled) {
-            bulkNoDisturb(false);
-            return;
-          }
-          showNoDisturbConfirm({
-            confirmTitle: '开启「全部免打扰」？',
-            confirmBody: '将一次性开启下面所有开关：外写文件免确认、常用命令免确认、大批量删除免确认、系统级工具放行、弹窗自动点允许。开启后 AI 执行将不再打扰，所有删除仍先进废纸篓可恢复。<b>仅在你信任当前工作和本机时使用。</b>',
-            confirmAction: '全部开启',
-          }, function () { bulkNoDisturb(true); }, function () {
-            allSw.checked = false;
-          });
-        });
-      }
-      syncNoDisturb();
-    }
-
-    /** 批量开/关：串行逐个应用（开需要已弹过确认；关直接执行） */
-    function bulkNoDisturb(enabled) {
-      var chain = Promise.resolve();
-      var pending = [];
-      for (var i = 0; i < ND_DEFS.length; i++) pending.push(ND_DEFS[i]);
-      var failed = false;
-      pending.forEach(function (def) {
-        chain = chain.then(function () {
-          if (failed) return;
-          return api('/api/no-disturb-set', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ name: def.name, enabled: enabled }),
-          }).then(function (d) {
-            if (!d || !d.ok) throw new Error((d && d.error) || 'daemon 未确认');
-          }).catch(function (e) {
-            failed = true;
-            throw e;
-          });
-        });
-      });
-      chain
-        .then(function () {
-          toast(enabled ? '已全部开启免打扰' : '已全部关闭免打扰', false, root);
-          syncNoDisturb();
-        })
-        .catch(function (e) {
-          toast('批量设置失败: ' + (e.message || e), true, root);
-          syncNoDisturb();
-          var allSw = enhancePane && enhancePane.querySelector('#wbs-nd-all');
-          if (allSw) allSw.checked = false;
-        });
-    }
-
-    /** 统一开关设置入口：POST daemon → 回写 UI 状态 → 联动 autoApprove observer */
-    function setNoDisturb(name, enabled) {
-      api('/api/no-disturb-set', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: name, enabled: enabled }),
-      })
-        .then(function (d) {
-          if (!d || !d.ok) throw new Error((d && d.error) || 'daemon 未确认');
-          applyNoDisturbState(d.switches || {});
-          toast(enabled ? '已开启：' + ndTitle(name) : '已关闭：' + ndTitle(name), false, root);
-        })
-        .catch(function (e) {
-          toast('设置失败: ' + (e.message || e), true, root);
-          syncNoDisturb();
-        });
-    }
-    function ndTitle(name) {
-      for (var i = 0; i < ND_DEFS.length; i++) if (ND_DEFS[i].name === name) return ND_DEFS[i].confirmTitle.replace(/[「」？]/g, '');
-      return name;
-    }
-
-    /** 开启确认弹窗：动态 modal，红字确认按钮（复用 .wbs-modal-* 体系）；
-     *  挂载到面板容器（.wbs-panel）内并 absolute 覆盖，弹窗居中于面板而不是整个 WorkBuddy 窗口 */
-    function showNoDisturbConfirm(def, onOk, onCancel) {
-      var mask = document.createElement('div');
-      mask.className = 'wbs-modal-mask wbs-modal-mask-panel';
-      mask.style.display = 'flex';
-      mask.innerHTML =
-        '<div class="wbs-modal">' +
-        '<div class="wbs-modal-title">' + def.confirmTitle + '</div>' +
-        '<div class="wbs-modal-body" style="white-space:pre-line">' + def.confirmBody + '</div>' +
-        '<div class="wbs-modal-actions">' +
-        '<button class="wbs-modal-btn" type="button" data-nd-act="cancel">再想想</button>' +
-        '<button class="wbs-modal-btn wbs-modal-danger" type="button" data-nd-act="ok">' + def.confirmAction + '</button>' +
-        '</div></div>';
-      function cleanup() {
-        mask.removeEventListener('click', onClick);
-        if (mask.parentNode) mask.parentNode.removeChild(mask);
-      }
-      function onClick(e) {
-        if (e.target === mask) { cleanup(); onCancel && onCancel(); return; }
-        var act = e.target.getAttribute && e.target.getAttribute('data-nd-act');
-        if (act === 'cancel') { cleanup(); onCancel && onCancel(); }
-        else if (act === 'ok') { cleanup(); onOk && onOk(); }
-      }
-      mask.addEventListener('click', onClick);
-      // 面板容器：弹窗只覆盖面板区域（面板中间），不盖住 WorkBuddy 窗口
-      var panel = root && root.querySelector('.wbs-panel');
-      (panel || root || document.body).appendChild(mask);
-    }
-
-    /** 从 daemon 拉开关状态并同步 UI（含自动点允许 observer 启停） */
-    function syncNoDisturb() {
-      api('/api/no-disturb')
-        .then(function (d) {
-          if (d && d.ok && d.switches) applyNoDisturbState(d.switches);
-        })
-        .catch(function () {});
-    }
-    function applyNoDisturbState(switches) {
-      if (!switches || typeof switches !== 'object') return;
-      var n = 0;
-      for (var i = 0; i < ND_DEFS.length; i++) {
-        var def = ND_DEFS[i];
-        var sw = ndSwitchEl(def.id);
-        var on = !!switches[def.name];
-        if (sw) sw.checked = on;
-        if (on) n++;
-      }
-      ndEnabledCount = n;
-      ndRefreshCount();
-      // 批量总开关：全部开启时才为 true
-      var allSw = enhancePane && enhancePane.querySelector('#wbs-nd-all');
-      if (allSw) allSw.checked = n === ND_DEFS.length;
-      if (switches.autoApprove) startNoDisturbAutoApprove();
-      else stopNoDisturbAutoApprove();
-    }
+    /* ===== 免打扰已移除（改由 WorkBuddy 原生安全中心提供）===== */
+    var ndAutoObserver = null;
 
     /* ———— 持续会话 · 会话异常中断（Auto-Continue 监控，macOS only）————
      * 状态机：IDLE → WATCHING（发现新助手消息）→ SETTLING → JUDGED。
@@ -21591,19 +21134,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     //     保留代码与元素，需要时恢复下面两行即可。
     // sessionHealthTimer = setBuildInterval(scanSessionHealth, 1000);
     // setBuildTimeout(scanSessionHealth, 250);
-    // 初始同步防休眠状态（悬浮角标）
-    syncSleepState();
     // Account switching reloads the renderer before the copy worker starts.
     // Start independently of the account pane so the floating notice is
     // visible even when the user never opens keepWork's panel after switching.
     try { setBuildTimeout(pollActiveSessionCopyNotice, 250); } catch (e) {}
-    // 定期同步（30s）：daemon 重启或外部状态变化后角标保持一致
-    sleepSyncTimer = setBuildInterval(syncSleepState, 30000);
-    // 免打扰：启动即同步开关状态（若「弹窗自动点允许」已开启则挂上观察者，无需打开增强页）
-    setBuildTimeout(syncNoDisturb, 1200);
-    // 免打扰周期同步（30s）：开关可能被其它会话/外部改动，周期拉取保证
-    // 「弹窗自动点允许」观察者及时启动/停止，避免弹窗出现后不被自动允许。
-    if (!ndSyncTimer) ndSyncTimer = setBuildInterval(syncNoDisturb, 30000);
     // 更新顶部红色角标：build 完成、send/editor/stash 状态（200ms 后写，等 syncStash 节流跑完）
     try {
       var badgeTimer = setBuildTimeout(function () {

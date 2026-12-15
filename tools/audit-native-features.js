@@ -36,6 +36,7 @@ const NO_SAVE = process.argv.includes('--no-save');
 const OVERLAP_RULES = [
   {
     id: 'quiet-mode',
+    retired: true,
     module: '增强 · 免打扰放行',
     native: '设置 → 安全中心（AI 智能审批 / 沙箱安全 / 文件安全 / 命令安全 / 批量删除审批 / 自动备份）',
     signals: ['AI 智能审批', '沙箱安全', '命令安全', '文件安全', '批量删除审批'],
@@ -44,6 +45,7 @@ const OVERLAP_RULES = [
   },
   {
     id: 'models',
+    retired: true,
     module: '模型 · 模型清单增删改',
     native: '设置 → 模型（自定义模型 / 添加模型）',
     signals: ['自定义模型', '添加模型'],
@@ -52,6 +54,7 @@ const OVERLAP_RULES = [
   },
   {
     id: 'themes',
+    retired: true,
     module: '主题 · 主题外观 / 接管主题',
     native: '设置 → 外观（浅色 / 深色 / 跟随系统 + 主题库）',
     signals: ['全部主题', '跟随系统', '浅色', '深色'],
@@ -60,6 +63,7 @@ const OVERLAP_RULES = [
   },
   {
     id: 'sleep',
+    retired: true,
     module: '电脑 · 休眠策略',
     native: '设置 → 通用 → 权限（允许锁屏运行 / 熄屏后保持唤醒）',
     signals: ['熄屏后保持唤醒', '允许锁屏运行'],
@@ -68,6 +72,7 @@ const OVERLAP_RULES = [
   },
   {
     id: 'automation',
+    retired: true,
     module: '自动化 · 普通定时任务入口',
     native: '侧栏 → 定时任务（新建 + 任务模板）',
     signals: ['定时任务'],
@@ -76,6 +81,7 @@ const OVERLAP_RULES = [
   },
   {
     id: 'avatar',
+    retired: true,
     module: '主题 · 头像替换',
     native: '个人主页 / 账号原生头像（微信绑定）',
     signals: ['个人主页', '绑定微信', '微信'],
@@ -331,6 +337,7 @@ async function main() {
       hits,
       threshold: rule.minHits,
       detected: hits.length >= rule.minHits,
+      retired: !!rule.retired,
       advice: rule.advice,
     };
   });
@@ -393,10 +400,10 @@ async function main() {
   console.log('');
   console.log('[重叠] keepWork 模块 ↔ WorkBuddy 原生能力：');
   for (const item of overlaps) {
-    console.log(`  ${item.detected ? '!!' : 'ok'} ${item.module}`);
+    console.log(`  ${item.retired ? '[已移除]' : item.detected ? '!!' : 'ok'} ${item.module}`);
     console.log(`     原生: ${item.native}`);
     console.log(`     命中: ${item.hits.length ? item.hits.join(' / ') : '（未检测到）'} (${item.hits.length}/${item.threshold})`);
-    if (item.detected) console.log(`     建议: ${item.advice}`);
+    if (item.detected && !item.retired) console.log(`     建议: ${item.advice}`);
   }
   if (report.baselineFile && report.settingsOpened) console.log(`\n本地基线已更新: ${report.baselineFile}`);
 }
