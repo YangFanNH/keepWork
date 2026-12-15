@@ -34,6 +34,8 @@ node tools/check-version.js             # 校验版本一致
 node --experimental-sqlite tools/diagnose-account-diff.js   # 两账号差异（只读）
 node --experimental-sqlite tools/diagnose-conflicts.js      # 冲突血缘两侧（只读）
 node tools/verify-sources.js --json                         # 机器可读的不变量结果
+
+npm run audit:native                    # 宿主升级后只读审计：原生界面漂移 + 与 keepWork 功能重叠（tools/audit-native-features.js）
 ```
 
 ## 编译产物

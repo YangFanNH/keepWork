@@ -19,6 +19,7 @@
     "verify": "node tools/verify-sources.js",
     "test": "node tools/run-tests.js",
     "ci": "npm run check && npm test",
+    "audit:native": "node tools/audit-native-features.js",
     "version:bump": "node tools/bump-version.js"
   }
 }
