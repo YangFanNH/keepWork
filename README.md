@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.6.0-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.6.1-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -10,7 +10,7 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 它不替换宿主文件——启动 WorkBuddy 时打开本机回环 CDP 端口，把面板注入渲染进程，
 所有能力都收在面板的四个页签里。容器外的宿主代码一行不动，卸载即完全还原。
 
-当前版本 **2.6.0**（宿主 WorkBuddy 5.13.0 实测，5.12.x 同样支持）。
+当前版本 **2.6.1**（宿主 WorkBuddy 5.13.2 实测，5.12.3 / 5.13.0 / 5.13.1 / 5.13.2 已验证）。
 
 ---
 
@@ -27,9 +27,9 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 右侧对话栏**原生优先**——宿主自带导航栏出现时用原生的，不出现才用 keepWork 的消息索引补位，
 进会话后还会静默把只加载了最后几条的历史按页补全。
 
-**宿主版本对不上会明说**：面板的选择器与判定都是按 WorkBuddy 5.12.3 / 5.13.0 一版一版实测出来的，
+**宿主版本对不上会明说**：面板的选择器与判定都是按 WorkBuddy 5.12.3 / 5.13.0 / 5.13.1 / 5.13.2 一版一版实测出来的，
 宿主换了版本不会报错、只会「点不动 / 一直显示旧值」。所以标题左侧会常驻一枚角标——
-**精确匹配才算已验证**，`5.13.0 → 5.13.1` 这种补丁版升级照样会亮出「宿主 5.13.1 未验证」
+**精确匹配才算已验证**，`5.13.2 → 5.13.3` 这种补丁版升级照样会亮出「宿主 5.13.3 未验证」
 （措辞会说明「同属一个次版本、通常兼容，但没逐项实测」）；跨次版本措辞更重，主版本不同则标红。
 点角标跳到「关于」页看完整说明。读不到版本时不打扰——没有依据的常驻警告等于没有警告。
 

@@ -78,7 +78,7 @@ pwsh -File scripts/build-windows-native.ps1 `
 | 生成速率（TPS） | `inject.js` 的 `pollTokenRate` + `.wbs-token-rate` | 唯一数据源是 `messageStore` 里 assistant 消息的 `usage.outputTokens` 与 `content` 字数；**`outputTokens` 只在分段边界跳变（5~10s），做瞬时值必须用字符增量**，别改成直接差分；均速分母用 `extra.executorStartedAt`；字/token 系数由已完成消息自动校准；改完跑 `test-token-rate`，实测探针 `tools/probe-token-fields.js` |
 | 账号/凭据 | `lib.js` + `profiles.js` | 版本化布局、ACL、lineage 互斥；**凭据路径跟随官方迁移**（5.13.0 起 `~/.workbuddy/auth/`，`resolveAuthFile` 按 `lastRefreshTime` 选真在用的那份） |
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
-| 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处，**精确匹配才算已验证**（补丁版 5.13.1 也要提示）；读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
+| 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处，**精确匹配才算已验证**（补丁版 5.13.3 也要提示）；读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
 | 自动检查更新 / 一键自动安装 | `daemon.js` 的更新区段 + `update-assets.js`（资产分流）+ `apply-update.ps1/sh/vbs` | 更新源是 `UPDATE_REPO` 指向的本仓库 Releases（面板打开即 `force=1` 检查）。**替换前必须先结束安装目录里的 `keepWork.exe`**：它常驻前台并锁着自身（`main.go` 的 `cmd.Run` 阻塞），不结束则便携版 Move 不了目录、Setup 覆盖不了 exe；且顺序必须「启动器 → watchdog/daemon → WorkBuddy」，反过来启动器会先弹「启动失败」。Setup 静默安装**必须带 `/DIR`**，Inno 的 `DefaultDirName` 是 `%LOCALAPPDATA%\Programs`，否则另装一份。便携版只能拿 `-Portable-` ZIP、安装版只能拿 `Setup.exe`（串包会重复安装或绕开回滚）。改完跑 `test-update-assets` |
 | 上传 GitHub / 打发布标签 | `push-to-github.bat` + `tools/scrub-history*.js/sh` | **bat 必须 GBK + CRLF**，存 UTF-8 会把 `echo` 的命令名切掉；隐私要查两遍（工作树 + 历史），见下方「发布」 |
 

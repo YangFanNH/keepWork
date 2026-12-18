@@ -1,7 +1,7 @@
 'use strict';
 // 宿主版本兼容判定：面板常驻角标的依据。
 //
-// 回归背景：面板的 DOM 与 aria-label 断言是按 5.12.3 / 5.13.0 实测的，宿主动了次版本
+// 回归背景：面板的 DOM 与 aria-label 断言是按 5.12.3 / 5.13.0 / 5.13.1 / 5.13.2 实测的，宿主动了次版本
 // 就会静默失效（不报错、只是点不动）。角标必须只在「确实对不上」时出现，
 // 读不到版本时宁可安静——否则一个天天亮着的警告等于没有警告。
 
@@ -30,10 +30,12 @@ console.log('场景 2：只有精确匹配才算已验证');
   }
   check('4 段写法也精确命中（5.13.0.0）', classifyHostVersion('5.13.0.0').level === 'ok');
   // 回归：2026-12-11 升到 5.13.1 时用「同 minor 放行」把它判成 ok，面板一声不吭；
-  // 2026-12-12 系统性实测后才把它加入 TESTED，下一个补丁版仍不得自动放行
+  // 2026-12-12 系统性实测后把它加入 TESTED，下一个补丁版仍不得自动放行。
+  // 5.13.2 已于 2026-12-18 系统性实测并纳入清单，回归改由 5.13.3 承接。
   check('5.13.1 实测后纳入清单 → ok', classifyHostVersion('5.13.1').level === 'ok', classifyHostVersion('5.13.1').level);
-  check('补丁版不自动放行（5.13.2 → untested）', classifyHostVersion('5.13.2').level === 'untested', classifyHostVersion('5.13.2').level);
-  check('5.13.2 标记为同 minor（措辞更温和）', classifyHostVersion('5.13.2').sameMinor === true);
+  check('5.13.2 实测后纳入清单 → ok', classifyHostVersion('5.13.2').level === 'ok', classifyHostVersion('5.13.2').level);
+  check('补丁版不自动放行（5.13.3 → untested）', classifyHostVersion('5.13.3').level === 'untested', classifyHostVersion('5.13.3').level);
+  check('5.13.3 标记为同 minor（措辞更温和）', classifyHostVersion('5.13.3').sameMinor === true);
 }
 
 console.log('场景 3：对不上时给 level');
@@ -54,13 +56,13 @@ console.log('场景 4：措辞');
   check('精简措辞不再逐条罗列功能', !/右侧对话栏|会话跳转|消息导航/.test(zhUntested.title), zhUntested.title);
   check('未验证的提示回显实测版本', zhUntested.title.includes(TESTED_HOST_VERSIONS.join(' / ')));
 
-  const zhPatch = describeHostCompat(classifyHostVersion('5.13.2'), 'zh');
-  check('补丁版角标同样带版本号', zhPatch.label === '宿主 5.13.2 未验证', zhPatch.label);
+  const zhPatch = describeHostCompat(classifyHostVersion('5.13.3'), 'zh');
+  check('补丁版角标同样带版本号', zhPatch.label === '宿主 5.13.3 未验证', zhPatch.label);
   check('补丁版说明「同属一个次版本、通常兼容」', /同属一个次版本/.test(zhPatch.title) && /通常兼容/.test(zhPatch.title));
   check('补丁版仍说明没逐项验证', /未逐项验证/.test(zhPatch.title));
   check('跨次版本说「另一个次版本」', /另一个次版本/.test(zhUntested.title));
 
-  const enPatch = describeHostCompat(classifyHostVersion('5.13.2'), 'en');
+  const enPatch = describeHostCompat(classifyHostVersion('5.13.3'), 'en');
   check('英文补丁版措辞不含中文', !/[\u4e00-\u9fff]/.test(enPatch.label + enPatch.title), enPatch.label);
   check('英文补丁版说明 shares a minor line', /shares a minor line/.test(enPatch.title));
 
@@ -69,6 +71,7 @@ console.log('场景 4：措辞');
 
   check('ok 不出角标（5.13.0）', describeHostCompat(classifyHostVersion('5.13.0'), 'zh').label === '');
   check('5.13.1 实测后也不出角标', describeHostCompat(classifyHostVersion('5.13.1'), 'zh').label === '');
+  check('5.13.2 实测后也不出角标', describeHostCompat(classifyHostVersion('5.13.2'), 'zh').label === '');
   check('unknown 不出角标', describeHostCompat(classifyHostVersion(''), 'zh').label === '');
   check('null 入参不抛错', describeHostCompat(null, 'zh').label === '');
 }
