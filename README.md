@@ -3,7 +3,7 @@
 [![version](https://img.shields.io/badge/version-2.6.2-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
-[![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
+[![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)](#环境要求)
 [![CI](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml/badge.svg)](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml)
 [![Pages](https://github.com/YangFanNH/keepWork/actions/workflows/pages.yml/badge.svg)](https://yangfannh.github.io/keepWork/)
 
@@ -60,7 +60,7 @@ WorkBuddy 启动
 
 | 项 | 要求 |
 |----|------|
-| 操作系统 | Windows 10/11 x64、macOS 11+、Linux（x64） |
+| 操作系统 | Windows 10/11 x64、Linux（x64）。macOS 构建脚本存在但**暂无发行产物**，需自行编译 |
 | 宿主 | WorkBuddy 5.12.x 起（本仓库以 5.12.3 为基线，5.13.0 的版本化进程与凭据布局已适配） |
 | Node.js | ≥ 22.5（`node:sqlite` 需要） |
 | 权限 | Windows 下需要能写 `%APPDATA%\keepWork`；提权场景由启动器处理 |

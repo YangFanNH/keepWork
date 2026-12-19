@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>keepWork — Several WorkBuddy accounts, one history</title>
-<meta name="description" content="A third-party enhancement panel for the WorkBuddy desktop app: multiple accounts side by side, two-way session sync across accounts. No changes to the official install, zero telemetry, MIT licensed.">
+<title>keepWork — WorkBuddy multi-account switcher (open source)</title>
+<meta name="description" content="A third-party panel for the WorkBuddy desktop app: multiple accounts side by side and two-way session sync. No repackaging, zero telemetry, MIT.">
 <meta name="author" content="YangFanNH">
 <meta name="theme-color" content="#0b1220">
 <link rel="canonical" href="https://yangfannh.github.io/keepWork/en/">
@@ -21,16 +21,128 @@
 <meta property="og:site_name" content="keepWork">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="zh_CN">
-<meta property="og:title" content="keepWork — Several WorkBuddy accounts, one history">
-<meta property="og:description" content="Multiple accounts side by side, two-way session sync across accounts. No changes to the official install, zero telemetry.">
+<meta property="og:title" content="keepWork — WorkBuddy multi-account switcher">
+<meta property="og:description" content="Multiple accounts side by side, two-way session sync. No repackaging, zero telemetry.">
 <meta property="og:url" content="https://yangfannh.github.io/keepWork/en/">
 <meta property="og:image" content="https://yangfannh.github.io/keepWork/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="keepWork — Several WorkBuddy accounts, one history">
+<meta name="twitter:title" content="keepWork — WorkBuddy multi-account switcher">
 <meta name="twitter:description" content="Multiple accounts · two-way session sync · no repackaging · zero telemetry">
 <meta name="twitter:image" content="https://yangfannh.github.io/keepWork/assets/og.png">
+
+<!-- Structured data: tells search engines keepWork is software, not a plain page.
+     offers.price is 0 because it is MIT-licensed and free; omitting it drops the
+     "free" filter dimension in search results. -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "keepWork",
+      "alternateName": ["WorkDaddy", "WorkBuddy multi-account switcher"],
+      "applicationCategory": "DeveloperApplication",
+      "applicationSubCategory": "WorkBuddy enhancement tool",
+      "operatingSystem": "Windows 10, Windows 11, Linux",
+      "description": "A third-party panel for the WorkBuddy desktop app: switch between accounts without signing in again, two-way session sync across accounts, usage dashboard, automatic resume of interrupted runs. No changes to the official install, zero telemetry.",
+      "url": "https://yangfannh.github.io/keepWork/en/",
+      "downloadUrl": "https://github.com/YangFanNH/keepWork/releases/latest",
+      "softwareVersion": "2.6.2",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "inLanguage": ["en", "zh-CN"],
+      "author": {
+        "@type": "Person",
+        "name": "YangFanNH",
+        "url": "https://github.com/YangFanNH"
+      },
+      "codeRepository": "https://github.com/YangFanNH/keepWork",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "featureList": [
+        "Switch accounts without signing in again",
+        "Two-way session sync across accounts",
+        "Per-account quota card",
+        "Automatic resume of interrupted runs",
+        "Staged prompts and snippets",
+        "Host version compatibility badge"
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "name": "keepWork",
+      "url": "https://yangfannh.github.io/keepWork/en/",
+      "inLanguage": "en"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Will using keepWork get my WorkBuddy account banned or break the terms?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "keepWork does not bypass official billing or collect extra quota. Each account's check-in and quota requests use that account's own credentials, the same thing you would do by hand in the official client. Whether multiple accounts are appropriate for your service is your call; this tool is not affiliated with WorkBuddy."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does keepWork uninstall cleanly?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The official installation is never modified, so removing keepWork's own files is the end of it. uninstall-keepwork.cmd in the repository root stops the background services and removes shortcuts and the Programs entry; add -RemoveData to delete the data directory as well."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does keepWork modify WorkBuddy's files or require repackaging?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. keepWork adds a loopback debugging port argument when it starts the host, then injects the panel through that port. Host files stay untouched and nothing is re-signed. Official updates overwrite the host normally and it keeps working."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can cross-account session sync scramble my conversations?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Sync compares three-way (base / ours / theirs) and normalizes fake differences such as timestamps, embedded session ids, lock files and slash direction. When both sides genuinely changed, nothing is overwritten silently: the conflict is pinned so you can compare and keep one side, merge, or keep both."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which operating systems and WorkBuddy versions does keepWork support?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Windows 10/11 x64 (installer or portable) and Linux x64 .deb; there is no macOS build yet. It tracks the latest WorkBuddy release, and a host version mismatch raises a badge in the panel."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does keepWork keep working after a WorkBuddy update?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Official updates overwrite the host normally and keepWork keeps working. If a new host version breaks the panel controls, a compatibility badge appears beside the panel title showing the current host version."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does keepWork upload my data?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. There is no account server, no analytics, no crash reporting and no install statistics; credentials move only between the local filesystem and memory, and logs stay on disk with secrets redacted."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
 </head>
 <body>
 
@@ -64,9 +176,9 @@
   <div class="kw-wrap kw-hero-grid">
     <div>
       <p class="kw-eyebrow">v2.6.2 · MIT · unofficial</p>
-      <h1 class="kw-h1">Several WorkBuddy accounts,<br><em>one history</em></h1>
+      <h1 class="kw-h1">Switch accounts<br><em>without signing in again</em></h1>
       <p class="kw-lead">
-        Accounts live side by side and switch in one click, each with its own quota.
+        Switch between WorkBuddy accounts in one click, each with its own quota.
         Sessions sync both ways, groups and deletions included.
       </p>
       <div class="kw-cta-row">
@@ -220,19 +332,46 @@
       <h2 class="kw-h2">Before you install</h2>
     </div>
 
-    <div class="kw-meta">
+    <div class="kw-faq-grid">
       <div>
         <h3>Is this against the terms?</h3>
-        <p class="kw-sub" style="margin-top:0;font-size:14.5px;">
+        <p>
           No billing is bypassed: each account uses its own credentials, the same as doing it by hand.
           Whether multiple accounts suit your service is up to you.
         </p>
       </div>
       <div>
         <h3>Does it uninstall cleanly?</h3>
-        <p class="kw-sub" style="margin-top:0;font-size:14.5px;">
+        <p>
           Official files are never modified, so removing keepWork's own files is the end of it.
           The repo ships <code>uninstall-keepwork.cmd</code>.
+        </p>
+      </div>
+      <div>
+        <h3>Does it touch official files?</h3>
+        <p>
+          No. It adds one loopback debugging port argument at launch and injects the panel through it.
+          No repackaging, no re-signing.
+        </p>
+      </div>
+      <div>
+        <h3>Will switching accounts lose sessions?</h3>
+        <p>
+          Nothing is overwritten silently. When both sides changed, the conflict is pinned so you can
+          keep one, merge, or keep both.
+        </p>
+      </div>
+      <div>
+        <h3>Does it survive a WorkBuddy update?</h3>
+        <p>
+          Official updates overwrite the host normally and keepWork keeps working. If a new host version
+          breaks the panel, a badge appears beside the title.
+        </p>
+      </div>
+      <div>
+        <h3>Where does my data go?</h3>
+        <p>
+          Nowhere. No account server, no analytics; credentials only move between local files and memory.
         </p>
       </div>
     </div>

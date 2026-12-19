@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>keepWork — 多开 WorkBuddy，共用一份会话</title>
-<meta name="description" content="WorkBuddy 桌面端的第三方增强面板：多账号并存与一键切换、会话跨账号双向同步。不改官方安装包，零遥测，MIT 开源。">
+<title>keepWork — WorkBuddy 多账号切换与增强面板（开源）</title>
+<meta name="description" content="WorkBuddy 桌面端的第三方增强面板：多账号一键切换、会话跨账号双向同步、额度看板。不改官方安装包，零遥测，MIT 开源。">
 <meta name="author" content="YangFanNH">
 <meta name="theme-color" content="#0b1220">
 <link rel="canonical" href="https://yangfannh.github.io/keepWork/">
@@ -21,16 +21,128 @@
 <meta property="og:site_name" content="keepWork">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
-<meta property="og:title" content="keepWork — 多开 WorkBuddy，共用一份会话">
-<meta property="og:description" content="多账号并存与一键切换、会话跨账号双向同步。不改官方安装包，零遥测。">
+<meta property="og:title" content="keepWork — WorkBuddy 多账号切换与增强面板">
+<meta property="og:description" content="多账号一键切换、会话跨账号双向同步。不改官方安装包，零遥测。">
 <meta property="og:url" content="https://yangfannh.github.io/keepWork/">
 <meta property="og:image" content="https://yangfannh.github.io/keepWork/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="keepWork — 多开 WorkBuddy，共用一份会话">
+<meta name="twitter:title" content="keepWork — WorkBuddy 多账号切换与增强面板">
 <meta name="twitter:description" content="多账号并存 · 会话双向同步 · 不改官方安装包 · 零遥测">
 <meta name="twitter:image" content="https://yangfannh.github.io/keepWork/assets/og.png">
+
+<!-- 结构化数据：让搜索引擎把 keepWork 理解成「一个软件」，而不是一个普通网页。
+     SoftwareApplication + OperatingSystem 是最贴合的 schema.org 类型；
+     offers 里写 0 元，因为它是 MIT 免费软件，不写会漏掉「免费」这个筛选维度。 -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "keepWork",
+      "alternateName": ["WorkDaddy", "WorkBuddy 多账号切换工具"],
+      "applicationCategory": "DeveloperApplication",
+      "applicationSubCategory": "WorkBuddy 增强工具",
+      "operatingSystem": "Windows 10, Windows 11, Linux",
+      "description": "WorkBuddy 桌面端的第三方增强面板：多账号一键切换（不用重新登录）、会话跨账号双向同步、额度看板、异常中断自动续跑。不改官方安装包，零遥测。",
+      "url": "https://yangfannh.github.io/keepWork/",
+      "downloadUrl": "https://github.com/YangFanNH/keepWork/releases/latest",
+      "softwareVersion": "2.6.2",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "inLanguage": ["zh-CN", "en"],
+      "author": {
+        "@type": "Person",
+        "name": "YangFanNH",
+        "url": "https://github.com/YangFanNH"
+      },
+      "codeRepository": "https://github.com/YangFanNH/keepWork",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "CNY"
+      },
+      "featureList": [
+        "多账号一键切换（不用重新登录）",
+        "会话跨账号双向同步",
+        "每账号独立额度卡片",
+        "异常中断自动续跑",
+        "提示词暂存与快捷短语",
+        "宿主版本兼容角标"
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "name": "keepWork",
+      "url": "https://yangfannh.github.io/keepWork/",
+      "inLanguage": "zh-CN"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "keepWork 会导致 WorkBuddy 封号或违反条款吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "keepWork 不绕过官方计费，也不会替你多领额度：每个账号的签到与额度请求都用该账号自己的凭据，和你手动在官方客户端里操作是同一件事。是否符合你所使用服务的条款，需要你自己确认——本工具与 WorkBuddy 官方无关。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "keepWork 卸载干净吗？会不会残留改过的东西？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "官方安装文件从头到尾没有被修改，删掉 keepWork 自己的文件就结束了。仓库根目录的 uninstall-keepwork.cmd 会停掉后台服务、删除快捷方式与程序条目，加 -RemoveData 连数据目录一起删。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "keepWork 需要改动 WorkBuddy 的文件或重新打包吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不需要。keepWork 在启动宿主时加上本机回环的调试端口参数，通过该端口把面板注入渲染进程，宿主文件本身一行不动，也不需要重签名。官方更新会正常覆盖宿主，装完继续用。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "多个账号的会话同步会不会把内容搞乱？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "同步按三向基线比较（base / ours / theirs），时间戳、内嵌会话 id、锁文件、路径正反斜杠等假差异会先归一化。真的两边都改过时不会静默覆盖，面板会把冲突置顶，让你逐条对比后选择保留哪一边、融合，还是都保留。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "keepWork 支持哪些操作系统和 WorkBuddy 版本？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "支持 Windows 10/11 x64（安装版或便携版）与 Linux x64 .deb；macOS 暂无构建产物。WorkBuddy 跟随官方最新版适配，宿主版本对不上时面板会显示角标提示。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "WorkBuddy 更新后 keepWork 还能用吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "官方更新会正常覆盖宿主，装完继续用。若宿主换了版本导致面板点不动，面板标题旁会亮出兼容角标提示当前宿主版本，点进去可看到说明。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "keepWork 会上传我的数据吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不会。没有任何账号服务器，没有埋点、错误上报与安装统计；账号凭据只在本机文件系统与内存中流转，日志只落本地磁盘且已脱敏。"
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
 </head>
 <body>
 
@@ -64,9 +176,9 @@
   <div class="kw-wrap kw-hero-grid">
     <div>
       <p class="kw-eyebrow">v2.6.2 · MIT · 非官方</p>
-      <h1 class="kw-h1">多开 WorkBuddy，<br><em>共用一份会话</em></h1>
+      <h1 class="kw-h1">多账号切换不重登，<br><em>会话共用一份</em></h1>
       <p class="kw-lead">
-        两个账号并存，一键切换，额度各算各的。会话双向同步，分组、归档、未读、删除一起走。
+        WorkBuddy 多账号一键切换，额度各算各的。会话双向同步，分组、归档、未读、删除一起走。
       </p>
       <div class="kw-cta-row">
         <a class="kw-btn kw-btn-primary" href="https://github.com/YangFanNH/keepWork/releases/latest" rel="noopener">
@@ -218,17 +330,41 @@
       <h2 class="kw-h2">装之前</h2>
     </div>
 
-    <div class="kw-meta">
+    <div class="kw-faq-grid">
       <div>
         <h3>会不会封号？</h3>
-        <p class="kw-sub" style="margin-top:0;font-size:14.5px;">
+        <p>
           不绕过计费，每个账号用自己的凭据，和你手动操作是同一件事。是否符合你所使用服务的条款，需要你自己确认。
         </p>
       </div>
       <div>
         <h3>卸载干净吗？</h3>
-        <p class="kw-sub" style="margin-top:0;font-size:14.5px;">
+        <p>
           官方文件从未修改，删掉 keepWork 自己的文件就结束。仓库提供 <code>uninstall-keepwork.cmd</code>。
+        </p>
+      </div>
+      <div>
+        <h3>会改动官方文件吗？</h3>
+        <p>
+          不会。只在启动时加一个本机回环调试端口参数，通过它把面板注入渲染进程，不需要重新打包或签名。
+        </p>
+      </div>
+      <div>
+        <h3>账号切换会不会丢会话？</h3>
+        <p>
+          不会静默覆盖。两边都改过时会把冲突置顶，让你逐条对比后选保留哪边、融合，还是都保留。
+        </p>
+      </div>
+      <div>
+        <h3>WorkBuddy 更新后还能用吗？</h3>
+        <p>
+          官方更新会正常覆盖宿主，装完继续用。若宿主换了版本导致面板点不动，标题旁会亮出角标提示。
+        </p>
+      </div>
+      <div>
+        <h3>数据会传到哪儿？</h3>
+        <p>
+          不出本机。没有账号服务器，没有埋点，凭据只在本机文件与内存里流转。
         </p>
       </div>
     </div>

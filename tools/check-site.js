@@ -132,6 +132,32 @@ function main() {
   }
   if (!failures.length) ok('页脚合规声明齐全（非官方 + 许可）');
 
+  // 6b) 结构化数据：JSON-LD 必须能被 JSON.parse 解析，且关键字段齐全。
+  //     语法错的 JSON-LD 不会让页面报错，只会静默失去富媒体结果——最难发现的一类问题。
+  for (const rel of pages) {
+    const html = read(rel);
+    const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+    if (!blocks.length) { bad(`${rel} 缺少 JSON-LD 结构化数据`); continue; }
+    for (const block of blocks) {
+      let data;
+      try {
+        data = JSON.parse(block[1]);
+      } catch (err) {
+        bad(`${rel} 的 JSON-LD 不是合法 JSON：${err.message}`);
+        continue;
+      }
+      const flat = JSON.stringify(data);
+      const need = ['SoftwareApplication', 'FAQPage', 'codeRepository', 'downloadUrl', 'softwareVersion'];
+      const missing = need.filter((key) => !flat.includes(key));
+      if (missing.length) bad(`${rel} 的结构化数据缺少：${missing.join(', ')}`);
+      else ok(`${rel} JSON-LD 合法且含 ${need.length} 个关键字段`);
+
+      // softwareVersion 必须与页面可见版本号一致，否则富媒体会展示错误版本
+      const ver = /"softwareVersion":\s*"([^"]+)"/.exec(flat);
+      if (ver && ver[1] !== version) bad(`${rel} 结构化数据版本 ${ver[1]} 与 DAEMON_VERSION ${version} 不一致`);
+    }
+  }
+
   // 7) 页面不加载任何站外资源（零统计、零外部字体）。
   //    只看「会真的发起请求」的标签：script/link(stylesheet、preload、icon)/img/iframe。
   //    canonical 与 alternate 是给爬虫看的声明，不产生请求；og:image 同理。
@@ -144,6 +170,8 @@ function main() {
       const name = tag[1].toLowerCase();
       const attrs = tag[2];
       if (name === 'link' && /rel="(?:canonical|alternate)"/i.test(attrs)) continue;
+      // JSON-LD 是数据不是资源，不发起请求
+      if (name === 'script' && /type="application\/ld\+json"/i.test(attrs)) continue;
       const urlMatch = /(?:src|href)="(https?:\/\/[^"]+)"/i.exec(attrs);
       if (!urlMatch) continue;
       offenders.push(urlMatch[1]);

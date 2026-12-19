@@ -396,6 +396,28 @@ h2.kw-h2 {
   gap: 72px;
 }
 
+/* FAQ 有 6 条：两列三行，行距小一点，否则中间空得很难看。
+   与 .kw-meta 的 72px 列间距区别开来——FAQ 是并列的独立问答，不需要那么大的呼吸感。 */
+.kw-faq-grid {
+  margin: 56px 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 40px 72px;
+}
+
+.kw-faq-grid h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.kw-faq-grid p {
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+
 .kw-meta h3 {
   margin: 0 0 16px;
   font-size: 15px;
