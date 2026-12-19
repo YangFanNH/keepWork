@@ -165,8 +165,10 @@
     <nav class="kw-nav-links" aria-label="页面导航">
       <a href="#features">功能</a>
       <a href="#shots">界面</a>
+      <a href="#how">原理</a>
       <a href="#trust">安全</a>
       <a href="#compat">环境</a>
+      <a href="#faq">问题</a>
     </nav>
     <div class="kw-nav-right">
       <a href="./en/index.html" hreflang="en" lang="en">EN</a>
@@ -222,6 +224,33 @@
 <section class="kw-section" id="features">
   <div class="kw-wrap">
     <div class="kw-head">
+      <p class="kw-kicker">这是什么</p>
+      <h2 class="kw-h2">官方一次只能登一个号</h2>
+      <p class="kw-sub">
+        想用第二个号，得登出、扫码、再等它把会话重新拉一遍；两个账号的会话各是各的，换个号就找不到了。
+        keepWork 补上这一块——一个注入在宿主渲染进程里的面板，<b>不改官方安装包一行代码</b>。
+      </p>
+    </div>
+
+    <table class="kw-table">
+      <thead>
+        <tr><th scope="col">你原本要做的</th><th scope="col">现在</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>换账号要登出、扫码、等重载</td><td>一键切换，token 不过期，随时切回</td></tr>
+        <tr><td>两个账号的会话各是各的</td><td>跨账号双向同步，分组 / 归档 / 未读 / 删除一起走</td></tr>
+        <tr><td>想知道今天用掉多少，逐个账号翻</td><td>每账号一张额度卡片，积分双曲线与每日趋势</td></tr>
+        <tr><td>生成中断了只能自己重发</td><td>异常中断自动续跑</td></tr>
+        <tr><td>宿主升级后点不动，不知道为什么</td><td>标题旁常驻版本角标，对不上直接说</td></tr>
+      </tbody>
+    </table>
+
+    <p class="kw-sub" style="margin-top:28px;">
+      <b>它不做什么：</b>不提供「多开」（同时开两个窗口）。WorkBuddy 是单实例的，同一次安装只能跑一个窗口；
+      并行两份需要各自独立的数据目录，属于另一类做法，keepWork 不做这件事。它解决的是<b>切换成本</b>，不是并行。
+    </p>
+
+    <div class="kw-head" style="margin-top:96px;">
       <p class="kw-kicker">功能</p>
       <h2 class="kw-h2">四个页签，都在官方没做的那部分</h2>
     </div>
@@ -229,19 +258,38 @@
     <div class="kw-features">
       <div class="kw-feature">
         <h3>账号</h3>
-        <p>多账号并存，一键切换；切换前检查会话是否空闲。</p>
+        <ul>
+          <li><b>一键切换</b>切换前检查会话是否空闲，不会打断正在生成的回答</li>
+          <li><b>独立额度卡片</b>每账号自己的配额、签到、兑换订单、企业配额</li>
+          <li><b>积分双曲线</b>「领取 / 消耗」两条曲线与每日趋势</li>
+          <li><b>假退出</b>只退回登录页，token 不失效，可随时切回</li>
+        </ul>
       </div>
       <div class="kw-feature">
         <h3>会话</h3>
-        <p>跨账号双向同步，真分叉逐条对比，不静默覆盖。</p>
+        <ul>
+          <li><b>双向同步</b>内容、标题、分组、归档、未读、删除状态一起同步</li>
+          <li><b>三种视图</b>按空间 / 按时间 / 按账号，带搜索与冲突置顶</li>
+          <li><b>真分叉处理</b>逐条对比后保留其一 / 融合 / 都保留，不静默覆盖</li>
+          <li><b>删除可恢复</b>30 天内从面板恢复</li>
+        </ul>
       </div>
       <div class="kw-feature">
         <h3>增强</h3>
-        <p>异常中断续跑、提示词暂存、用量汇总、快捷短语。</p>
+        <ul>
+          <li><b>异常中断续跑</b>检测到会话异常中断，自动让它继续</li>
+          <li><b>暂存提示词</b>暂存想法择机发送，发送后自动删除</li>
+          <li><b>用量汇总</b>会话底部显示 Token、积分与模型</li>
+          <li><b>快捷短语</b>加密导入导出与批量操作</li>
+        </ul>
       </div>
       <div class="kw-feature">
         <h3>关于</h3>
-        <p>宿主版本角标、临时文件清理、更新检查。</p>
+        <ul>
+          <li><b>兼容角标</b>宿主版本对不上就亮出来，不假装一切正常</li>
+          <li><b>临时文件清理</b>客户端占用统计与定时清理</li>
+          <li><b>语言与渲染</b>中英切换、软件渲染兼容开关</li>
+        </ul>
       </div>
     </div>
   </div>
@@ -271,7 +319,32 @@
              alt="关于页显示版本号 v2.6.2、语言切换与客户端临时文件清理">
         <figcaption>关于 · 版本与兼容</figcaption>
       </figure>
+      <figure class="kw-shot">
+        <img src="./assets/shots/panel-accounts.webp" width="1920" height="1440" loading="lazy" decoding="async"
+             alt="账号页：多个账号并列，各自显示有效期与剩余额度">
+        <figcaption>账号 · 额度各算各的</figcaption>
+      </figure>
     </div>
+  </div>
+</section>
+
+<section class="kw-section" id="how">
+  <div class="kw-wrap">
+    <div class="kw-head">
+      <p class="kw-kicker">工作原理</p>
+      <h2 class="kw-h2">开一个本机端口，把面板注入进去</h2>
+      <p class="kw-sub">
+        启动宿主时加两个启动参数——本机回环调试端口与来源白名单——daemon 通过它连上渲染进程、
+        读会话库、注入面板。宿主文件一行未改，也不需要重签名。
+      </p>
+    </div>
+
+<pre class="kw-code">WorkBuddy 启动
+  └─ keepWork 注入参数：--remote-debugging-port=&lt;loopback&gt; --remote-allow-origins=...
+       └─ daemon.js 连接 CDP
+            ├─ 读取宿主渲染进程的账号凭据、会话库
+            ├─ 注入 inject.js（面板 UI）
+            └─ 只监听 127.0.0.1，供面板调用 /api/*</pre>
   </div>
 </section>
 
@@ -328,6 +401,20 @@
         </ul>
       </div>
     </div>
+
+    <div class="kw-head" style="margin-top:88px;">
+      <p class="kw-kicker">已知限制</p>
+      <h2 class="kw-h2">它做不到的事，也写在这里</h2>
+    </div>
+
+    <ul class="kw-limits" style="margin-top:36px;">
+      <li><b>宿主版本对不上会静默失效</b>　选择器是跟着宿主一版一版实测出来的。宿主换版本不会报错，
+        只会「点不动 / 一直显示旧值」。面板会亮角标，但真修好只能跟版本重新实测。</li>
+      <li><b>macOS 无发行产物</b>　构建脚本在，但需要本地已存在的 <code>.app</code> 壳，仓库里没有，
+        因此 CI 也构建不了。</li>
+      <li><b>自动更新已停用</b>　升级靠手动替换，不会自动帮你换版本。</li>
+      <li><b>唯一监听面是 <code>127.0.0.1</code></b>　同机其它进程可访问，视为已知前提。</li>
+    </ul>
   </div>
 </section>
 

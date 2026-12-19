@@ -165,8 +165,10 @@
     <nav class="kw-nav-links" aria-label="Page navigation">
       <a href="#features">Features</a>
       <a href="#shots">Screens</a>
+      <a href="#how">How</a>
       <a href="#trust">Trust</a>
       <a href="#compat">Requirements</a>
+      <a href="#faq">FAQ</a>
     </nav>
     <div class="kw-nav-right">
       <a href="../index.html" hreflang="zh-CN" lang="zh-CN">中文</a>
@@ -223,6 +225,36 @@
 <section class="kw-section" id="features">
   <div class="kw-wrap">
     <div class="kw-head">
+      <p class="kw-kicker">What it is</p>
+      <h2 class="kw-h2">The host allows one account at a time</h2>
+      <p class="kw-sub">
+        To use a second one you sign out, scan a code, and wait for it to reload everything;
+        each account keeps its own private history, so switching means losing sight of the other.
+        keepWork fills that gap — a panel injected into the host renderer that
+        <b>does not modify a single line of the official installation</b>.
+      </p>
+    </div>
+
+    <table class="kw-table">
+      <thead>
+        <tr><th scope="col">What you used to do</th><th scope="col">What you do now</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Sign out, scan, wait for a reload to switch</td><td>One click; the token stays valid, switch back any time</td></tr>
+        <tr><td>Two accounts, two separate histories</td><td>Two-way sync: groups, archives, unread and deletions all follow</td></tr>
+        <tr><td>Dig through each account to see today's usage</td><td>One quota card per account, with credit curves and a daily trend</td></tr>
+        <tr><td>Resend by hand when a run is interrupted</td><td>Interrupted runs resume automatically</td></tr>
+        <tr><td>Controls stop responding after an upgrade, no idea why</td><td>A version badge sits next to the title and says so plainly</td></tr>
+      </tbody>
+    </table>
+
+    <p class="kw-sub" style="margin-top:28px;">
+      <b>What it does not do:</b> it does not provide multiple windows. WorkBuddy is single-instance, so one
+      installation runs one window; running two side by side would need separate data directories, which is a
+      different approach keepWork does not take. It solves the <b>cost of switching</b>, not parallelism.
+    </p>
+
+    <div class="kw-head" style="margin-top:96px;">
       <p class="kw-kicker">Features</p>
       <h2 class="kw-h2">Four tabs, none of them duplicates the host</h2>
     </div>
@@ -230,19 +262,38 @@
     <div class="kw-features">
       <div class="kw-feature">
         <h3>Accounts</h3>
-        <p>Multiple accounts alive at once, switching in one click after an idle check.</p>
+        <ul>
+          <li><b>One-click switch</b>sessions are checked to be idle first, so a running answer is never cut short</li>
+          <li><b>Quota cards</b>each account keeps its own quota, check-in, orders and enterprise quota</li>
+          <li><b>Credit curves</b>earned and spent curves plus a daily trend</li>
+          <li><b>Fake sign-out</b>returns to the login page only; the token stays valid</li>
+        </ul>
       </div>
       <div class="kw-feature">
         <h3>Sessions</h3>
-        <p>Two-way sync across accounts. Real forks are compared, never overwritten silently.</p>
+        <ul>
+          <li><b>Two-way sync</b>content, title, group, archive, unread and deletion move together</li>
+          <li><b>Three views</b>by space, by time, by account, with search and conflicts pinned</li>
+          <li><b>Real forks</b>compare entry by entry, then keep one, merge, or keep both</li>
+          <li><b>Restorable</b>recover a deleted session from the panel for 30 days</li>
+        </ul>
       </div>
       <div class="kw-feature">
         <h3>Enhancements</h3>
-        <p>Resume interrupted runs, stage prompts, usage summary, snippets.</p>
+        <ul>
+          <li><b>Auto-resume</b>detects a broken session and continues automatically</li>
+          <li><b>Staged prompts</b>park an idea and send it later; removed after sending</li>
+          <li><b>Usage summary</b>tokens, credits and model under each conversation</li>
+          <li><b>Snippets</b>encrypted import/export and batch operations</li>
+        </ul>
       </div>
       <div class="kw-feature">
         <h3>About</h3>
-        <p>Host version badge, temp-file cleanup, update check.</p>
+        <ul>
+          <li><b>Compatibility badge</b>an untested host version is called out, not passed off as fine</li>
+          <li><b>Temp-file cleanup</b>client usage statistics and scheduled cleanup</li>
+          <li><b>Language and rendering</b>Chinese/English switch, software-rendering toggle</li>
+        </ul>
       </div>
     </div>
   </div>
@@ -272,7 +323,33 @@
              alt="About tab showing version v2.6.2, the language switch and client temp-file cleanup">
         <figcaption>About · version and compatibility</figcaption>
       </figure>
+      <figure class="kw-shot">
+        <img src="../assets/shots/panel-accounts.webp" width="1920" height="1440" loading="lazy" decoding="async"
+             alt="Accounts tab: accounts side by side, each with expiry and remaining quota">
+        <figcaption>Accounts · quota counted per account</figcaption>
+      </figure>
     </div>
+  </div>
+</section>
+
+<section class="kw-section" id="how">
+  <div class="kw-wrap">
+    <div class="kw-head">
+      <p class="kw-kicker">How it works</p>
+      <h2 class="kw-h2">Open a loopback port, inject the panel</h2>
+      <p class="kw-sub">
+        keepWork starts the host with two extra arguments — a loopback debugging port and an origin
+        allowlist — then the daemon connects over it, reads the session store and injects the panel.
+        No host file is modified and nothing is re-signed.
+      </p>
+    </div>
+
+<pre class="kw-code">WorkBuddy starts
+  └─ keepWork injects arguments: --remote-debugging-port=&lt;loopback&gt; --remote-allow-origins=...
+       └─ daemon.js connects over CDP
+            ├─ reads the host renderer's credentials and session store
+            ├─ injects inject.js (the panel UI)
+            └─ listens on 127.0.0.1 only, serving /api/* to the panel</pre>
   </div>
 </section>
 
@@ -330,6 +407,22 @@
         </ul>
       </div>
     </div>
+
+    <div class="kw-head" style="margin-top:88px;">
+      <p class="kw-kicker">Known limitations</p>
+      <h2 class="kw-h2">What it cannot do, written down too</h2>
+    </div>
+
+    <ul class="kw-limits" style="margin-top:36px;">
+      <li><b>A mismatched host version fails silently</b>　selectors are worked out version by version against a real host.
+        A new host version does not raise an error; controls simply stop responding or keep showing stale values.
+        The panel raises a badge, but a real fix means re-testing against that version.</li>
+      <li><b>No macOS artifact</b>　the build script is there, but it needs a local <code>.app</code> shell that is not in
+        the repository, so CI cannot build it either.</li>
+      <li><b>Auto-update is disabled</b>　upgrades are manual; it will not swap versions for you.</li>
+      <li><b>The only listening surface is <code>127.0.0.1</code></b>　other processes on the same machine can reach it;
+        treat that as a known premise.</li>
+    </ul>
   </div>
 </section>
 

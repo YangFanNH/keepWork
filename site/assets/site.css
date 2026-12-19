@@ -156,6 +156,12 @@ h1.kw-h1 em {
   color: var(--accent);
 }
 
+/* 英文标题比中文长，同一档字号会折成三行。按语言微调，中文保持原样。 */
+html[lang="en"] h1.kw-h1 {
+  font-size: clamp(30px, 3.4vw, 40px);
+  letter-spacing: -0.03em;
+}
+
 .kw-lead {
   margin: 24px 0 0;
   font-size: 17px;
@@ -311,6 +317,113 @@ h2.kw-h2 {
   margin: 7px 0 0;
   font-size: 14.5px;
   color: var(--ink-2);
+}
+
+/* 功能要点：与 README 同构——粗体词 + 说明，靠行距分隔而不是卡片 */
+.kw-feature ul {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 7px;
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+
+.kw-feature li {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+}
+
+.kw-feature li::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translateY(-3px);
+}
+
+.kw-feature li b {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  /* 粗体词与说明之间留一格，否则中文连读会挤在一起 */
+  margin-right: 7px;
+}
+
+/* ---------- 对比表 / 限制清单 / 代码块（与 README 对齐） ---------- */
+
+.kw-table {
+  margin: 56px 0 0;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+
+.kw-table th,
+.kw-table td {
+  padding: 14px 16px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+.kw-table thead th {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  border-bottom-color: var(--ink);
+}
+
+.kw-table tbody td:first-child {
+  width: 42%;
+  color: var(--ink-2);
+}
+
+.kw-table tbody td:last-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.kw-code {
+  margin: 40px 0 0;
+  padding: 24px 26px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--bg-dim);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.85;
+  color: var(--ink-2);
+  white-space: pre;
+}
+
+.kw-limits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0;
+}
+
+.kw-limits li {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+
+.kw-limits li:last-child { border-bottom: 1px solid var(--line); }
+
+.kw-limits b {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* ---------- 截图：无卡片、无留白框 ---------- */
@@ -533,8 +646,10 @@ h2.kw-h2 {
   .kw-shots { grid-template-columns: 1fr; gap: 36px; }
   .kw-promises { grid-template-columns: 1fr; gap: 28px; }
   .kw-meta { grid-template-columns: 1fr; gap: 44px; }
+  .kw-faq-grid { grid-template-columns: 1fr; gap: 28px; }
   .kw-nav-links { display: none; }
   .kw-footer-top { flex-direction: column; align-items: flex-start; }
+  .kw-table tbody td:first-child { width: auto; }
 }
 
 @media (max-width: 560px) {

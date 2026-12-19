@@ -28,6 +28,9 @@ const ROOT = path.resolve(__dirname, '..');
 const DAEMON = path.join(ROOT, 'scripts', 'daemon.js');
 const PACKAGE = path.join(ROOT, 'package.json');
 const README = path.join(ROOT, 'README.md');
+// 英文版 README 同样写死了版本号（徽章 + 正文），升版本时必须一起改，
+// 否则英文读者会看到旧版本。check-version.js 不校验它，所以漏改不会报错。
+const README_EN = path.join(ROOT, 'README.en.md');
 const CHANGELOG = path.join(ROOT, 'CHANGELOG.md');
 
 const argv = process.argv.slice(2);
@@ -91,11 +94,12 @@ if (fs.existsSync(PACKAGE)) {
   plan(PACKAGE, `${JSON.stringify(pkg, null, 2)}\n`);
 }
 
-if (fs.existsSync(README)) {
-  const readme = fs.readFileSync(README, 'utf8');
+for (const file of [README, README_EN]) {
+  if (!fs.existsSync(file)) continue;
+  const text = fs.readFileSync(file, 'utf8');
   const escaped = current.replace(/\./g, '\\.');
-  const next = readme.replace(new RegExp(`\\b${escaped}\\b`, 'g'), target);
-  plan(README, next);
+  const next = text.replace(new RegExp(`\\b${escaped}\\b`, 'g'), target);
+  plan(file, next);
 }
 
 if (fs.existsSync(CHANGELOG)) {

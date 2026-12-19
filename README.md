@@ -25,6 +25,10 @@
   <a href="https://github.com/YangFanNH/keepWork/issues">问题反馈</a>
 </p>
 
+<p align="center">
+  <b>简体中文</b> · <a href="README.en.md">English</a>
+</p>
+
 > **使用边界**　本项目是第三方工具，与 WorkBuddy 及其权利人**无隶属、授权或背书关系**。
 > 它**不绕过官方计费**：每个账号用自己的凭据，与手动操作是同一件事。
 > 多账号是否符合你所使用服务的条款，需要你自行确认。

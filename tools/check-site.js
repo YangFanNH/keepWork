@@ -65,6 +65,27 @@ function main() {
     if (seen.has(`v${version}`)) ok(`${rel} 版本号一致：v${version}`);
   }
 
+  // 2b) 中英两份 README 也要与 DAEMON_VERSION 一致。
+  //     bump-version.js 会同时改它们，但 check-version.js 只校验 README.md，
+  //     英文版漏改不会报错——那就会让英文读者长期看到旧版本。
+  for (const rel of ['README.md', 'README.en.md']) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) { bad(`缺文件：${rel}`); continue; }
+    const text = fs.readFileSync(abs, 'utf8');
+    // 只认「版本语境」里的数字：徽章 version-x.y.z 与正文的 vX.Y.Z。
+    // 不能用裸 \d+\.\d+\.\d+，否则 127.0.0.1 会被当成版本号。
+    const found = new Set();
+    const badge = /badge\/version-(\d+\.\d+\.\d+)/g;
+    const prefixed = /\bv(\d+\.\d+\.\d+)\b/g;
+    let m;
+    while ((m = badge.exec(text))) found.add(m[1]);
+    while ((m = prefixed.exec(text))) found.add(m[1]);
+    if (!found.size) { bad(`${rel} 里找不到版本号（徽章 version-x.y.z 或 vX.Y.Z）`); continue; }
+    const stale = [...found].filter((v) => v !== version);
+    if (stale.length) bad(`${rel} 出现过期版本号：${stale.slice(0, 3).join(', ')}（应为 ${version}）`);
+    else ok(`${rel} 版本号一致：${version}`);
+  }
+
   // 3) 兼容口径：只允许写「跟随官方最新版」，不允许列举具体宿主版本号。
   //    列举清单会随宿主升级立刻变成过期信息，而页面维护者很难记得回来改。
   for (const rel of pages) {
