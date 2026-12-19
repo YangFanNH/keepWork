@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 
-set "REMOTE_URL=https://github.com/YangFanNH/keepWork.git"
+set "REMOTE_URL=git@github.com:YangFanNH/keepWork.git"
 set "BRANCH=main"
 set "LOG=%TEMP%\keepwork-push.log"
 set "DIRTY="
