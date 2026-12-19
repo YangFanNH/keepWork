@@ -1,6 +1,6 @@
 # keepWork
 
-[![version](https://img.shields.io/badge/version-2.6.1-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.6.2-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
@@ -10,7 +10,7 @@ WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额�
 它不替换宿主文件——启动 WorkBuddy 时打开本机回环 CDP 端口，把面板注入渲染进程，
 所有能力都收在面板的四个页签里。容器外的宿主代码一行不动，卸载即完全还原。
 
-当前版本 **2.6.1**（宿主 WorkBuddy 5.13.2 实测，5.12.3 / 5.13.0 / 5.13.1 / 5.13.2 已验证）。
+当前版本 **2.6.2**（宿主 WorkBuddy 5.13.2 实测，5.12.3 / 5.13.0 / 5.13.1 / 5.13.2 已验证）。
 
 ---
 
@@ -115,7 +115,9 @@ node tools/verify-sources.js
 - **跨目录切换**：检测到同一 profile 的后台服务正由另一个 keepWork 目录运行时，启动器会先
   弹确认框；同意后自动调用 `--stop-lifecycle` 精确停止旧后台服务（等待退出）再继续启动，
   不再要求你先回原目录手动退出。
-- **恢复普通权限桌面**后会自动按普通权限启动，不再询问。
+- 恢复普通权限桌面后会自动按普通权限启动，不再询问。
+
+---
 
 仍提供命令行记录许可（脚本 / 无人值守场景）：
 
@@ -127,13 +129,88 @@ node tools/verify-sources.js
 许可写到 `%APPDATA%\keepWork\windows-elevated-consent.json`（version 2 目录列表，兼容读取
 旧版单条记录），绑定当前用户 SID、profile 与目录；换用户需要重新确认。
 
+### 管理员模式：keepWork + WorkBuddy 全部以管理员权限运行
+
+当 **WorkBuddy 自己被设成「以管理员身份运行」**（文件属性 → 兼容性 → 以管理员身份运行此程序，
+即 `AppCompatFlags\Layers` 里 `~ RUNASADMIN`），普通权限的 keepWork 无法启动它
+（`CreateProcess` 返回 `ERROR_ELEVATION_REQUIRED`，Node 表现为 `EACCES`），也无法结束提权后的
+宿主。keepWork 因此支持**管理员模式**：检测到这种配置（或 keepWork 自身被要求提权）时，
+保持管理员权限运行，不再自动降回普通令牌。
+
+启用方式（任一即可，全部是显式 opt-in，普通机器不会被误触发）：
+
+1. 给 WorkBuddy 的启动入口设 `RUNASADMIN` 兼容性层（常见做法，保持你的设置即可）；
+2. 在 keepWork 安装目录放一个空文件 `keepWork.elevated`；
+3. 给 `keepWork.exe` 设 `RUNASADMIN`，或命令行加 `--elevated-mode`（环境变量
+   `KEEPWORK_ELEVATED_MODE=1` 亦可）。
+
+> **实测提醒（2026-12-19）**：在 WorkBuddy 5.13 装在 `Program Files` 且自身需要提权的机器上，
+> 撤掉 WorkBuddy 的 `RUNASADMIN` 后，**双击 WorkBuddy 会静默启动失败**（stub 起子进程后秒退，
+> 不弹窗、无启动日志）。也就是说那种机器上「只放 `keepWork.elevated` 标记」不够，宿主的
+> `RUNASADMIN` 必须保留。详细证据见 `docs/管理员模式-20261218.md`。
+
+流程：
+
+- 普通权限启动 → 检测到管理员模式请求 → 用 **UAC** 重新以管理员启动 keepWork（用户必须点「是」；
+  点「否」显示「需要管理员权限才能启动当前配置的 WorkBuddy」并以退出码 5 结束）。
+- 提权实例首次运行弹**原生风险确认框**（默认按钮「否」）：同意后把当前目录写入
+  `windows-elevated-consent.json`，以后同目录不再询问；不同意则退出（不静默提权）。
+- 后台 daemon / watchdog 继承管理员权限；若此前以普通权限跑过 WorkBuddy，管理员模式会
+  **精确停止旧宿主并以管理员权限重新拉起**（含原来已带 CDP 的实例）。
+- 许可与 UAC 桌面兼容许可共用同一份文件；上面的 `--accept-elevated-session` 记录即表示
+  「同意该目录管理员运行」（脚本 / 无人值守场景，仍需 UAC 放行才能进入提权实例）。
+
+#### 免 UAC 启动（可选，个人机器）
+
+默认每次启动会弹一次 UAC。不想每次点的话，注册一个「使用最高权限运行」的计划任务，
+之后用快捷方式启动即可全程无提示：
+
+```powershell
+# 以管理员身份运行一次（或双击便携目录里的 enable-no-uac.cmd）
+powershell -ExecutionPolicy Bypass -File .\enable-no-uac.ps1
+```
+
+结构（关键：**计划任务只指向一个稳定启动器，换安装目录不需要重新提权**）：
+
+| 位置 | 作用 |
+|---|---|
+| `%APPDATA%\keepWork\no-uac\launch.vbs` | 稳定启动器：读 `target.txt` → 启动该目录的 `keepWork.exe` |
+| `%APPDATA%\keepWork\no-uac\target.txt` | 当前安装目录指针（普通权限可写） |
+| 计划任务 `keepWork-Elevated` | `RunLevel=Highest`，动作固定为「wscript 稳定启动器 `--task`」 |
+| 桌面 `keepWork.lnk` | 指向稳定启动器（换目录后仍有效） |
+| 桌面 `keepWork (选择目录).lnk` | 多份安装并存时重新指定用哪一份（`--pick`，无需提权） |
+| `<安装目录>\启动免UAC.vbs` | 目录内入口：自解析所在目录 → 写指针 → 触发任务 |
+
+日常使用：双击桌面 `keepWork` 图标即可，**不再弹 UAC**；`native-launcher.log` 会直接出现
+`elevated mode: staying elevated`（而不是 `requesting UAC relaunch`）。
+
+**换安装目录后**（便携包挪位置、换版本目录、改装安装版）不需要再以管理员重跑脚本，三条路任选：
+
+- 双击新目录里的 **`启动免UAC.vbs`**（或目录内的 `keepWork (免UAC启动).lnk`，用的是相对路径，
+  跟着目录走）→ 指针切到新目录 → 直接以管理员启动；
+- 直接双击桌面图标，旧目录已不存在时，稳定启动器会**自动找**：从旧路径向上 3 层、每层向下搜 2 层
+  （覆盖「上级文件夹改名/加一层子目录」这类移动），再试 `%LOCALAPPDATA%\Programs\keepWork`，
+  找到即启动并更新指针；
+- 两份安装同时存在（自动找会命中旧那份）时，双击 **`keepWork (选择目录)`** 手动指定一次即可。
+
+新目录**第一次**启动会弹一次原生风险确认框（许可按目录记录，默认按钮「否」），点「是」后不再询问。
+
+注意：
+
+- 这等于给 keepWork 开了一条**免提示的提权通道**——任何能运行该任务的程序都能无提示拿到管理员
+  权限。只在个人机器上用，不要在多用户共用机器上启用。
+- 只有首次配置、`%APPDATA%` 被清理、或换机器时才需要以管理员重跑 `enable-no-uac.ps1`；
+  重跑是幂等的，会按当前目录重建启动器与快捷方式。
+- 需要开机自启：任务计划程序 → `keepWork-Elevated` → 触发器 → 新建「登录时」。
+- 直接双击 `keepWork.exe` 仍会走 UAC 路径（行为不变）。
+
 ---
 
 ## 开发
 
 ```bash
-npm run check      # 语法 + 版本号 + 96 项源码不变量 + 打包完整性
-npm test           # 34 套回归（秒级）
+npm run check      # 语法 + 版本号 + 136 项源码不变量 + 打包完整性
+npm test           # 35 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 node tools/run-tests.js session          # 只跑文件名含 session 的几套

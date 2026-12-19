@@ -1064,6 +1064,10 @@ function importModels(targetFile, sourceFile) {
   return { imported, skipped, official: target.models.map((model, index) => Object.assign({ index }, sanitizeModel(model, { revealKey: true }))) };
 }
 
+// Auto-copy rules are read several times per session during a sync batch.
+// Memoize on the meta file fingerprint; every write goes through writeMeta,
+// which always bumps mtime and (important) invalidates this cache explicitly.
+const autoCopyConfigCache = new Map();
 function readMeta(dataDir) {
   let meta = { accounts: {} };
   try {
@@ -1083,6 +1087,11 @@ function writeMeta(dataDir, meta) {
   fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, mf);
   try { fs.chmodSync(mf, 0o600); } catch (_) {}
+  // 读取缓存用 mtimeMs+size 当指纹，但「同一毫秒内、字节数相同」的两次写入
+  // （典型：只翻转 superseded 标记）指纹完全一致，缓存会继续返回旧配置，
+  // 表现为「刚加入的成员查不到 / 活跃成员还是上一个」（回归里会偶发失败）。
+  // 写入方是唯一知道变更的地方，这里直接作废缓存，不依赖文件系统时间精度。
+  autoCopyConfigCache.delete(dataDir);
 }
 
 /** 使用稳定路径键，不要求路径当前存在（空间可能已被移动或卸载）。 */
@@ -1148,7 +1157,6 @@ function ensureAutoCopyMeta(meta) {
 // Memoize on the meta file fingerprint; all writes go through writeMeta
 // (tmp + rename), which always bumps mtime, so a stale view lasts at most one
 // call and self-corrects on the next stat.
-const autoCopyConfigCache = new Map();
 function readAutoCopyConfig(dataDir) {
   let fingerprint = null;
   try { const stat = fs.statSync(metaFile(dataDir)); fingerprint = stat.mtimeMs + ':' + stat.size; } catch (_) {}

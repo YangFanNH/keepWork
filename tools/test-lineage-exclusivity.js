@@ -108,6 +108,43 @@ const m3 = JSON.parse(fs.readFileSync(mf, 'utf8'));
 check('历史成员仍在记录中', m3.autoCopy.sessions[l2].members.filter(x=>x.uid===UID_B).length === 3);
 check('duplicates 已清空', (m3.autoCopy.duplicates||[]).length === 0);
 try { fs.rmSync(tmp2, { recursive: true, force: true }); } catch (_) {}
+
+// ---- 场景 8：同长度 + 同 mtime 的写入也必须立刻可见（读缓存失效） ----
+// readAutoCopyConfig 用 mtimeMs+size 当缓存指纹；只翻转 superseded 标记时
+// 两次写入的字节数完全相同，同一毫秒内 mtimeMs 也可能不变 —— 缓存若不显式
+// 作废就会继续返回旧配置，实测表现为「刚加入的成员查不到」（回归偶发失败）。
+console.log('\n场景 8：同长度同 mtime 的写入立即生效');
+const tmp3 = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-cache-'));
+const l3 = lib.ensureAutoCopySession(tmp3, UID_A, 'cache-src', { enabled: true });
+lib.addAutoCopySessionMember(tmp3, l3, UID_B, 'cand-1');
+lib.addAutoCopySessionMember(tmp3, l3, UID_B, 'cand-2');
+// 冻结 stat 指纹：无论真实 mtime/size 如何变化，读缓存都认为「文件没变」。
+const realStatSync = fs.statSync;
+fs.statSync = function patchedStatSync(target, ...rest) {
+  const stat = realStatSync.call(fs, target, ...rest);
+  if (String(target).endsWith('meta.json')) {
+    return Object.assign({}, stat, { mtimeMs: 1700000000000, size: 4096 });
+  }
+  return stat;
+};
+let cacheOk = true;
+try {
+  for (let i = 3; i <= 8; i += 1) {
+    const id = 'cand-' + i;
+    lib.addAutoCopySessionMember(tmp3, l3, UID_B, id);
+    const liveNow = lib.getAutoCopySessionMembers(tmp3, l3, UID_B);
+    if (liveNow.length !== 1 || liveNow[0] !== id) {
+      cacheOk = false;
+      console.log(`    第 ${i} 次写入后读到 ${JSON.stringify(liveNow)}，期望 ["${id}"]`);
+      break;
+    }
+  }
+} finally {
+  fs.statSync = realStatSync;
+}
+check('指纹不变时写入仍立即可见（writeMeta 显式作废缓存）', cacheOk);
+try { fs.rmSync(tmp3, { recursive: true, force: true }); } catch (_) {}
+
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
 process.exit(fail ? 1 : 0);

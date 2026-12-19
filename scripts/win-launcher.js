@@ -1476,6 +1476,29 @@ function hasElevatedSessionConsent() {
   } catch (_) { return false; }
 }
 
+// 管理员模式（elevated mode）：宿主被设为「以管理员身份运行」（RUNASADMIN），
+// 或 keepWork 自身被要求以管理员运行（--elevated-mode / keepWork.elevated 标记 /
+// 自身 RUNASADMIN）。由原生 helper 读注册表/标记后给出判定，JS 不自行猜测。
+function queryElevationState() {
+  const result = runNativeHelper([
+    '--elevation-state', '--profile', PROFILE.id, '--app-dir', KEEPWORK_APP_DIR,
+  ], { timeout: 20000 });
+  if (result.status !== 0) throw new Error('原生提权状态探测失败（错误码 ' + result.status + '）');
+  return JSON.parse(String(result.stdout || '{}'));
+}
+
+function elevationModeRequested(state) {
+  return Boolean(state && (state.hostRequiresAdmin || state.selfRequiresAdmin));
+}
+
+// 只读：当前运行中的 WorkBuddy 是否全部为提权进程。管理员模式下若宿主仍是普通权限
+// （此前按普通模式启动过），需要精确停止后以管理员权限重新拉起。
+function nativeWorkBuddyElevationState() {
+  const result = runNativeHelper(['--workbuddy-elevated', '--profile', PROFILE.id], { timeout: 25000 });
+  if (result.status !== 0) throw new Error('原生 WorkBuddy 权限查询失败（错误码 ' + result.status + '）');
+  return JSON.parse(String(result.stdout || '{}'));
+}
+
 function nativeHelperPath() {
   return path.join(KEEPWORK_APP_DIR, 'keepWork.exe');
 }
@@ -2078,6 +2101,49 @@ async function nativeStartupMain() {
   if (!daemonReady) return 3;
   writeStartupProgress(52, '后台服务已就绪…');
 
+  // 管理员模式：运行中的宿主若**明确**仍是普通权限（此前按标准模式启动过），即使它
+  // 已经带 CDP 也要精确停止并升级为管理员权限——否则「全部管理员」不成立，
+  // 而且提权后的 keepWork/daemon 与普通权限宿主之间存在跨完整性限制。
+  //
+  // 三态：只有 allStandard === true（每个匹配进程都明确是 standard）才升级。
+  // 有 unknown（令牌打不开，例如探测进程权限不足）时 fail-closed：不动宿主。
+  let upgradeHostPrivilege = false;
+  if (WINDOWS_PRIVILEGE === 'elevated') {
+    try {
+      const hostState = nativeWorkBuddyElevationState();
+      if (hostState && hostState.running && hostState.allStandard === true) {
+        upgradeHostPrivilege = true;
+        log('检测到运行中的 WorkBuddy 仍为普通权限（standardPids=' +
+          JSON.stringify(hostState.standardPids || []) + '），管理员模式下将升级为提权宿主');
+      } else if (hostState && hostState.running && hostState.allElevated !== true) {
+        log('WorkBuddy 提权状态未能全部确认（unknownPids=' +
+          JSON.stringify(hostState.unknownPids || []) + '），保持现状不重启宿主');
+      }
+    } catch (error) {
+      log('查询 WorkBuddy 进程权限失败（不影响既有启动流程）: ' + error.message);
+    }
+  }
+  if (upgradeHostPrivilege) {
+    if (!wb) {
+      // 旧宿主已经带 CDP，前面跳过了客户端定位；升级重启前必须补上真实路径。
+      wb = findWorkBuddyNative();
+      if (!wb) {
+        const error = new Error('未找到安装时选择的 WorkBuddy 客户端；请重新运行 keepWork 安装程序修改路径');
+        throw error;
+      }
+    }
+    writeStartupProgress(58, '正在将 WorkBuddy 升级为管理员权限…');
+    stopNativeWorkBuddy();
+    // 旧实例必须先完全退出，单实例锁释放后新的提权 stub 才能接管。
+    if (!(await waitForVerifiedWorkBuddyExit(wb, 12000))) {
+      const error = new Error('WorkBuddy 仍在退出，短时间内无法安全重启。请手动完全退出 WorkBuddy 后重试');
+      error.exitCode = 10;
+      throw error;
+    }
+    log('普通权限的 WorkBuddy 已完全退出，准备以管理员权限重新启动');
+    await sleep(800);
+  }
+
   if (await isWorkBuddyCdp()) {
     writeStartupProgress(76, '正在注入组件…');
     await injectNowOrPending();
@@ -2160,6 +2226,34 @@ if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
     console.error('错误：未找到 Node.js。请先安装 Node.js 或安装 WorkBuddy（自带托管 node）。');
     await reportAndExit(1, '未找到 Node.js（WorkBuddy 托管运行时或 PATH）', 'windows-launcher-node');
     return;
+  }
+  // 管理员模式（legacy 入口）：宿主被设为 RUNASADMIN / keepWork 被要求以管理员运行。
+  // 原生入口（keepWork.exe）负责 UAC 自提权、风险确认与许可；legacy 入口只负责委派，
+  // 不在 node 里自行提权或绕过确认。
+  let elevationState = null;
+  if (process.platform === 'win32') {
+    try { elevationState = queryElevationState(); } catch (error) {
+      log('提权状态探测失败（按普通模式继续）: ' + error.message);
+    }
+  }
+  if (process.platform === 'win32' && elevationState && elevationModeRequested(elevationState)) {
+    // 管理员模式由原生启动器统一处理：普通权限实例负责触发 UAC 自提权，
+    // 提权实例负责风险确认与许可。legacy 入口只拉起 keepWork.exe 然后退出。
+    log('检测到管理员模式请求，转交原生启动入口处理（hostRequiresAdmin=' +
+      elevationState.hostRequiresAdmin + ' selfRequiresAdmin=' + elevationState.selfRequiresAdmin +
+      ' elevated=' + elevationState.elevated + ' allowed=' + elevationState.elevatedAllowed + '）');
+    const nativeExe = nativeHelperPath();
+    if (!fs.existsSync(nativeExe)) throw new Error('缺少原生启动器 keepWork.exe');
+    const args = ['--profile', PROFILE.id];
+    const child = spawn(nativeExe, args, {
+      cwd: KEEPWORK_APP_DIR, detached: true, stdio: 'ignore', windowsHide: false, env: process.env,
+    });
+    child.once('error', (error) => {
+      log('转交原生启动入口失败: ' + error.message);
+      showWindowsMessageBox(WBS_BRAND, '转交原生启动入口失败：' + error.message + '\n\n请直接双击 keepWork.exe 启动。');
+    });
+    child.unref();
+    process.exit(0);
   }
   if (process.platform === 'win32' && WINDOWS_PRIVILEGE === 'elevated') {
     if (hasElevatedSessionConsent()) {

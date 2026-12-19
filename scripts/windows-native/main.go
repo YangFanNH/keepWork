@@ -82,6 +82,8 @@ var (
 	procTerminateProcess          = kernel32.NewProc("TerminateProcess")
 	procWaitForSingleObject       = kernel32.NewProc("WaitForSingleObject")
 	procMessageBoxW               = user32.NewProc("MessageBoxW")
+	shell32                       = syscall.NewLazyDLL("shell32.dll")
+	procShellExecuteW             = shell32.NewProc("ShellExecuteW")
 	procGetShellWindow            = user32.NewProc("GetShellWindow")
 	procGetWindowThreadProcessID  = user32.NewProc("GetWindowThreadProcessId")
 	procGetFileVersionInfoSizeW   = versionDLL.NewProc("GetFileVersionInfoSizeW")
@@ -309,8 +311,8 @@ type elevatedConsentEntry struct {
 // elevatedConsentStore 是 version 2：同一用户 SID 下按目录集合保存许可，
 // 切换仓库目录 / 便携目录时不用重新执行 --accept-elevated-session。
 type elevatedConsentStore struct {
-	Version int                   `json:"version"`
-	UserSID string                `json:"userSid"`
+	Version int                    `json:"version"`
+	UserSID string                 `json:"userSid"`
 	Entries []elevatedConsentEntry `json:"entries"`
 }
 
@@ -435,7 +437,24 @@ func verifySameProcessSecurity(handle syscall.Handle) error {
 	if targetSID != currentSID {
 		return errors.New("process belongs to another user")
 	}
+	targetElevated, err := tokenIsElevated(syscall.Handle(target))
+	if err != nil {
+		return err
+	}
+	currentElevated, err := tokenIsElevated(syscall.Handle(current))
+	if err != nil {
+		return err
+	}
+	// 权限必须一致，但管理员模式（用户明确授权、提权启动器）允许结束
+	// 同一用户、同一会话里普通权限的旧生命周期：这是「标准 → 管理员」
+	// 升级迁移的唯一路径。反向（普通进程结束提权进程）仍然拒绝。
+	if targetElevated != currentElevated && !(currentElevated && !targetElevated) {
+		return errors.New("process privilege or session differs from launcher")
+	}
 	for _, kind := range []uint32{tokenElevation, tokenSessionID} {
+		if kind == tokenElevation {
+			continue // 提权差异已在上面按方向校验；会话仍必须一致
+		}
 		left, err := tokenDword(syscall.Handle(target), kind)
 		if err != nil {
 			return err
@@ -483,8 +502,18 @@ func desktopSessionSupportsElevated() bool {
 	return err == nil && shellSID == currentSID
 }
 
+// elevatedSessionEligible 判断当前是否允许进入「提权运行」：既包括桌面本身
+// 已提权的兼容运行（UAC 关闭 / 内建 Administrator），也包括用户显式要求的
+// 管理员模式（宿主带 RUNASADMIN，或 keepWork 自身被要求以管理员运行）。
+func elevatedSessionEligible(appDir string) bool {
+	if desktopSessionSupportsElevated() {
+		return true
+	}
+	return hostRequiresElevation(appDir) || selfRequiresElevation(appDir)
+}
+
 func elevatedSessionAllowed(profile, appDir string) bool {
-	if !desktopSessionSupportsElevated() || !filepath.IsAbs(appDir) {
+	if !elevatedSessionEligible(appDir) || !filepath.IsAbs(appDir) {
 		return false
 	}
 	dir, err := dataDir(profile)
@@ -508,8 +537,8 @@ func elevatedSessionAllowed(profile, appDir string) bool {
 }
 
 func saveElevatedConsent(profile, appDir string) error {
-	if !filepath.IsAbs(appDir) || !desktopSessionSupportsElevated() {
-		return errors.New("desktop session is not eligible for elevated compatibility")
+	if !filepath.IsAbs(appDir) || !elevatedSessionEligible(appDir) {
+		return errors.New("this installation is not eligible for elevated mode")
 	}
 	dir, err := dataDir(profile)
 	if err != nil {
@@ -547,6 +576,262 @@ func promptElevatedSessionConsent(profile, appDir string) bool {
 	// 默认按钮设为「否」，避免回车误触；高权限运行必须由用户明确确认。
 	return messageBox(name, message, mbYesNo|mbIconQuestion|mbDefButton2) == idYes
 }
+
+// promptElevatedModeConsent 是「管理员模式」的首次确认框：宿主被设置为以管理员
+// 身份运行（RUNASADMIN），或 keepWork 自身被要求以管理员运行。默认按钮为「否」。
+func promptElevatedModeConsent(profile, appDir string) bool {
+	name := productName(profile)
+	message := fmt.Sprintf(
+		"检测到需要以管理员权限运行：\n"+
+			"  • WorkBuddy 被设置为“以管理员身份运行”（兼容性设置），或\n"+
+			"  • keepWork 被要求以管理员身份运行（keepWork.elevated 标记 / --elevated-mode）。\n\n"+
+			"是否允许 %s 以管理员权限运行？\n\n"+
+			"继续后，%s、它的后台服务以及由它启动的 WorkBuddy 都将以管理员权限运行；\n"+
+			"WorkBuddy 中的命令、插件和自动操作也会拥有管理员权限，误操作可能影响系统文件和设置。\n"+
+			"（每次启动仍会由 Windows UAC 确认一次。）\n\n"+
+			"此选择仅保存到当前用户、当前客户端和此目录：\n%s\n\n"+
+			"以后同一目录不再询问。\n\n"+
+			"选择“是”继续启动；选择“否”退出。",
+		name, name, filepath.Clean(appDir))
+	return messageBox(name, message, mbYesNo|mbIconQuestion|mbDefButton2) == idYes
+}
+
+// relaunchElevated 用 ShellExecuteW 的 runas 动词重新启动 keepWork.exe（触发 UAC）。
+// 返回 nil 表示已成功派发提权实例（当前进程应退出）；否则返回错误供调用方提示。
+func relaunchElevated(appDir string) error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, symErr := filepath.EvalSymlinks(executable); symErr == nil {
+		executable = resolved
+	}
+	if strings.ContainsAny(executable, "\x00\r\n") {
+		return errors.New("launcher path contains invalid characters")
+	}
+	// 只转发「正常启动」需要的参数；helper 专用参数（--request-elevation /
+	// --elevation-state / --app-dir 等）绝不能带到提权实例，否则 helperMain 会
+	// 命中同名分支并直接退出，提权实例什么都不做。
+	args := []string{"--elevated-mode"}
+	profileValue := argumentValue("--profile")
+	if profileValue != "" {
+		if strings.ContainsAny(profileValue, "\x00\r\n") {
+			return errors.New("profile argument contains invalid characters")
+		}
+		args = append(args, "--profile", profileValue)
+	}
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, "--cdp-port=") {
+			if strings.ContainsAny(arg, "\x00\r\n") {
+				return errors.New("launch argument contains invalid characters")
+			}
+			args = append(args, arg)
+		}
+	}
+	quoted := make([]string, 0, len(args))
+	for _, arg := range args {
+		quoted = append(quoted, syscall.EscapeArg(arg))
+	}
+	params := strings.Join(quoted, " ")
+	verb := utf16Ptr("runas")
+	file := utf16Ptr(executable)
+	var paramPtr *uint16
+	if params != "" {
+		paramPtr = utf16Ptr(params)
+	}
+	result, _, callErr := procShellExecuteW.Call(
+		0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
+		uintptr(unsafe.Pointer(paramPtr)), uintptr(unsafe.Pointer(utf16Ptr(filepath.Clean(appDir)))), 1,
+	)
+	// ShellExecuteW 返回值 > 32 才算成功；1223 = 用户在 UAC 里点了「否」。
+	if result <= 32 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return fmt.Errorf("无法请求管理员权限: %w", callErr)
+		}
+		return fmt.Errorf("无法请求管理员权限（ShellExecuteW=%d）", result)
+	}
+	return nil
+}
+
+// processElevation 返回某个 PID 的令牌提权状态：
+//   - "elevated"：已提权；
+//   - "standard"：明确是普通权限；
+//   - "unknown"：打不开进程/令牌或读取失败（常见于普通权限进程探测提权进程：
+//     OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) 能拿到路径，但
+//     OpenProcessToken 返回 ERROR_ACCESS_DENIED）。这绝不能当成 standard ——
+//     否则「管理员模式下把普通权限宿主升级为提权宿主」会在错误的上下文里被误触发。
+func processElevation(pid uint32) string {
+	handle, err := openProcess(pid, processQueryLimitedInformation)
+	if err != nil {
+		return "unknown"
+	}
+	defer syscall.CloseHandle(handle)
+	var token syscall.Handle
+	if r, _, _ := procOpenProcessToken.Call(uintptr(handle), tokenQuery, uintptr(unsafe.Pointer(&token))); r == 0 {
+		return "unknown"
+	}
+	defer syscall.CloseHandle(token)
+	elevated, err := tokenIsElevated(token)
+	if err != nil {
+		return "unknown"
+	}
+	if elevated {
+		return "elevated"
+	}
+	return "standard"
+}
+
+// ---------- 管理员模式（elevated mode） ----------
+//
+// 默认设计要求 keepWork 与宿主以同一权限运行；普通 UAC 桌面上 keepWork 若被
+// 提权会主动降回 Explorer 的普通令牌（见 relaunchWithDesktopToken）。
+//
+// 但有一种正当场景需要「全部管理员」：WorkBuddy 自己被设置了「以管理员身份
+// 运行」兼容性标记（RUNASADMIN）或宿主 manifest 要求提权，此时普通权限的
+// keepWork 既拉不起宿主（CreateProcess → ERROR_ELEVATION_REQUIRED → Node EACCES
+// → 错误码 14），也杀不掉提权后的宿主（错误码 11）。
+//
+// 管理员模式 = 用户显式要求 keepWork 保持提权运行（opt-in，绝不静默）：
+//   - 宿主 exe 带 RUNASADMIN 兼容性层 / 自身带 RUNASADMIN / --elevated-mode /
+//     安装目录下的 keepWork.elevated 标记文件，任一成立即视为「请求管理员模式」；
+//   - 首次进入由原生风险确认框询问一次（默认按钮「否」），同意后写入
+//     windows-elevated-consent.json（与既有提权兼容许可同一份，按目录+用户 SID）；
+//   - 未获许可时绝不以管理员继续，也不会把普通权限的 keepWork 留在提权状态。
+//
+// 与旧「UAC 关闭 / 内建 Administrator 桌面」兼容许可的区别：这里不要求桌面
+// Explorer 本身提权，只要求当前进程确实是管理员且用户已确认。
+
+const appCompatLayersKey = `Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers`
+
+// regQueryString 读取注册表某个 (key, valueName) 的字符串值；不存在/无权限返回空。
+func regQueryString(root syscall.Handle, subkey, valueName string) string {
+	var key syscall.Handle
+	sub, err := syscall.UTF16PtrFromString(subkey)
+	if err != nil {
+		return ""
+	}
+	if err := syscall.RegOpenKeyEx(root, sub, 0, syscall.KEY_READ, &key); err != nil {
+		return ""
+	}
+	defer syscall.RegCloseKey(key)
+	name, err := syscall.UTF16PtrFromString(valueName)
+	if err != nil {
+		return ""
+	}
+	var valType uint32
+	var size uint32
+	if err := syscall.RegQueryValueEx(key, name, nil, &valType, nil, &size); err != nil || size == 0 || size > 1<<20 {
+		return ""
+	}
+	if valType != syscall.REG_SZ && valType != syscall.REG_EXPAND_SZ {
+		return ""
+	}
+	buf := make([]byte, size+2)
+	if err := syscall.RegQueryValueEx(key, name, nil, &valType, &buf[0], &size); err != nil {
+		return ""
+	}
+	u := make([]uint16, 0, size/2)
+	for i := 0; i+1 < len(buf) && i < int(size); i += 2 {
+		ch := uint16(buf[i]) | uint16(buf[i+1])<<8
+		if ch == 0 {
+			break
+		}
+		u = append(u, ch)
+	}
+	return syscall.UTF16ToString(u)
+}
+
+// compatLayersFor 读取 HKCU/HKLM 的 AppCompatFlags\Layers 中目标 exe 的取值。
+// 注：注册表值名就是 exe 的完整路径；KV 层另有 "~ RUNASADMIN" 等标记。
+func compatLayersFor(binary string) string {
+	if strings.TrimSpace(binary) == "" {
+		return ""
+	}
+	candidates := []string{binary, filepath.Clean(binary)}
+	if lower := strings.ToLower(binary); lower != binary {
+		candidates = append(candidates, lower)
+	}
+	seen := map[string]bool{}
+	for _, root := range []syscall.Handle{syscall.HKEY_CURRENT_USER, syscall.HKEY_LOCAL_MACHINE} {
+		for _, name := range candidates {
+			if seen[strings.ToLower(name)] {
+				continue
+			}
+			seen[strings.ToLower(name)] = true
+			if value := strings.TrimSpace(regQueryString(root, appCompatLayersKey, name)); value != "" {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
+// layersRequireAdmin 判断 AppCompatFlags\Layers 的值是否要求以管理员运行。
+// RUNASADMIN 字样出现在 "~ RUNASADMIN" 或带其他层标志的字符串里。
+func layersRequireAdmin(value string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(value))
+	if upper == "" {
+		return false
+	}
+	// 值形如 "~ RUNASADMIN" / "~ RUNASADMIN WIN7RTM"；RunAsInvoker 是相反的（不要提权）。
+	for _, token := range strings.Fields(upper) {
+		if token == "RUNASADMIN" {
+			return true
+		}
+	}
+	return false
+}
+
+// hostRequiresElevation 判断目标宿主的启动入口是否被配置为需要管理员权限。
+// 查 AppCompat 层（RUNASADMIN）。若安装的是版本化布局（versions/<ver>/*-app.exe），
+// 也检查实际主程序是否带层。只读、无副作用；读不到注册表即视为否（保持普通模式）。
+func hostRequiresElevation(appDir string) bool {
+	target := configuredTarget(readProfile(appDir))
+	if target.Binary == "" {
+		return false
+	}
+	if layersRequireAdmin(compatLayersFor(target.Binary)) {
+		return true
+	}
+	// 5.13+ 版本化布局：stub 会把参数转交 versions/<ver>/<同名>-app.exe，
+	// 因此真正的宿主主程序也可能被单独设置兼容性层。
+	appName := versionedWorkBuddyAppName(target.Binary)
+	if appName == "" {
+		return false
+	}
+	installDir := filepath.Dir(target.Binary)
+	entries, err := os.ReadDir(filepath.Join(installDir, "versions"))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if layersRequireAdmin(compatLayersFor(filepath.Join(installDir, "versions", entry.Name(), appName))) {
+			return true
+		}
+	}
+	return false
+}
+
+// selfRequiresElevation 判断 keepWork 自身是否被显式要求管理员模式：
+// 支持命令行 --elevated-mode、环境变量请求、自身 RUNASADMIN 层、以及安装目录
+// 下的 keepWork.elevated 标记文件（安装器 / 用户明确想「全部管理员」时创建）。
+func selfRequiresElevation(appDir string) bool {
+	if hasArgument("--elevated-mode") || strings.TrimSpace(os.Getenv("KEEPWORK_ELEVATED_MODE")) == "1" {
+		return true
+	}
+	if exe, err := os.Executable(); err == nil && layersRequireAdmin(compatLayersFor(exe)) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "keepWork.elevated")); err == nil {
+		return true
+	}
+	return false
+}
+
+// hostAlreadyElevated 只用于提示/日志：当前机器上是否已有提权宿主在运行（尽力而为）。
 
 func helperAppDir() string {
 	if dir := argumentValue("--app-dir"); dir != "" {
@@ -1813,6 +2098,77 @@ func helperMain(appDir, profile string) (bool, int) {
 		}
 		return true, 0
 	}
+	if hasArgument("--elevation-state") {
+		// 只读探测：给 JS 启动器判断是否处于「管理员模式」，以及当前提权是否已获许可。
+		elevated, err := isElevated()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return true, exitFailure
+		}
+		dir := helperAppDir()
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"profile":                 profile,
+			"appDir":                  dir,
+			"elevated":                elevated,
+			"hostRequiresAdmin":       hostRequiresElevation(dir),
+			"selfRequiresAdmin":       selfRequiresElevation(dir),
+			"elevatedAllowed":         elevated && elevatedSessionAllowed(profile, dir),
+			"desktopSupportsElevated": desktopSessionSupportsElevated(),
+		})
+		return true, 0
+	}
+	if hasArgument("--workbuddy-privilege") {
+		// 只读：宿主是否被设置为以管理员身份运行（RUNASADMIN）。
+		dir := helperAppDir()
+		needs := hostRequiresElevation(dir)
+		if binary := argumentValue("--binary"); binary != "" {
+			needs = layersRequireAdmin(compatLayersFor(binary))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"hostRequiresAdmin": needs, "appDir": dir})
+		return true, 0
+	}
+	if hasArgument("--workbuddy-elevated") {
+		// 只读：当前运行中的 WorkBuddy 进程是否全部为提权进程。
+		// 管理员模式下若宿主仍是普通权限（此前按普通模式启动过），需要精确重启迁移。
+		//
+		// 三态语义：elevated / standard / unknown。
+		//   - allElevated=true   → 所有匹配进程都明确是提权；
+		//   - allStandard=true   → 所有匹配进程都明确是普通权限（这才是要升级的旧宿主）；
+		//   - 有任何 unknown      → allElevated=false 且 allStandard=false，调用方必须
+		//                          fail-closed（不因探测不到就重启宿主）。
+		target := configuredTarget(profile)
+		if binary := argumentValue("--binary"); binary != "" {
+			target = targetForBinary(profile, binary)
+		}
+		matches, err := matchingWorkBuddyProcessesForTarget(profile, target)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return true, exitFailure
+		}
+		elevatedPIDs := make([]uint32, 0, len(matches))
+		standardPIDs := make([]uint32, 0)
+		unknownPIDs := make([]uint32, 0)
+		for _, match := range matches {
+			switch processElevation(match.PID) {
+			case "elevated":
+				elevatedPIDs = append(elevatedPIDs, match.PID)
+			case "standard":
+				standardPIDs = append(standardPIDs, match.PID)
+			default:
+				unknownPIDs = append(unknownPIDs, match.PID)
+			}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"running":      len(matches) > 0,
+			"count":        len(matches),
+			"allElevated":  len(matches) > 0 && len(elevatedPIDs) == len(matches),
+			"allStandard":  len(matches) > 0 && len(standardPIDs) == len(matches),
+			"elevatedPids": elevatedPIDs,
+			"standardPids": standardPIDs,
+			"unknownPids":  unknownPIDs,
+		})
+		return true, 0
+	}
 	if hasArgument("--launch-context") {
 		elevated, err := isElevated()
 		if err != nil {
@@ -1969,52 +2325,110 @@ func main() {
 		messageBox(productName(profile), "无法确认当前 Windows 权限，已停止启动。", mbOK|mbIconError)
 		os.Exit(exitFailure)
 	}
+	// ---- 管理员模式（elevated mode）判定 ----
+	// 明确要求管理员模式的信号：宿主被设为 RUNASADMIN / keepWork 自身 RUNASADMIN /
+	// --elevated-mode / 安装目录 keepWork.elevated 标记。没有这些信号时维持原有
+	// 行为（提权入口自动降回普通令牌；UAC 关闭的桌面走既有兼容许可流程）。
+	hostNeedsElevation := hostRequiresElevation(appDir)
+	selfNeedsElevation := selfRequiresElevation(appDir)
+	wantElevatedMode := hostNeedsElevation || selfNeedsElevation
 	if elevated {
-		var relaunchErr error
-		if !hasArgument("--desktop-shell-relaunch") {
-			relaunchErr = relaunchWithDesktopToken(appDir)
-			if relaunchErr == nil {
-				os.Exit(0)
-			}
-		} else {
-			relaunchErr = errDesktopTokenElevated
-		}
-		desktopTokenElevated := errors.Is(relaunchErr, errDesktopTokenElevated)
-		allowed := desktopTokenElevated && elevatedSessionAllowed(profile, appDir)
+		allowed := false
 		consentNote := ""
 		messageShown := false
-		if !allowed && desktopTokenElevated && desktopSessionSupportsElevated() {
-			// 便携包没有安装程序：首次在 UAC 关闭 / 管理员桌面运行时在这里确认一次，
-			// 同意后自动把当前目录加入兼容运行列表并继续启动。
-			if promptElevatedSessionConsent(profile, appDir) {
-				if saveErr := saveElevatedConsent(profile, appDir); saveErr != nil {
-					consentNote = "prompt=accepted-save-failed"
-					messageBox(productName(profile), "无法保存管理员会话兼容选择："+saveErr.Error(), mbOK|mbIconError)
-					messageShown = true
+		if wantElevatedMode {
+			// 管理员模式：用户显式要求「全部管理员」。不再降权；首次需确认一次。
+			allowed = elevatedSessionAllowed(profile, appDir)
+			if !allowed {
+				if promptElevatedModeConsent(profile, appDir) {
+					if saveErr := saveElevatedConsent(profile, appDir); saveErr != nil {
+						consentNote = "prompt=accepted-save-failed"
+						messageBox(productName(profile), "无法保存管理员模式选择："+saveErr.Error(), mbOK|mbIconError)
+						messageShown = true
+					} else {
+						allowed = true
+						consentNote = "prompt=accepted"
+					}
 				} else {
-					allowed = true
-					consentNote = "prompt=accepted"
+					consentNote = "prompt=declined"
+					messageShown = true
+				}
+			}
+			if dir, dirErr := dataDir(profile); dirErr == nil {
+				args := []any{"elevated mode: staying elevated", "hostNeedsElevation=" + strconv.FormatBool(hostNeedsElevation),
+					"selfNeedsElevation=" + strconv.FormatBool(selfNeedsElevation), "elevatedConsent=" + strconv.FormatBool(allowed)}
+				if consentNote != "" {
+					args = append(args, consentNote)
+				}
+				if file := appendLog(dir, args...); file != nil {
+					file.Close()
+				}
+			}
+			if !allowed {
+				os.Exit(exitElevated)
+			}
+		} else {
+			var relaunchErr error
+			if !hasArgument("--desktop-shell-relaunch") {
+				relaunchErr = relaunchWithDesktopToken(appDir)
+				if relaunchErr == nil {
+					os.Exit(0)
 				}
 			} else {
-				consentNote = "prompt=declined"
-				messageShown = true
+				relaunchErr = errDesktopTokenElevated
+			}
+			desktopTokenElevated := errors.Is(relaunchErr, errDesktopTokenElevated)
+			allowed = desktopTokenElevated && elevatedSessionAllowed(profile, appDir)
+			if !allowed && desktopTokenElevated && desktopSessionSupportsElevated() {
+				// 便携包没有安装程序：首次在 UAC 关闭 / 管理员桌面运行时在这里确认一次，
+				// 同意后自动把当前目录加入兼容运行列表并继续启动。
+				if promptElevatedSessionConsent(profile, appDir) {
+					if saveErr := saveElevatedConsent(profile, appDir); saveErr != nil {
+						consentNote = "prompt=accepted-save-failed"
+						messageBox(productName(profile), "无法保存管理员会话兼容选择："+saveErr.Error(), mbOK|mbIconError)
+						messageShown = true
+					} else {
+						allowed = true
+						consentNote = "prompt=accepted"
+					}
+				} else {
+					consentNote = "prompt=declined"
+					messageShown = true
+				}
+			}
+			if dir, dirErr := dataDir(profile); dirErr == nil {
+				args := []any{"desktop relaunch:", relaunchErr, "elevatedConsent=" + strconv.FormatBool(allowed)}
+				if consentNote != "" {
+					args = append(args, consentNote)
+				}
+				if file := appendLog(dir, args...); file != nil {
+					file.Close()
+				}
+			}
+			if !allowed {
+				if !messageShown {
+					messageBox(productName(profile), "无法自动切换到普通用户权限。\n\n请重新运行新版安装程序；若检测到桌面无法降权，可阅读风险提示并选择兼容安装。普通电脑请确认 UAC 已开启，然后直接双击快捷方式。", mbOK|mbIconWarning)
+				}
+				os.Exit(exitElevated)
 			}
 		}
+	} else if wantElevatedMode {
+		// 普通权限的 keepWork 检测到「管理员模式」请求：当前进程没有管理员令牌，
+		// 没法拉起/控制提权宿主（原来的表现是错误码 14 的 EACCES）。通过 ShellExecuteW
+		// 的 runas 动词重新启动自己（触发 UAC，由用户确认）。这是显式 opt-in，
+		// 不会在普通场景下打扰用户。
 		if dir, dirErr := dataDir(profile); dirErr == nil {
-			args := []any{"desktop relaunch:", relaunchErr, "elevatedConsent=" + strconv.FormatBool(allowed)}
-			if consentNote != "" {
-				args = append(args, consentNote)
-			}
-			if file := appendLog(dir, args...); file != nil {
+			if file := appendLog(dir, "elevated mode: requesting UAC relaunch",
+				"hostNeedsElevation="+strconv.FormatBool(hostNeedsElevation),
+				"selfNeedsElevation="+strconv.FormatBool(selfNeedsElevation)); file != nil {
 				file.Close()
 			}
 		}
-		if !allowed {
-			if !messageShown {
-				messageBox(productName(profile), "无法自动切换到普通用户权限。\n\n请重新运行新版安装程序；若检测到桌面无法降权，可阅读风险提示并选择兼容安装。普通电脑请确认 UAC 已开启，然后直接双击快捷方式。", mbOK|mbIconWarning)
-			}
+		if relaunchErr := relaunchElevated(appDir); relaunchErr != nil {
+			messageBox(productName(profile), "需要管理员权限才能启动当前配置的 WorkBuddy。\n\n请在弹出 UAC 提示时选择“是”，或以管理员身份运行 keepWork。\n\n详情："+relaunchErr.Error()+"\n\n（详见 native-launcher.log）", mbOK|mbIconError)
 			os.Exit(exitElevated)
 		}
+		os.Exit(0)
 	}
 
 	// 旧版 WorkDaddy 还开着就先问一句：它占着 CDP/UI 端口，
@@ -2027,6 +2441,20 @@ func main() {
 	if err != nil {
 		messageBox(productName(profile), "无法创建启动锁："+err.Error(), mbOK|mbIconError)
 		os.Exit(exitFailure)
+	}
+	if alreadyRunning && elevated && wantElevatedMode {
+		// 管理员模式下，本实例是普通权限入口通过 UAC 拉起来的：普通实例在
+		// ShellExecuteW 返回后才退出，可能还短暂持有启动锁。等它释放再取锁，
+		// 否则这里会误判「已在运行」静默退出，用户看到 UAC 点了「是」却什么都没发生。
+		for attempt := 0; attempt < 80 && alreadyRunning; attempt++ {
+			_ = syscall.CloseHandle(mutex)
+			time.Sleep(250 * time.Millisecond)
+			mutex, alreadyRunning, err = acquireMutex(profile)
+			if err != nil {
+				messageBox(productName(profile), "无法创建启动锁："+err.Error(), mbOK|mbIconError)
+				os.Exit(exitFailure)
+			}
+		}
 	}
 	defer syscall.CloseHandle(mutex)
 	if alreadyRunning {

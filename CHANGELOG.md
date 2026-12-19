@@ -7,6 +7,41 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.6.2] - 2026-12-19
+
+### 修复
+
+- **WorkBuddy 被设为「以管理员身份运行」后启动失败（错误码 14）**：`AppCompatFlags\Layers`
+  里的 `RUNASADMIN` 让普通权限的 keepWork 无法 `CreateProcess` 宿主（`ERROR_ELEVATION_REQUIRED`
+  → Node `EACCES`），而原实现又会在 UAC 开启的桌面上把自己降回普通令牌，两边都不提权。
+  现在检测到这种配置会自动以管理员自提权重启 keepWork，并在首次弹原生风险确认框
+  （默认「否」），不再报误导性的「请等待官方更新完成后重试」。见
+  `docs/管理员模式-20261218.md`。
+- **meta.json 读缓存可能返回旧配置（偶发）**：`readAutoCopyConfig` 用 `mtimeMs+size` 当指纹，
+  同一毫秒内、字节数相同的两次写入（典型：只翻转 `superseded` 标记）指纹完全一致，
+  缓存继续返回旧配置，表现为「刚加入的成员查不到 / 活跃成员还是上一个」，回归会偶发失败。
+  现在 `writeMeta` 写完显式作废该缓存，并加了确定性回归（冻结 stat 指纹）。
+
+### 新增
+
+- **管理员模式（opt-in）**：keepWork、后台 daemon/watchdog、宿主 WorkBuddy 全部以管理员权限
+  运行。触发信号为宿主 exe 的 `RUNASADMIN`、keepWork 自身 `RUNASADMIN`、命令行
+  `--elevated-mode`（或环境变量 `KEEPWORK_ELEVATED_MODE=1`）、安装目录 `keepWork.elevated`
+  标记文件；没有信号时行为完全不变，不会打扰普通用户。
+- 管理员模式下若检测到此前按普通权限启动的宿主，会**精确停止并以管理员权限重新拉起**
+  （即使它已带 CDP），保证「全部管理员」成立；提权状态探测改为三态
+  （elevated / standard / unknown），探测不到时 fail-closed 不重启宿主。
+- 新增只读诊断：`--elevation-state`（打印触发信号与许可状态）、
+  `--workbuddy-elevated`（运行中宿主的提权三态与 PID 清单）、`--workbuddy-privilege`。
+- 提权启动器现在允许结束**同一用户、同一会话**里普通权限的旧生命周期（标准 → 管理员
+  单向迁移）；反方向（普通进程结束提权进程）仍然拒绝。
+
+### 工程
+
+- 新增回归 `tools/test-elevated-mode.js`（32 项）、`TestProcessElevationThreeState` 等 4 个 Go
+  单测，以及 `test-lineage-exclusivity` 场景 8（确定性复现缓存缺陷）；源码不变量 129 → 136 项，
+  回归套数 34 → 35 套。
+
 ## [2.6.1] - 2026-12-18
 
 ### 变更

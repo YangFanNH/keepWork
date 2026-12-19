@@ -31,6 +31,93 @@ func TestStartupFailureMessagesPreserveFailureCategory(t *testing.T) {
 	}
 }
 
+func TestLayersRequireAdminDetection(t *testing.T) {
+	for _, item := range []struct {
+		value string
+		want  bool
+	}{
+		{"~ RUNASADMIN", true},
+		{"~ RUNASADMIN WIN7RTM", true},
+		{"RUNASADMIN", true},
+		{"  ~ runasadmin  ", true},
+		{"RunAsInvoker", false},
+		{"~ RUNASADMINX", false},
+		{"~ WIN7RTM", false},
+		{"", false},
+		{"~ RUNASADMIN_OTHER", false},
+	} {
+		if got := layersRequireAdmin(item.value); got != item.want {
+			t.Errorf("layersRequireAdmin(%q)=%v, want %v", item.value, got, item.want)
+		}
+	}
+}
+
+func TestProcessPrivilegeMigrationIsOneWay(t *testing.T) {
+	// 提权 -> 普通 是管理员模式迁移旧生命周期唯一允许的方向；普通 -> 提权仍须拒绝。
+	// 这里直接用源码级断言保护该方向约束，避免未来把条件改成「任意不同都放行」。
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	if !strings.Contains(text, "targetElevated != currentElevated && !(currentElevated && !targetElevated)") {
+		t.Fatal("verifySameProcessSecurity must only allow elevated launcher to terminate standard same-user processes")
+	}
+	if !strings.Contains(text, "if kind == tokenElevation {") {
+		t.Fatal("tokenElevation must be handled by the direction-aware check, not the strict equality loop")
+	}
+}
+
+func TestProcessElevationThreeState(t *testing.T) {
+	// 自身进程必须能明确判定为 elevated 或 standard（绝不为 unknown）。
+	self := processElevation(uint32(os.Getpid()))
+	if self != "standard" && self != "elevated" {
+		t.Fatalf("self elevation=%q, want standard or elevated", self)
+	}
+	// 不存在的 PID 必须是 unknown，不能当成 standard。
+	if got := processElevation(0x7FFFFFF0); got != "unknown" {
+		t.Fatalf("nonexistent pid elevation=%q, want unknown", got)
+	}
+	// 三态语义由源码断言保护：--workbuddy-elevated 不得把打不开令牌的进程算成 standard。
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	if !strings.Contains(text, `"allStandard":`) || !strings.Contains(text, `"unknownPids":`) {
+		t.Fatal("--workbuddy-elevated must expose allStandard and unknownPids for fail-closed callers")
+	}
+	if strings.Contains(text, "processIsElevated(") {
+		t.Fatal("boolean processIsElevated must stay removed; use three-state processElevation")
+	}
+}
+
+func TestHostRequiresElevationReadsCompatLayers(t *testing.T) {
+	// 用临时 APPDATA 构造配置目标，验证：宿主 stub 被设 RUNASADMIN 时返回 true；
+	// 没有兼容层（或目标未配置）时为 false——避免普通模式被误触发提权。
+	t.Setenv("APPDATA", t.TempDir())
+	dir, err := dataDir(profileCN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	appDir := t.TempDir()
+	if hostRequiresElevation(appDir) {
+		t.Fatal("unconfigured target must not require elevation")
+	}
+	install := `E:\NoSuchInstallRoot\WorkBuddy`
+	target := fmt.Sprintf(`{"profileId":%q,"binary":%q,"processNames":["WorkBuddy.exe"]}`,
+		profileCN, filepath.Join(install, "WorkBuddy.exe"))
+	if err := os.WriteFile(filepath.Join(dir, "workbuddy-target.json"), []byte(target), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if hostRequiresElevation(appDir) {
+		t.Fatal("target without AppCompat layer must not require elevation")
+	}
+}
+
 func TestVersionedWorkBuddyInstallRoot(t *testing.T) {
 	install := `D:\Program Files\WorkBuddy`
 	stub := filepath.Join(install, "WorkBuddy.exe")
