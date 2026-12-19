@@ -1,0 +1,52 @@
+name: Pages
+
+# 宣传页（site/）发布到 GitHub Pages。
+#
+# 为什么单独一个 workflow，而且只看 site/** 的改动：
+#   1. release.yml 由 v* 标签触发，ci.yml 由 main 的任意推送触发（跑 Windows 回归）。
+#      宣传页改文案不该顺带跑一遍 35 套回归，所以这里用 paths 过滤隔开。
+#   2. 发布源选 GitHub Actions 而不是「Deploy from a branch」：分支模式只认根目录与 /docs，
+#      而本仓 /docs 是工程复盘，不能连内部记录一起发到公网。
+#
+# 首次启用需要在仓库 Settings → Pages → Source 里选 “GitHub Actions”（不落 git，只能手工点一次）。
+# 建议再给 github-pages 环境加一条「仅 main 可部署」的保护规则。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+# 只读仓库内容 + 发布 Pages 所需的两个权限；id-token 由 deploy-pages 用于换取部署令牌
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只允许一个部署；不要取消进行中的生产部署，否则线上会停在半新半旧
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 发布宣传页
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # 纯静态目录，没有构建步骤：site/index.html 必须是产物顶层且大小写一致
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

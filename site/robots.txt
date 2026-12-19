@@ -1,0 +1,5 @@
+# keepWork 宣传页
+User-agent: *
+Allow: /
+
+Sitemap: https://yangfannh.github.io/keepWork/sitemap.xml

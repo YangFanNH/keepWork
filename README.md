@@ -5,10 +5,13 @@
 [![node](https://img.shields.io/badge/node-%E2%89%A522.5-informational)](package.json)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#环境要求)
 [![CI](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml/badge.svg)](https://github.com/YangFanNH/keepWork/actions/workflows/ci.yml)
+[![Pages](https://github.com/YangFanNH/keepWork/actions/workflows/pages.yml/badge.svg)](https://yangfannh.github.io/keepWork/)
 
 WorkBuddy 桌面端的第三方增强面板：**多账号、会话同步、额度看板、会话增强**。
 它不替换宿主文件——启动 WorkBuddy 时打开本机回环 CDP 端口，把面板注入渲染进程，
 所有能力都收在面板的四个页签里。容器外的宿主代码一行不动，卸载即完全还原。
+
+**宣传页**：[yangfannh.github.io/keepWork](https://yangfannh.github.io/keepWork/)（[English](https://yangfannh.github.io/keepWork/en/)）
 
 当前版本 **2.6.2**（宿主 WorkBuddy 5.13.2 实测，5.12.3 / 5.13.0 / 5.13.1 / 5.13.2 已验证）。
 
@@ -314,6 +317,7 @@ scripts/                 本体源码（入库）
   windows-native/        Go 原生 helper
 tools/                   校验、回归、只读诊断、版本工具
 docs/                    缺陷复盘与维护规范（中文工程记录）
+site/                    宣传页（纯静态，GitHub Pages 发布目录）
 .github/                 CI 与 issue / PR 模板
 output/                  本机编译产物（不入库）
 ```

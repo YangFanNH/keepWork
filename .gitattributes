@@ -33,3 +33,10 @@ scripts/assets/dmg-layout/*.DS_Store binary
 *.md  text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+
+# 宣传页（site/）是纯静态站点，统一 LF：Windows 上编辑后推到 Pages 不应带 CRLF
+*.html text eol=lf
+*.css  text eol=lf
+*.svg  text eol=lf
+*.xml  text eol=lf
+*.txt  text eol=lf

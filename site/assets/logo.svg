@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" role="img" aria-label="keepWork">
+  <!-- 新品牌图标：深蓝渐变圆角方块 + 白色 K 字标（三根圆头笔画）。
+       几何与 tools/make-ico.js 完全一致，保证面板、ICO、ICNS 同源。 -->
+  <defs>
+    <linearGradient id="keepwork-bg" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4c8dff"/>
+      <stop offset="1" stop-color="#1e3fa8"/>
+    </linearGradient>
+    <clipPath id="keepwork-mask">
+      <rect width="1024" height="1024" rx="230.4"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#keepwork-mask)">
+    <rect width="1024" height="1024" fill="url(#keepwork-bg)"/>
+    <g fill="none" stroke="#ffffff" stroke-linecap="round">
+      <path d="M353.28 250.88V773.12" stroke-width="67.584"/>
+      <path d="M353.28 512L670.72 250.88" stroke-width="60.416"/>
+      <path d="M353.28 512L670.72 773.12" stroke-width="60.416"/>
+    </g>
+  </g>
+</svg>

@@ -15,7 +15,7 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "check": "node tools/check-syntax.js && node tools/check-version.js && node tools/verify-sources.js && node tools/check-packaging.js",
+    "check": "node tools/check-syntax.js && node tools/check-version.js && node tools/verify-sources.js && node tools/check-packaging.js && node tools/check-site.js",
     "verify": "node tools/verify-sources.js",
     "test": "node tools/run-tests.js",
     "ci": "npm run check && npm test",
