@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>keepWork — WorkBuddy 多账号切换与增强面板（开源）</title>
-<meta name="description" content="WorkBuddy 桌面端的第三方增强面板：多账号一键切换、会话跨账号双向同步、额度看板。不改官方安装包，零遥测，MIT 开源。">
+<meta name="description" content="WorkBuddy 多开怎么办？官方单实例只能开一个窗口，keepWork 让你在一个窗口里管理多个账号：一键切换不用重登、会话跨账号双向同步。不改官方安装包，零遥测，MIT 开源。">
 <meta name="author" content="YangFanNH">
 <meta name="theme-color" content="#0b1220">
 <link rel="canonical" href="https://yangfannh.github.io/keepWork/">
@@ -82,6 +82,14 @@
     {
       "@type": "FAQPage",
       "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "WorkBuddy 能多开吗？双开怎么做？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "官方客户端是单实例的：同一份安装同时只能开一个窗口，所以严格意义的「多开」做不到。若确实要并行跑两份，需要让它们各自使用独立的数据目录，那是另一类做法，keepWork 不做这件事。keepWork 解决的是另一头的问题：在一个窗口里管理多个账号，切换不用重新登录，会话跨账号双向同步。"
+          }
+        },
         {
           "@type": "Question",
           "name": "keepWork 会导致 WorkBuddy 封号或违反条款吗？",
@@ -331,6 +339,14 @@
     </div>
 
     <div class="kw-faq-grid">
+      <div>
+        <h3>WorkBuddy 能多开吗？双开怎么做？</h3>
+        <p>
+          官方客户端是单实例的：同一份安装同时只能开一个窗口，所以严格意义的「多开」做不到。
+          若确实要并行跑两份，得让它们各自使用独立的数据目录——那是另一类做法，keepWork 不做这件事。
+          <b>它解决的是另一头的问题</b>：一个窗口里管理多个账号，切换不用重新登录。
+        </p>
+      </div>
       <div>
         <h3>会不会封号？</h3>
         <p>
