@@ -68,11 +68,26 @@ mkdir -p "$NODE_CACHE"
 
 # 正式 Windows 入口是自包含原生 EXE。它负责标准权限、单实例、原生对话框和
 # 精确进程检测；普通启动不再经过 cmd/vbs/PowerShell/CIM。
-GO_BIN="${KEEPWORK_GO:-go}"
-if ! command -v "$GO_BIN" >/dev/null 2>&1 && [ ! -x "$GO_BIN" ]; then
-  echo "错误：缺少 Go 1.24+（可设置 KEEPWORK_GO 指向 go.exe）" >&2
+GO_BIN="${KEEPWORK_GO:-}"
+if [ -z "$GO_BIN" ] && command -v go >/dev/null 2>&1; then
+  GO_BIN="go"
+fi
+# PATH 里没有 Go 时回落到本机工具链目录：可能装着多个版本，按版本号取最新的。
+# 不要在这里写死 go1.27.5 之类的具体版本，升级 Go 之后路径会静默失效。
+if [ -z "$GO_BIN" ] && [ -d "$HOME/.keepwork-toolchains" ]; then
+  go_candidates="$(ls -1d "$HOME"/.keepwork-toolchains/go*/bin/go.exe 2>/dev/null || true)"
+  if [ -n "$go_candidates" ]; then
+    # sort -V 只有 GNU / 新版 BSD 才有；不支持时按原顺序取第一个能执行的
+    for candidate in $(printf '%s\n' "$go_candidates" | sort -rV 2>/dev/null || printf '%s\n' "$go_candidates"); do
+      if [ -x "$candidate" ]; then GO_BIN="$candidate"; break; fi
+    done
+  fi
+fi
+if [ -z "$GO_BIN" ] || { ! command -v "$GO_BIN" >/dev/null 2>&1 && [ ! -x "$GO_BIN" ]; }; then
+  echo "错误：缺少 Go 1.24+（可设置 KEEPWORK_GO 指向 go.exe，或把工具链放到 ~/.keepwork-toolchains/go<版本>/）" >&2
   exit 2
 fi
+echo "==> Go: $GO_BIN"
 NATIVE_LAUNCHER="$NODE_CACHE/keepWork.exe"
 echo "==> 编译原生 Windows 启动器"
 # 图标与版本信息由 go-winres 生成 rsrc_windows_amd64.syso，再被包模式 go build 链进 exe。

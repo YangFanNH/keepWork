@@ -159,7 +159,7 @@ cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 # Build the native launcher yourself (Go >= 1.24); output goes to output/ then syncs to the repo root
 pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
 
-# Verify source integrity (136 invariants)
+# Verify source integrity (137 invariants)
 node tools/verify-sources.js
 ```
 
@@ -231,7 +231,7 @@ Please report vulnerabilities privately; see [`SECURITY.md`](SECURITY.md).
 ## Development
 
 ```bash
-npm run check      # syntax + version + 136 source invariants + packaging integrity
+npm run check      # syntax + version + 137 source invariants + packaging integrity
 npm test           # 35 regression suites (seconds)
 npm run ci         # both of the above
 

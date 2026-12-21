@@ -57,6 +57,28 @@ function Get-SourceVersion {
   return $match.Groups[1].Value
 }
 
+function Find-CachedGoExecutable {
+  # 本机工具链目录里可能同时躺着多个 Go 版本。这里按版本号选最新的那个，
+  # 不写死单一路径 —— 写死 go1.27.0 这类具体版本号，换 Go 之后建包会突然
+  # 报「找不到 Go」，而报错信息看不出是路径过期。
+  $toolchains = Join-Path $env:USERPROFILE '.keepwork-toolchains'
+  if (-not (Test-Path -LiteralPath $toolchains -PathType Container)) { return '' }
+  $best = ''
+  $bestVersion = $null
+  foreach ($dir in Get-ChildItem -LiteralPath $toolchains -Directory -ErrorAction SilentlyContinue) {
+    if ($dir.Name -notmatch '^go(?<ver>\d+\.\d+(\.\d+)?)$') { continue }
+    $candidate = Join-Path $dir.FullName 'bin\go.exe'
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    $parsed = $null
+    if (-not [version]::TryParse($matches.ver, [ref]$parsed)) { continue }
+    if ($null -eq $bestVersion -or $parsed -gt $bestVersion) {
+      $bestVersion = $parsed
+      $best = $candidate
+    }
+  }
+  return $best
+}
+
 function Invoke-WindowsZipBuild {
   param(
     [Parameter(Mandatory)][string]$Bash,
@@ -150,13 +172,10 @@ try {
   if (-not $GoPath) {
     $goCommand = Get-Command go.exe -ErrorAction SilentlyContinue
     if ($goCommand) { $GoPath = $goCommand.Source }
-    if (-not $GoPath) {
-      $cachedGo = Join-Path $env:USERPROFILE '.keepwork-toolchains\go1.27.0\bin\go.exe'
-      if (Test-Path -LiteralPath $cachedGo -PathType Leaf) { $GoPath = $cachedGo }
-    }
+    if (-not $GoPath) { $GoPath = Find-CachedGoExecutable }
   }
   if (-not $GoPath -or -not (Test-Path -LiteralPath $GoPath -PathType Leaf)) {
-    throw '找不到 Go 1.24+；请安装 Go 或使用 -GoPath 指定 go.exe。'
+    throw '找不到 Go 1.24+；请安装 Go、使用 -GoPath 指定 go.exe，或把工具链解压到 %USERPROFILE%\.keepwork-toolchains\go<版本>\。'
   }
 
   New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null

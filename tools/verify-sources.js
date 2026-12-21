@@ -818,6 +818,16 @@ const RULES = [
     why: '文件模式 go build main.go 不会链接同目录的 rsrc_windows_amd64.syso，图标与版本信息会静默丢失',
   },
   {
+    id: 'build-go-toolchain-autodetect',
+    file: 'build-win-zip.sh',
+    needle: '.keepwork-toolchains',
+    min: 1,
+    title: '构建脚本自动探测本机 Go 工具链，不写死版本路径',
+    why: '原先写死 go1.27.0 / go1.27.5：本机工具链一升级就报「找不到 Go 1.24+」，'
+      + '报错看着像环境缺失。三个入口（build-win-zip.sh / build-win-release.ps1 / '
+      + 'build-windows-native.ps1）都要按「显式参数 → PATH → 工具链目录里版本号最大」的顺序找',
+  },
+  {
     id: 'daemon-versioned-app',
     file: 'daemon.js',
     needle: 'PROFILE_QUERY_PROCESS_NAMES',

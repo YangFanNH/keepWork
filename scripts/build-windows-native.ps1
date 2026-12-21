@@ -22,8 +22,23 @@ if (-not $GoPath) {
   if ($command) { $GoPath = $command.Source }
 }
 if (-not $GoPath) {
-  $userToolchain = Join-Path $env:USERPROFILE '.keepwork-toolchains\go1.27.5\bin\go.exe'
-  if (Test-Path -LiteralPath $userToolchain -PathType Leaf) { $GoPath = $userToolchain }
+  # 本机工具链目录可能装着多个 Go 版本，取版本号最大的那个。
+  # 别写死 go1.27.5 这类具体版本：升级 Go 之后路径会静默失效。
+  $toolchains = Join-Path $env:USERPROFILE '.keepwork-toolchains'
+  if (Test-Path -LiteralPath $toolchains -PathType Container) {
+    $bestVersion = $null
+    foreach ($dir in Get-ChildItem -LiteralPath $toolchains -Directory -ErrorAction SilentlyContinue) {
+      if ($dir.Name -notmatch '^go(?<ver>\d+\.\d+(\.\d+)?)$') { continue }
+      $candidate = Join-Path $dir.FullName 'bin\go.exe'
+      if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+      $parsed = $null
+      if (-not [version]::TryParse($matches.ver, [ref]$parsed)) { continue }
+      if ($null -eq $bestVersion -or $parsed -gt $bestVersion) {
+        $bestVersion = $parsed
+        $GoPath = $candidate
+      }
+    }
+  }
 }
 if (-not $GoPath -or -not (Test-Path -LiteralPath $GoPath -PathType Leaf)) {
   throw 'Go 1.24+ was not found. Install Go or pass -GoPath.'

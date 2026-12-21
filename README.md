@@ -152,7 +152,7 @@ cp -r "/path/to/keepWork/scripts/node_modules" scripts/node_modules
 # 原生启动器自己编译（Go ≥ 1.24），产物进 output/ 后自动同步到根目录
 pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe
 
-# 校验源码完整性（136 项不变量）
+# 校验源码完整性（137 项不变量）
 node tools/verify-sources.js
 ```
 
@@ -225,7 +225,7 @@ WorkBuddy 启动
 ## 开发
 
 ```bash
-npm run check      # 语法 + 版本号 + 136 项源码不变量 + 打包完整性
+npm run check      # 语法 + 版本号 + 137 项源码不变量 + 打包完整性
 npm test           # 35 套回归（秒级）
 npm run ci         # 上面两个都跑
 

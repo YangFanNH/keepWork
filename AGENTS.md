@@ -18,7 +18,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（136 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/verify-sources.js`（137 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
    `node tools/run-tests.js`（35 套回归）。
 
 ## 常用命令
@@ -47,9 +47,19 @@ npm run audit:native                    # 宿主升级后只读审计：原生�
 go install github.com/tc-hib/go-winres@latest
 
 pwsh -File scripts/build-windows-native.ps1 `
-  -OutputPath output/keepWork.exe `
-  -GoPath "$env:USERPROFILE\.keepwork-toolchains\go1.27.5\bin\go.exe"
+  -OutputPath output/keepWork.exe
 ```
+
+**Go 路径自动探测，别写死版本号。** 三个构建入口（`build-windows-native.ps1`、
+`build-win-release.ps1`、`build-win-zip.sh`）都按这个顺序找 Go：`-GoPath` / `KEEPWORK_GO`
+显式指定 → PATH 里的 `go` → `%USERPROFILE%\.keepwork-toolchains\go<版本>\bin\go.exe`
+里**版本号最大**的那个。以前这里写死过 `go1.27.0` / `go1.27.5`，只要本机工具链一升级，
+脚本就报「找不到 Go 1.24+」，报错信息还看不出是路径过期 —— 不要改回去。
+
+> 本机没装 Inno Setup 6（`ISCC.exe`）时，`build-win-release.ps1`（四 profile + Setup.exe）
+> 会在第一步就退出。只要便携 ZIP 的话用单 profile：
+> `KEEPWORK_BUILD_PROFILE=workbuddy-cn KEEPWORK_BUILD_VERSION=x.y.z bash scripts/build-win-zip.sh`，
+> 产物是 `release/windows/keepWork-x.y.z-win64.zip`。
 
 构建完会自动把产物同步到仓库根目录（`-DeployToRoot` 默认开）。**只有根目录那份能运行**：
 启动器按自身所在目录推导安装目录，放在 `output/` 里会找不到 `scripts/`，
