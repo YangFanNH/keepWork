@@ -10,8 +10,9 @@
  * 本脚本一次改完：
  *   1. scripts/daemon.js   DAEMON_VERSION + DAEMON_BUILD_ID 的版本段
  *   2. package.json        version
- *   3. README.md           正文里的版本号（含徽章）
- *   4. CHANGELOG.md        插入新版本小节（已存在则跳过）
+ *   3. README.md / README.en.md  正文里的版本号（含徽章）
+ *   4. site/index.html、site/en/index.html  宣传页的 softwareVersion 与 vX.Y.Z
+ *   5. CHANGELOG.md        插入新版本小节（已存在则跳过）
  *
  * 用法：
  *   node tools/bump-version.js 1.3.1
@@ -32,6 +33,9 @@ const README = path.join(ROOT, 'README.md');
 // 否则英文读者会看到旧版本。check-version.js 不校验它，所以漏改不会报错。
 const README_EN = path.join(ROOT, 'README.en.md');
 const CHANGELOG = path.join(ROOT, 'CHANGELOG.md');
+// 宣传页（GitHub Pages）里写着 softwareVersion 与页头 `vX.Y.Z`，check-site.js 会拿它
+// 和 DAEMON_VERSION 逐个比对。漏改就会在 `npm run check` 直接打挂，所以放在这里统一同步。
+const SITE_PAGES = [path.join(ROOT, 'site', 'index.html'), path.join(ROOT, 'site', 'en', 'index.html')];
 
 const argv = process.argv.slice(2);
 const DRY = argv.includes('--dry-run');
@@ -100,6 +104,14 @@ for (const file of [README, README_EN]) {
   const escaped = current.replace(/\./g, '\\.');
   const next = text.replace(new RegExp(`\\b${escaped}\\b`, 'g'), target);
   plan(file, next);
+}
+
+// 宣传页里的版本号不带词边界可用（`v2.6.2` 的 v 与 2 之间没有 \b），
+// 直接按完整旧版本串替换：既能命中 "softwareVersion": "x.y.z"，也能命中 vX.Y.Z。
+for (const file of SITE_PAGES) {
+  if (!fs.existsSync(file)) continue;
+  const text = fs.readFileSync(file, 'utf8');
+  plan(file, text.split(current).join(target));
 }
 
 if (fs.existsSync(CHANGELOG)) {

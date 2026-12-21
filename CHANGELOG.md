@@ -7,6 +7,25 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.6.3] - 2026-12-21
+
+### 修复
+
+- **本机 Go 工具链升级后打包报「找不到 Go 1.24+」**：三个构建入口各自把 Go 路径写死成
+  `go1.27.0` / `go1.27.5` 的具体版本，工具链一升级路径就静默失效，而报错信息看着像
+  环境缺失（`build-win-release.ps1` 写死 go1.27.0，本机升到 1.27.5 后整包打不出来）。
+  现在统一为「显式参数（`-GoPath` / `KEEPWORK_GO`）→ PATH 里的 `go` →
+  `%USERPROFILE%\.keepwork-toolchains\go<版本>\bin\go.exe` 里版本号最大的那个」，
+  找不到时提示把工具链放到该目录。只影响本地/CI 打包，不影响运行中的 keepWork。
+
+### 修复（发布工具）
+
+- **升版本号会让 `npm run check` 直接失败**：`check-site.js` 要求宣传页的
+  `softwareVersion` 与页头 `vX.Y.Z` 跟 `DAEMON_VERSION` 一致，但 `bump-version.js`
+  只同步 README，`site/` 被漏在外面，每次发版都要手工补。现在 `bump-version`
+  一并同步 `site/index.html` 与 `site/en/index.html`。同时去掉关于页截图 alt 里
+  钉死的版本号 —— 截图不会每次发版都重拍，钉住版本必然和画面内容对不上。
+
 ## [2.6.2] - 2026-12-19
 
 ### 修复
