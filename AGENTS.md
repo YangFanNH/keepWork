@@ -18,7 +18,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（137 项不变量）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/verify-sources.js`（当前 138 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
    `node tools/run-tests.js`（35 套回归）。
 
 ## 常用命令
@@ -70,6 +70,41 @@ pwsh -File scripts/build-windows-native.ps1 `
 不会链接同目录的 `.syso`，图标会丢。
 
 `scripts/runtime/`（内置 Node）与 `scripts/node_modules/` 同样不入库，从发行包复制。
+
+## 本地开发收尾（Windows 本机流程，按环境自行适配）
+
+> **这是本地开发的工作习惯，不是发布规则。** 发布仍走 `.github/workflows/release.yml`
+> 与 `scripts/build-win-release.ps1`，照常产出 `Setup.exe` 与 `-Portable-` zip；
+> 不要因为这一节去删发布链或改 CI。macOS/Linux 见各自的构建脚本。
+
+本地开发只需要**仓库根目录的那一份 `keepWork.exe`**（必须与 `scripts/` 同级：启动器按自身
+位置推导安装目录，放进 `output/` 会找不到 `scripts/`）。本机可以不额外保留安装版或便携
+zip —— 改完代码重编这一份、重启即可。
+
+环境前提（缺了会构建失败；路径都由脚本自动探测，不必写死）：
+
+- **Go 1.24+**：`go` 在 PATH，或解压到 `%USERPROFILE%\.keepwork-toolchains\go<版本>\`
+- **go-winres**：`go install github.com/tc-hib/go-winres@latest`（缺它只是 exe 没有图标与版本信息）
+- **`scripts/runtime/`（内置 Node）与 `scripts/node_modules/ws`**：都不入库，需从发行包复制
+
+**本地改动做完后的收尾（照做，不要让用户去跑安装程序）：**
+
+1. `npm run ci` —— 源码不变量与 35 套回归必须全过（项数以 `node tools/verify-sources.js` 实际输出为准）
+2. 改动关键/量大时**先问用户是否升版本**；同意后 `node tools/bump-version.js x.y.z`，
+   并手工补 `CHANGELOG.md` 条目（bump 只写「（待补充…）」占位符）
+3. `pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe`
+   —— `-DeployToRoot` 默认开，产物会自动同步到仓库根 `keepWork.exe`
+4. 确认 `scripts/runtime/node/node.exe` 与 `scripts/node_modules/ws` 还在：两者都在
+   `.gitignore` 里，`git clean -xdf` 或新机器 clone 后没有，缺了启动即报
+   「安装文件不完整：找不到内置 Node.js」（从发行包复制回来即可）
+5. 提交 git，然后只告诉用户一句：关闭 keepWork/WorkBuddy 后双击仓库根的 `keepWork.exe`
+
+**从远端拉取时**：先确认工作区干净 → `git fetch --all --tags --prune && git pull` →
+若 `DAEMON_VERSION` 变了，补齐 `scripts/runtime` 与 `node_modules` → 照 1 / 3 / 4 走一遍 →
+再让用户重启。
+
+> 只改 `scripts/*.js` 时重启即生效，但仍要重编 exe：根目录那份必须与源码版本号一致，
+> 否则关于页与日志显示的版本会落后于实际代码。
 
 ## 代码地图（按「要改什么」找）
 
