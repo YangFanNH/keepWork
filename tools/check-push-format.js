@@ -71,12 +71,13 @@ function main() {
   const remote = detectRemoteFormat(readRemoteRefs(refsFile));
 
   if (!remote) {
-    console.log(`本地 ${FORMAT_NAME[local] || local}，远程是空仓库（无 ref），跳过格式检查`);
+    // 提示用 ASCII：这个脚本在 GBK 代码页的 cmd 里跑，中文输出会变乱码
+    console.log(`hash format: local ${FORMAT_NAME[local] || local}; remote repo has no refs, format check skipped`);
     return;
   }
 
   if (local === remote) {
-    console.log(`哈希算法一致：${FORMAT_NAME[local] || local}`);
+    console.log(`hash format ok: ${FORMAT_NAME[local] || local}`);
     return;
   }
 

@@ -93,12 +93,20 @@ node tools\scrub-history.js --history --check >nul 2>&1
 if errorlevel 1 (
   echo   [!] 历史提交里有本机标识，正在重写历史清除
   echo       会改变全部提交哈希，原历史会备份到 .backup 目录
-  where bash >nul 2>&1
-  if errorlevel 1 (
-    echo   [X] 需要 Git Bash 才能重写历史，请用 Git for Windows 自带的 bash
+  rem 只认 Git for Windows 自带的 bash。System32\bash.exe 是 WSL：反斜杠会被当转义、
+  rem WSL 里也没有 git 与 node，拿它跑 scrub-history-git.sh 必然失败并中止发布。
+  rem 装在非默认位置时，用 KEEPWORK_GITBASH 指定 bash.exe 的完整路径。
+  set "GITBASH=%KEEPWORK_GITBASH%"
+  if not defined GITBASH if exist "%ProgramFiles%\Git\bin\bash.exe" set "GITBASH=%ProgramFiles%\Git\bin\bash.exe"
+  if not defined GITBASH if exist "%ProgramFiles%\Git\usr\bin\bash.exe" set "GITBASH=%ProgramFiles%\Git\usr\bin\bash.exe"
+  if not defined GITBASH if exist "%LocalAppData%\Programs\Git\bin\bash.exe" set "GITBASH=%LocalAppData%\Programs\Git\bin\bash.exe"
+  if not defined GITBASH (
+    echo   [X] 找不到 Git for Windows 自带的 bash（WSL 的 bash 不能用来重写历史）
+    echo       请安装 Git for Windows，或用 KEEPWORK_GITBASH 指定 bash.exe 完整路径
     goto :abort
   )
-  bash tools\scrub-history-git.sh
+  echo   使用 Git Bash：!GITBASH!
+  "!GITBASH!" tools\scrub-history-git.sh
   if errorlevel 1 (
     echo   [X] 历史清洗失败，已中止
     goto :abort

@@ -7,6 +7,28 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.6.6] - 2026-12-22
+
+### 修复（发布工具）
+
+- **装了 WSL 的机器上 `push-to-github.bat` 会在历史清洗这一步中止**：脚本原来用
+  `where bash` 找 shell，而 `C:\Windows\System32\bash.exe`（WSL）在 PATH 里排在
+  `Git\bin` 前面，于是 `tools/scrub-history-git.sh` 被 WSL bash 执行 —— WSL 把反斜杠
+  当转义、内部也没有 git 与 node，必然失败并打「历史清洗失败，已中止」。现在只认
+  Git for Windows 的 bash（`%ProgramFiles%\Git\bin`、`usr\bin`、`%LOCALAPPDATA%\Programs\Git\bin`），
+  装在别处时用 `KEEPWORK_GITBASH` 指定完整路径。`tools/verify-sources.js` 新增
+  `push-bat-git-bash-only` 不变量守住这条探测顺序。
+- **`check-push-format.js` 的正常提示在 GBK 控制台下乱码**（node 输出 UTF-8、cmd 用 936
+  代码页，变成「鍝堝笇绠楁硶涓€鑷」）：正常路径的两条提示改为 ASCII，报错指引保持中文不动。
+  只影响命令行观感，判断逻辑不变。
+
+### 文档
+
+- `AGENTS.md` 发布章节补充两条实操约束：自动化调用必须写 `& ".\push-to-github.bat"`
+  （`cmd /c` 会被部分终端与 Agent 工具直接拦截，看起来像脚本坏了）；`choice` / `pause`
+  在没有交互控制台时读不到按键，因此自动化只能在「工作区干净 + 版本号已升」的无交互
+  分支上运行。
+
 ## [2.6.5] - 2026-12-22
 
 ### 修复

@@ -256,6 +256,17 @@ bat 自动调 `bash tools/scrub-history-git.sh` 重写历史：先 `git bundle c
 UTF-8 源码与 GBK 的 `.cmd`，用 utf8 读 GBK 会得到替换字符、写回就改坏了历史文件。
 脚本自身把标识拆开拼接（`'YF' + 'NH'`），别改成硬编码整串，否则清洗工具自己成了泄露点。
 
+**自动化调用要写 `& ".\push-to-github.bat"`，不要写 `cmd /c "push-to-github.bat"`。**
+部分终端与 Agent 工具会直接拦截 `cmd.exe`（报「cmd.exe cannot be used」），看起来像脚本
+坏了，实际是调用通道被拦。同理：`choice` / `pause` 在没有交互控制台时拿不到按键，
+所以自动化只能在「工作区干净 + 版本号已升」的无交互分支上跑，否则行为不可预测。
+
+**重写历史用的 bash 必须是 Git for Windows 自带的那个。** bat 现在只认
+`%ProgramFiles%\Git\bin\bash.exe`、`...\usr\bin\bash.exe`、`%LOCALAPPDATA%\Programs\Git\bin\bash.exe`
+（或用 `KEEPWORK_GITBASH` 指定），**故意不再用 `where bash`**：装了 WSL 的机器上
+`where bash` 先命中 `C:\Windows\System32\bash.exe`，而 WSL 把反斜杠当转义、里面也没有
+git 与 node，`scrub-history-git.sh` 必失败，脚本会打「历史清洗失败，已中止」。
+
 ## 提交
 
 约定式提交 + 中文正文，正文写「为什么」。一次提交只做一件事。

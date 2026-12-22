@@ -828,6 +828,16 @@ const RULES = [
       + 'build-windows-native.ps1）都要按「显式参数 → PATH → 工具链目录里版本号最大」的顺序找',
   },
   {
+    id: 'push-bat-git-bash-only',
+    file: '../push-to-github.bat',
+    needle: 'KEEPWORK_GITBASH',
+    min: 1,
+    title: '推送脚本只用 Git for Windows 的 bash 重写历史',
+    why: '改用 where bash 时，装了 WSL 的机器会先命中 C:\Windows\System32\bash.exe；'
+      + 'WSL 把反斜杠当转义、也没有 git/node，scrub-history-git.sh 必定失败并中止发布'
+      + '（2026-12-22 实测：本机 where bash 解析到 WSL，Git Bash 其实在 %ProgramFiles%\\Git\\bin）',
+  },
+  {
     id: 'inno-runtime-skip-only-when-present',
     file: 'win/keepwork.iss',
     needle: "not FileExists(ExpandConstant('{app}\\scripts\\runtime\\node\\node.exe'))",
