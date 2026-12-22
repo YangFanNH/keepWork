@@ -103,7 +103,12 @@ begin
   // 已验证的 elevated 生命周期被保留时（错误码 13），旧 daemon 仍持有
   // runtime\node\node.exe 文件锁，跳过替换避免安装中途失败；下次启动时
   // 新版 watchdog 会用验证边界自行接管并替换旧进程。
-  Result := not PreserveExistingLifecycle;
+  // 但「旧 daemon 在别处运行」不等于「目标位置有文件」：全新安装时 {app}\scripts\runtime\node
+  // 本来是空的、没有任何锁，无脑跳过会装出一个空 runtime，启动直接报
+  // 「安装文件不完整：找不到内置 Node.js」（2026-12-22 实测）。
+  // 只有目标 node.exe 确实已存在时才可能是持锁升级场景，才允许跳过。
+  Result := (not PreserveExistingLifecycle) or
+    (not FileExists(ExpandConstant('{app}\scripts\runtime\node\node.exe')));
 end;
 
 function ShouldAutoLaunch(): Boolean;

@@ -828,6 +828,16 @@ const RULES = [
       + 'build-windows-native.ps1）都要按「显式参数 → PATH → 工具链目录里版本号最大」的顺序找',
   },
   {
+    id: 'inno-runtime-skip-only-when-present',
+    file: 'win/keepwork.iss',
+    needle: "not FileExists(ExpandConstant('{app}\\scripts\\runtime\\node\\node.exe'))",
+    min: 1,
+    title: '安装器仅在目标已存在 node.exe 时才跳过 runtime 复制',
+    why: 'ShouldReplaceRuntime 原来只判 not PreserveExistingLifecycle：旧 daemon 在别的目录运行'
+      + '（错误码 13）就会让全新安装也跳过 runtime\\node，装出一个空目录，启动即报'
+      + '「安装文件不完整：找不到内置 Node.js」（2026-12-22 实测）',
+  },
+  {
     id: 'daemon-versioned-app',
     file: 'daemon.js',
     needle: 'PROFILE_QUERY_PROCESS_NAMES',
