@@ -7,6 +7,28 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.6.5] - 2026-12-22
+
+### 修复
+
+- **安装版首次安装后启动报「安装文件不完整：找不到内置 Node.js」**：`keepwork.iss` 的
+  `ShouldReplaceRuntime` 原来只判 `not PreserveExistingLifecycle`。安装前探测到「已验证的
+  elevated 生命周期」的旧 daemon 正在别的目录运行时（`--stop-lifecycle` 返回 13），
+  `PreserveExistingLifecycle` 被置真，整个 `scripts\runtime\node\*` 复制被跳过；而全新安装
+  的目标目录本来是空的、根本没有文件锁，结果装出一个空的 runtime 目录，启动即报缺内置
+  Node。现在只有目标 `scripts\runtime\node\node.exe` 确实已存在（真正的持锁升级场景）
+  才允许跳过复制。`tools/verify-sources.js` 新增 `inno-runtime-skip-only-when-present`
+  不变量守住这条判断。
+
+### 文档
+
+- `AGENTS.md` 新增「本地开发收尾」约定：改完代码后重编仓库根的启动器（`-DeployToRoot`
+  自动同步）、确认 `scripts/runtime` 与 `node_modules` 在位，用户关闭并重新启动即可生效；
+  从远端拉取后同样走一遍。同时写明这条只是本地开发习惯，**发布仍走
+  `.github/workflows/release.yml` 与 `build-win-release.ps1` 产出 `Setup.exe` / `-Portable-`
+  zip**，不因该节改动发布链；环境相关路径一律用相对路径或 `%USERPROFILE%` 表述，
+  避免其他机器的读者被本机路径误导。
+
 ## [2.6.3] - 2026-12-21
 
 ### 修复
