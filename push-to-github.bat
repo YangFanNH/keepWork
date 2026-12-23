@@ -42,7 +42,7 @@ if errorlevel 1 (
 set "LOCKED=1"
 echo   单实例锁已获取
 rem ================= 0. 环境 =================
-echo [0/5] 检查环境
+echo [0/6] 检查环境
 where git >nul 2>&1
 if errorlevel 1 (
   echo   [X] 找不到 git，请先安装 Git for Windows 并加入 PATH
@@ -81,7 +81,7 @@ if errorlevel 1 (
 
 rem ================= 1. 隐私 =================
 echo.
-echo [1/5] 检查隐私残留
+echo [1/6] 检查隐私残留
 node tools\scrub-history.js --check >nul 2>&1
 if errorlevel 1 (
   echo   [X] 工作树里还有本机标识，先修掉再推：
@@ -117,7 +117,7 @@ if errorlevel 1 (
 
 rem ================= 2. 未提交改动 =================
 echo.
-echo [2/5] 检查未提交改动
+echo [2/6] 检查未提交改动
 for /f "delims=" %%s in ('git status --porcelain') do set "DIRTY=1"
 if defined DIRTY (
   git status --short
@@ -149,9 +149,24 @@ if exist "%DONEMARK%" (
     goto :done
   )
 )
-rem ================= 3. 连通性 =================
+
+rem ================= 3. 拉取最新代码 + 本地打包 =================
 echo.
-echo [3/5] 连接 GitHub
+echo [3/6] 拉取最新代码并本地打包
+rem 复用 pull-and-build.bat：拉取远程 main（--rebase，本地刚提交的改动会重放上去）
+rem 并打出 workbuddy-cn 便携包。传 called 让它不暂停、不弹横幅。
+call "%~dp0pull-and-build.bat" called
+if errorlevel 1 (
+  echo   [X] 拉取或打包失败，已中止（远程仓库没有任何东西被改动）
+  goto :abort
+)
+set "BUILT=1"
+rem 拉取可能改写 HEAD（rebase），幂等标记要按最终提交记
+for /f "delims=" %%h in ('git rev-parse HEAD') do set "HEADTIP=%%h"
+
+rem ================= 4. 连通性 =================
+echo.
+echo [4/6] 连接 GitHub
 echo   首次连接若弹出 GitHub 登录窗口，请在浏览器里完成授权
 git ls-remote --heads origin > "%LOG%" 2>&1
 if errorlevel 1 (
@@ -167,16 +182,16 @@ if errorlevel 1 (
   goto :abort
 )
 
-rem ================= 4. 推送分支 =================
+rem ================= 5. 推送分支 =================
 echo.
-echo [4/5] 推送 %BRANCH%
+echo [5/6] 推送 %BRANCH%
 git push -u origin %BRANCH%
 if errorlevel 1 goto :push_failed
 echo   分支已推送
 
-rem ================= 5. 标签 =================
+rem ================= 6. 标签 =================
 echo.
-echo [5/5] 打标签
+echo [6/6] 打标签
 for /f "usebackq delims=" %%v in (`node -p "require('./package.json').version"`) do set "VER=%%v"
 if not defined VER (
   echo   [!] 读不到 package.json 的版本号，跳过打标签
@@ -234,9 +249,10 @@ echo ==============================================================
 echo   仓库 %REMOTE_URL%
 echo   分支 %BRANCH%
 if defined TAG echo   标签 !TAG!
+if defined BUILT echo   本地便携包：release\windows\keepWork-!VER!-win64.zip
 echo.
-echo   下一步：在 GitHub 上基于该标签创建 Release 并上传安装包
-echo   %REMOTE_URL%/releases/new?tag=!TAG!
+echo   推标签后 GitHub Actions 会自动打包并发布 Release（Windows Setup/Portable、Linux deb）
+echo   查看进度：https://github.com/YangFanNH/keepWork/actions
 echo ==============================================================
 echo.
 pause

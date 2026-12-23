@@ -28,6 +28,8 @@ npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
 npm test           # 35 套回归（秒级）
 npm run ci         # 上面两个都跑
 
+pull-and-build.bat # 拉取 main + npm run ci + 打包 workbuddy-cn 便携包（不推送）
+
 node tools/bump-version.js <new-version>        # 升版本（同步 4 个文件）
 node tools/check-version.js             # 校验版本一致
 
@@ -125,7 +127,7 @@ zip —— 改完代码重编这一份、重启即可。
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
 | 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处，**精确匹配才算已验证**（补丁版 5.13.3 也要提示）；读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
 | 自动检查更新 / 一键自动安装 | `daemon.js` 的更新区段 + `update-assets.js`（资产分流）+ `apply-update.ps1/sh/vbs` | 更新源是 `UPDATE_REPO` 指向的本仓库 Releases（面板打开即 `force=1` 检查）。**替换前必须先结束安装目录里的 `keepWork.exe`**：它常驻前台并锁着自身（`main.go` 的 `cmd.Run` 阻塞），不结束则便携版 Move 不了目录、Setup 覆盖不了 exe；且顺序必须「启动器 → watchdog/daemon → WorkBuddy」，反过来启动器会先弹「启动失败」。Setup 静默安装**必须带 `/DIR`**，Inno 的 `DefaultDirName` 是 `%LOCALAPPDATA%\Programs`，否则另装一份。便携版只能拿 `-Portable-` ZIP、安装版只能拿 `Setup.exe`（串包会重复安装或绕开回滚）。改完跑 `test-update-assets` |
-| 上传 GitHub / 打发布标签 | `push-to-github.bat` + `tools/scrub-history*.js/sh` | **bat 必须 GBK + CRLF**，存 UTF-8 会把 `echo` 的命令名切掉；隐私要查两遍（工作树 + 历史），见下方「发布」 |
+| 上传 GitHub / 打发布标签 | `push-to-github.bat`（含拉取+打包）+ `pull-and-build.bat` + `tools/scrub-history*.js/sh` | **bat 必须 GBK + CRLF**，存 UTF-8 会把 `echo` 的命令名切掉；隐私要查两遍（工作树 + 历史），见下方「发布」 |
 
 ## 数据在哪（不在仓库里）
 
@@ -169,9 +171,16 @@ zip —— 改完代码重编这一份、重启即可。
 **才执行一遍** `push-to-github.bat`。用户没让升版本就不要推。推送脚本已做幂等与
 单实例保护（见下），正常流程中不要重复执行、更不要在上一次还没跑完时再启动一个。
 
-双击 `push-to-github.bat` 即可：查分支与远程 → 扫隐私 → 处理未提交改动 → 探测连通性
-→ 推 `main` → 按 `package.json` 版本自动打 `vX.Y.Z` 标签并推送。标签幂等：同版本重跑
-只跳过；版本号没升导致标签指向不一致时脚本要求先 `bump-version`，不会静默改标签。
+双击 `push-to-github.bat` 即可：查分支与远程 → 扫隐私 → 处理未提交改动 → 幂等检查
+→ **拉取远程最新代码并本地打包** → 探测连通性 → 推 `main` → 按 `package.json` 版本
+自动打 `vX.Y.Z` 标签并推送。标签幂等：同版本重跑只跳过；版本号没升导致标签指向不一致时
+脚本要求先 `bump-version`，不会静默改标签。
+
+只想同步最新代码、出便携包而不推送：双击根目录 `pull-and-build.bat`（拉取 `main` →
+`npm run ci` → `release\windows\keepWork-<版本>-win64.zip`）。`push-to-github.bat` 也以
+`pull-and-build.bat called` 复用同一份逻辑（不暂停、不弹横幅）：拉取走 `git pull --rebase`
+且要求工作区干净，本地提交会在远程新提交之上重放。两个 bat 都是 **GBK + CRLF**，
+改动必须按 GBK 读写（先 `iconv -f GBK` 转 UTF-8 编辑，再转回去）。
 
 **幂等 + 单实例锁**：脚本开头拿 `%TEMP%\keepwork-push.lock` 当互斥锁，抢不到锁就直接退出
 （提示已有实例在跑），`exit` 前统一删锁；上层再套一层「一轮改动只推一次」的确认，
