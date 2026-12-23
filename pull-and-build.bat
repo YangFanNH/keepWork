@@ -94,7 +94,7 @@ if /i "!OLDHEAD!"=="!NEWHEAD!" (
   for /f "delims=" %%c in ('git rev-list --count "!OLDHEAD!..HEAD"') do set "NEWCOUNT=%%c"
   echo   已拉取到最新，新增 !NEWCOUNT! 个提交
 )
-for /f "delims=" %%l in ('git log --oneline -1') do echo   当前提交：%%l
+for /f "delims=" %%l in ('git rev-parse --short HEAD') do echo   当前提交：%%l
 for /f "usebackq delims=" %%v in (`node -p "require('./package.json').version"`) do set "VER=%%v"
 
 rem ================= 3/4 校验 =================
@@ -102,7 +102,7 @@ echo.
 echo [3/4] 打包前校验（npm run ci）
 call npm run ci > "%LOG%" 2>&1
 if errorlevel 1 (
-  echo   [X] 校验或回归失败，先修好再打包：
+  echo   [X] 校验或回归失败，先修好再打包（完整输出见 "%LOG%"）：
   type "%LOG%"
   goto :fail
 )
@@ -111,9 +111,14 @@ echo   校验通过（源码不变量 + 回归）
 rem ================= 4/4 打包 =================
 echo.
 echo [4/4] 打包 %PROFILE% 便携版
+rem build-win-zip.sh 输出的是 UTF-8 中文；本 bat 与 cmd 默认是 GBK(936)，
+rem 不切码页的话打包日志会整片乱码（git log 里的中文标题同理）。只在打包期间切 65001。
+chcp 65001 >nul 2>&1
 set "KEEPWORK_BUILD_PROFILE=%PROFILE%"
 "!GITBASH!" scripts/build-win-zip.sh
-if errorlevel 1 (
+set "BUILD_ERR=%ERRORLEVEL%"
+chcp 936 >nul 2>&1
+if not "%BUILD_ERR%"=="0" (
   echo   [X] 打包失败，见上面输出
   goto :fail
 )
