@@ -2660,6 +2660,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '大批量删除免确认': 'Bulk delete without confirmation', '批量删除直接进回收站': 'Bulk deletes go straight to Trash',
     '系统级工具放行': 'Allow system-level tools', '系统管理命令直接执行': 'System admin commands run directly', '弹窗自动点允许': 'Auto-allow dialogs',
     '继续异常中断会话': 'Continue interrupted sessions', '检测到会话异常中断，自动让它继续。': 'Detected an interrupted session; letting it continue automatically.',
+    'Buddy 旅行': 'Buddy travel', '自动派出与领取': 'Auto travel & claim',
+    '后台自动选择 Buddy、派出旅行并领取旅行礼物': 'Automatically select a Buddy, send it traveling, and claim travel gifts in the background',
+    '开启后由内置「派猫猫旅行」任务定时执行': 'When on, the built-in Buddy travel task runs on a schedule',
+    '已开启：Buddy 旅行将自动派出并领取礼物': 'Enabled: Buddy travel will depart and claim gifts automatically',
+    '已关闭：Buddy 旅行不再自动执行': 'Disabled: Buddy travel will no longer run automatically',
     '暂存想法择机发送，发送后自动删除。': 'Stashed thoughts send at an opportunity, then are deleted automatically.',
     '悬停预览，点击或拖动快速定位消息。': 'Hover to preview; click or drag to jump to a message.',
     '选中会话消息文字后，一键插入输入框。': 'After selecting session message text, insert it into the composer with one click.',
@@ -10492,7 +10497,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!sessionsPane.dataset.built) buildSessionsPane();
         else refreshSessionsSilently();
       }
-      if (name === 'enhance' && enhancePane && !enhancePane.dataset.built) buildEnhancePane();
+      if (name === 'enhance' && enhancePane) {
+        if (!enhancePane.dataset.built) buildEnhancePane();
+        else { try { syncBuddyTravelSwitch(); } catch (e) {} }
+      }
       if (name === 'about' && aboutPane && !aboutPane.dataset.built) buildAboutPane();
       if (name === 'settings' && settingsPane && !settingsPane.dataset.built) buildSettingsPane();
     }
@@ -13571,6 +13579,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-qp-list" id="wbs-qp-list"><div class="wbs-empty">加载中…</div></div>' +
         '</div>' +
         '</div>' +
+        '<div class="wbs-pcard" id="wbs-buddy-card" style="display:none">' +
+        '<div class="wbs-pcard-title">Buddy 旅行</div>' +
+        '<div class="wbs-nd-row" id="wbs-buddy-row">' +
+        '<span class="wbs-nd-title">自动派出与领取</span>' +
+        '<span class="wbs-nd-hint">后台自动选择 Buddy、派出旅行并领取旅行礼物</span>' +
+        '<label class="wbs-switch" title="开启后由内置「派猫猫旅行」任务定时执行"><input type="checkbox" id="wbs-buddy-travel-switch"><span class="wbs-switch-slider"></span></label>' +
+        '</div>' +
+        '</div>' +
         '<div class="wbs-pcard" id="wbs-ask-card" style="display:none">' +
         '<div class="wbs-pcard-title">决策弹窗</div>' +
         '<div class="wbs-ask-row">' +
@@ -14358,6 +14374,47 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       syncAskSwitch();
       wireAutoContinuePane();
       wireSessionControls();
+      wireBuddyTravelSwitch();
+    }
+
+    // 增强页 · Buddy 旅行自动执行开关：读写内置自动化任务 daily-growth-and-buddy 的 enabled
+    var BUDDY_TRAVEL_TASK_ID = 'daily-growth-and-buddy';
+    function syncBuddyTravelSwitch() {
+      var card = enhancePane && enhancePane.querySelector('#wbs-buddy-card');
+      var sw = enhancePane && enhancePane.querySelector('#wbs-buddy-travel-switch');
+      if (!card || !sw || !CAPS.growthDaily) return Promise.resolve();
+      return api('/api/automations').then(function (result) {
+        if (!alive) return;
+        var tasks = (result && result.tasks) || [];
+        var task = null;
+        for (var i = 0; i < tasks.length; i++) {
+          if (tasks[i] && tasks[i].id === BUDDY_TRAVEL_TASK_ID) { task = tasks[i]; break; }
+        }
+        if (!task) { card.style.display = 'none'; return; }
+        card.style.display = '';
+        sw.disabled = task.compatible === false;
+        sw.checked = !!task.enabled;
+      }).catch(function () {});
+    }
+    function wireBuddyTravelSwitch() {
+      var sw = enhancePane && enhancePane.querySelector('#wbs-buddy-travel-switch');
+      if (!sw || !CAPS.growthDaily) return;
+      sw.addEventListener('change', function () {
+        var enabled = !!this.checked;
+        sw.disabled = true;
+        api('/api/automations/bulk', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ids: [BUDDY_TRAVEL_TASK_ID], action: enabled ? 'enable' : 'disable' }),
+        }).then(function () {
+          toast(enabled ? '已开启：Buddy 旅行将自动派出并领取礼物' : '已关闭：Buddy 旅行不再自动执行', false, root);
+          return syncBuddyTravelSwitch();
+        }).catch(function (e) {
+          toast('设置失败: ' + (e.message || e), true, root);
+          return syncBuddyTravelSwitch();
+        });
+      });
+      syncBuddyTravelSwitch();
     }
 
     var wallpaperRotationState = null;
@@ -14685,6 +14742,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         checkForUpdate(); // 打开面板即检测更新（每次打开都强制查一次新版本）
         try { acCheckPromptOnOpen(); } catch (e) {} // 每次打开面板：指令块丢失则请求 daemon 补写（无 toast）
         try { syncSessionModule(); } catch (e) {} // 每次打开面板刷新会话模块（开关+快捷短语，含外部修改）
+        try { syncBuddyTravelSwitch(); } catch (e) {} // 每次打开面板刷新增强页 Buddy 旅行自动执行开关
         if (newlyOpened && CAPS.sessions) setBuildTimeout(function () { if (state.open) openInitialAutoCopyAllModal(); }, 0);
       } else {
         if (typeof hideCreditTooltip === 'function') hideCreditTooltip();

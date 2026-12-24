@@ -112,7 +112,7 @@ zip —— 改完代码重编这一份、重启即可。
 
 | 想改 | 去哪 | 注意 |
 |------|------|------|
-| 面板 UI / 交互 | `scripts/inject.js` | 1.6 MB，别格式化；改完跑 `test-session-panel-ux` / `test-panel-window`。**与 WorkBuddy 原生重复的功能已裁剪**：面板只剩四个页签（账号 / 会话 / 增强 / 关于），分支按钮、免打扰、模型/主题/自动化/电脑页签、头像替换均不再注入；权限去原生安全中心、外观去原生外观、自定义模型去原生模型、定时任务去原生定时任务、保持唤醒去原生通用权限。`daemon.js` 的自动化调度引擎与内置任务（静默签到/弹窗自动关闭）保留，不要删；WorkBuddy profile 的 `theme/themeTakeover` 已置 false |
+| 面板 UI / 交互 | `scripts/inject.js` | 1.6 MB，别格式化；改完跑 `test-session-panel-ux` / `test-panel-window`。**与 WorkBuddy 原生重复的功能已裁剪**：面板只剩四个页签（账号 / 会话 / 增强 / 关于），分支按钮、免打扰、模型/主题/自动化/电脑页签、头像替换均不再注入；权限去原生安全中心、外观去原生外观、自定义模型去原生模型、定时任务去原生定时任务、保持唤醒去原生通用权限。`daemon.js` 的自动化调度引擎与内置任务（静默签到/弹窗自动关闭）保留，不要删；WorkBuddy profile 的 `theme/themeTakeover` 已置 false。**增强页有「Buddy 旅行 · 自动派出与领取」开关**（`#wbs-buddy-travel-switch`，`CAPS.growthDaily` 才显示）：读 `GET /api/automations` 中 id 为 `daily-growth-and-buddy` 的任务，切换走 `POST /api/automations/bulk` 的 enable/disable，面板打开与切到增强页时 `syncBuddyTravelSwitch()` 刷新状态；任务不存在（未安装或非 CN profile）整卡隐藏 |
 | 宿主启动 / 重启 | `win-launcher.js` + `windows-native/main.go` + `windows-process-boundary.js` | **5.13+ 真实进程是 `versions/<ver>/WorkBuddy-app.exe`，`WorkBuddy.exe` 只是 stub**；两边必须都按安装根识别，改完跑 `test-versioned-workbuddy-process`。**启动器请求 `--stop-lifecycle` 必须带 `--caller-pid`**：helper 会结束安装目录里的 `keepWork.exe`，那是启动器的父进程，父进程一死 stdout 管道就 EPIPE（改完跑 `test-native-startup-recovery`） |
 | 品牌图标 | `tools/make-ico.js` | 唯一真源；`node tools/make-ico.js --all` 生成 ICO/ICNS/前景 PNG。关于页与悬浮球都走 `WBS_LOGO`，**别再硬编码 base64 / CSS 机器人** |
 | 右侧对话栏 | `inject.js` 的 `fallbackVisible` + `restartFallbackClock` | **没有开关**：默认先隐藏，4.5s 宽限期确认原生栏不出现才补位；原生一挂载 MutationObserver 立即收起；keepWork 栏用品牌蓝区分；改完跑 `test-native-history-nav` |
