@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/YangFanNH/keepWork/releases/latest"><img alt="版本" src="https://img.shields.io/badge/version-2.6.6-2ea043"></a>
+  <a href="https://github.com/YangFanNH/keepWork/releases/latest"><img alt="版本" src="https://img.shields.io/badge/version-2.6.7-2ea043"></a>
   <img alt="许可" src="https://img.shields.io/badge/license-MIT-4c8bf5">
   <img alt="平台" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey">
   <img alt="宿主" src="https://img.shields.io/badge/WorkBuddy-5.12%2B-8b6cf5">

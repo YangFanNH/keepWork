@@ -7,6 +7,16 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.6.7] - 2026-12-24
+
+### 新增
+
+- **增强页新增「Buddy 旅行 · 自动派出与领取」开关**：卡片里一键开启/关闭内置自动化任务
+  `daily-growth-and-buddy`（读 `GET /api/automations` 的状态、切换走
+  `POST /api/automations/bulk` 的 enable/disable），不用再手动改
+  `%APPDATA%\keepWork\automations.json`。仅在支持成长计划（`growthDaily`）且任务已安装的
+  客户端显示；每次打开面板或切回增强页都会刷新开关状态，切换成功/失败均有提示。
+
 ## [2.6.6] - 2026-12-22
 
 ### 修复（发布工具）
