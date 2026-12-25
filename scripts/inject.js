@@ -3405,6 +3405,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     return !!(value && value.status === 'ready' && Number.isSafeInteger(value.days) && value.days >= 0);
   }
 
+  // 今日未活跃（没有连续登录）：今日活跃状态明确为未活跃，或连续登录天数明确为 0。
+  function isGrowthInactiveToday(a) {
+    var today = a && a.growthTodayActive;
+    var date = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+    if (today && today.ok === true && today.date === date) return today.is_active !== true;
+    var value = a && a.activityStreak;
+    if (!isKnownActivityStreak(value) && a && a.dailyProgress && isKnownActivityStreak(a.dailyProgress.streak)) value = a.dailyProgress.streak;
+    return isKnownActivityStreak(value) && value.days === 0;
+  }
+
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -8555,6 +8565,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       root.querySelector('[data-act="account-more"]').addEventListener('click', openAccountOrderModal);
       setupCreditSummary();
       setupDailyProgressPopover();
+      setupStreakSend();
       setupAccountNotePopover();
       setupModelRateLimitPopover();
       logoutBtn = root.querySelector('[data-act="logout"]');
@@ -9365,6 +9376,380 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       listen(document, 'keydown', function (event) { if (event.key === 'Escape') hide(true); });
       closeDailyProgressPopover = function () { hide(true); };
       registerDisposer(function () { hide(true); closeDailyProgressPopover = null; refreshDailyProgressPopover = null; });
+    }
+
+    // ===== 连续登录手动发送：按钮、配置弹窗、执行 =====
+    function streakSendAccount(uid) {
+      return state.accounts.filter(function (item) { return String(item.uid) === String(uid); })[0] || null;
+    }
+
+    function streakSendNormPath(value) {
+      return String(value || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    }
+
+    function streakSendMarkRunSeen(runId) {
+      try { window.sessionStorage.setItem('wbs-streak-seen:' + String(runId || ''), '1'); } catch (_) {}
+    }
+
+    function streakSendIsRunSeen(runId) {
+      try { return window.sessionStorage.getItem('wbs-streak-seen:' + String(runId || '')) === '1'; } catch (_) { return false; }
+    }
+
+    function streakSendRefreshAccountGrowth(uid, retryOnce) {
+      uid = String(uid || '');
+      if (!alive || !uid || WBS_PROFILE_IS_AI) return;
+      Promise.all([
+        api('/api/growth/streak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: uid, force: true }) })
+          .then(function (r) { return r && r.activityStreak; }).catch(function () { return null; }),
+        api('/api/growth/today-active', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: uid }) })
+          .catch(function () { return null; }),
+      ]).then(function (pair) {
+        if (!alive) return;
+        var streak = pair[0];
+        var today = pair[1];
+        var current = streakSendAccount(uid);
+        if (current) {
+          if (today) current.growthTodayActive = today;
+          if (isKnownActivityStreak(streak)) current.activityStreak = streak;
+          if (accountsPane) {
+            accountsPane.querySelectorAll('.wbs-card').forEach(function (card) {
+              if (card.getAttribute('data-uid') !== uid) return;
+              var growthControl = card.querySelector('.wbs-daily-rings');
+              if (growthControl) {
+                growthControl.classList.toggle('is-login-today', isGrowthActiveToday(current));
+                growthControl.innerHTML = dailyRingsSvg(current) + activityStreakHtml(current);
+              }
+              syncStreakSendSlot(card, current);
+            });
+          }
+        }
+        if (retryOnce !== false && !(today && today.ok === true && today.is_active === true)) {
+          setBuildTimeout(function () { streakSendRefreshAccountGrowth(uid, false); }, 2500);
+        }
+      });
+    }
+
+    function streakSendSetBusy(uid, busy) {
+      state.streakSending = state.streakSending || {};
+      if (busy) state.streakSending[uid] = true;
+      else delete state.streakSending[uid];
+      if (!accountsPane) return;
+      var card = accountsPane.querySelector('.wbs-card[data-uid="' + String(uid).replace(/"/g, '\\"') + '"]');
+      if (card) syncStreakSendSlot(card, streakSendAccount(uid) || { uid: uid });
+    }
+
+    function streakSendToast(message, isError) {
+      toast(message, !!isError, root);
+    }
+
+    var streakSendPollingRuns = {};
+    function streakSendPollRun(uid, runId) {
+      uid = String(uid || '');
+      runId = String(runId || '');
+      if (!uid || !runId) return Promise.resolve(null);
+      if (streakSendPollingRuns[runId]) return streakSendPollingRuns[runId];
+      var promise = new Promise(function (resolve, reject) {
+        var started = Date.now();
+        function tick() {
+          if (!alive) { resolve(null); return; }
+          api('/api/automations/run-status?id=' + encodeURIComponent(runId)).then(function (result) {
+            var run = result && result.run;
+            if (!run) throw new Error('运行记录不存在');
+            if (run.status === 'running') {
+              if (Date.now() - started > 300000) throw new Error('发送超时，请检查 WorkBuddy 会话');
+              setBuildTimeout(tick, 1000);
+              return;
+            }
+            streakSendMarkRunSeen(runId);
+            streakSendSetBusy(uid, false);
+            if (run.status === 'success') {
+              streakSendToast('已发送消息，连续登录任务已执行', false);
+              streakSendRefreshAccountGrowth(uid, true);
+              if (typeof fetchActivityForAccounts === 'function') fetchActivityForAccounts();
+              resolve(run);
+            } else {
+              streakSendToast(run.error || '发送失败', true);
+              reject(new Error(run.error || '发送失败'));
+            }
+          }).catch(function (error) {
+            streakSendSetBusy(uid, false);
+            reject(error);
+          });
+        }
+        tick();
+      }).finally(function () {
+        delete streakSendPollingRuns[runId];
+      });
+      streakSendPollingRuns[runId] = promise;
+      return promise;
+    }
+
+    function syncActiveStreakSendRuns() {
+      if (!alive || !CAPS.growthDaily || WBS_PROFILE_IS_AI) return;
+      api('/api/growth/streak-send/status').then(function (result) {
+        if (!alive || !result || !Array.isArray(result.runs)) return;
+        result.runs.forEach(function (run) {
+          if (!run || !run.uid || !run.id) return;
+          if (run.status === 'running') {
+            streakSendSetBusy(run.uid, true);
+            streakSendPollRun(run.uid, run.id).catch(function () {});
+          } else if (!streakSendIsRunSeen(run.id)) {
+            streakSendMarkRunSeen(run.id);
+            streakSendSetBusy(run.uid, false);
+            if (run.status === 'success') {
+              streakSendToast('已发送消息，连续登录任务已执行', false);
+              streakSendRefreshAccountGrowth(run.uid, true);
+            } else if (run.error) {
+              streakSendToast(run.error, true);
+            }
+          }
+        });
+      }).catch(function () {});
+    }
+
+    function streakSendFormatError(error) {
+      var payload = error && error.payload;
+      if (payload && payload.code === 'session-busy' && Array.isArray(payload.running) && payload.running.length) {
+        var titles = payload.running.slice(0, 2).map(function (item) { return item && item.title ? '「' + item.title + '」' : ''; }).filter(Boolean);
+        return (payload.error || '当前账号仍有会话在运行') + (titles.length ? '：' + titles.join('、') : '');
+      }
+      return (error && error.message) || '发送失败';
+    }
+
+    function streakSendRun(uid) {
+      uid = String(uid || '');
+      if (!uid || (state.streakSending && state.streakSending[uid])) return;
+      streakSendSetBusy(uid, true);
+      api('/api/growth/streak-send/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uid: uid }),
+      }).then(function (result) {
+        if (!result || !result.runId) throw new Error('未返回发送任务');
+        streakSendToast('已开始向该账号发送消息…', false);
+        return streakSendPollRun(uid, result.runId);
+      }).catch(function (error) {
+        streakSendSetBusy(uid, false);
+        streakSendToast(streakSendFormatError(error), true);
+      });
+    }
+
+    function streakSendConversationInGroup(conv, group) {
+      if (!group) return true;
+      if (group.id && conv.spaceId && String(conv.spaceId) === String(group.id)) return true;
+      var gp = streakSendNormPath(group.path);
+      var cwd = streakSendNormPath(conv.cwd);
+      if (!gp || !cwd) return false;
+      return cwd === gp || cwd.indexOf(gp + '/') === 0;
+    }
+
+    function closeStreakSendModal(mask) {
+      if (!mask) return;
+      if (mask.__wbsKeyHandler) document.removeEventListener('keydown', mask.__wbsKeyHandler, true);
+      mask.remove();
+    }
+
+    function showStreakSendConfigModal(uid, options) {
+      if (!alive) return;
+      var existing = (panel || root).querySelector('#wbs-streak-send-modal');
+      if (existing) closeStreakSendModal(existing);
+      var config = options && options.config || {};
+      var groups = Array.isArray(options && options.groups) ? options.groups : [];
+      var conversations = Array.isArray(options && options.conversations) ? options.conversations : [];
+      var models = Array.isArray(options && options.models) ? options.models : [];
+      var account = streakSendAccount(uid) || { uid: uid };
+      var binding = config.bindings && config.bindings[uid] ? config.bindings[uid] : {};
+      var wantedPath = streakSendNormPath(config.groupPath);
+      var wantedName = String(config.groupName || '').trim();
+      var defaultGroup = (wantedPath && groups.filter(function (g) { return streakSendNormPath(g.path) === wantedPath; })[0]) ||
+        (wantedName && groups.filter(function (g) { return String(g.name || '').trim() === wantedName; })[0]) ||
+        groups[0] || null;
+      var modelIds = models.map(function (model) { return model.id; });
+      var configuredModel = config.updatedAt > 0 && config.model && (!modelIds.length || modelIds.indexOf(config.model) >= 0) ? config.model : '';
+      var defaultModel = configuredModel || (options && options.defaultModel) || config.model || '';
+      var mask = document.createElement('div');
+      mask.className = 'wbs-modal-mask wbs-modal-mask-panel';
+      mask.id = 'wbs-streak-send-modal';
+      mask.innerHTML =
+        '<div class="wbs-modal wbs-streak-send-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-streak-send-title">' +
+        '<div class="wbs-modal-title" id="wbs-streak-send-title">连续登录消息配置</div>' +
+        '<div class="wbs-modal-body">' +
+        '<div class="wbs-streak-send-account">账号：' + esc(accountDisplayName(account, state.mask)) + '</div>' +
+        '<label class="wbs-streak-send-field"><span>分组</span><select id="wbs-streak-send-group"></select></label>' +
+        '<label class="wbs-streak-send-field"><span>会话</span><select id="wbs-streak-send-conversation"></select></label>' +
+        '<label class="wbs-streak-send-field"><span>消息内容</span><textarea id="wbs-streak-send-message" rows="4" maxlength="2000" placeholder="输入要发送给该账号的消息"></textarea></label>' +
+        '<label class="wbs-streak-send-field"><span>模型</span><select id="wbs-streak-send-model"></select></label>' +
+        '<div class="wbs-streak-send-hint">每次发送前会先把会话撤销到第一条消息之前，让上下文最少；没有绑定会话时会按分组新建会话。</div>' +
+        '<div class="wbs-streak-send-error" id="wbs-streak-send-error" role="alert"></div>' +
+        '</div>' +
+        '<div class="wbs-modal-actions">' +
+        '<button class="wbs-modal-btn" type="button" id="wbs-streak-send-cancel">取消</button>' +
+        '<button class="wbs-modal-btn" type="button" id="wbs-streak-send-save">保存</button>' +
+        '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-streak-send-save-run">保存并发送</button>' +
+        '</div></div>';
+      (panel || root).appendChild(mask);
+      var groupSelect = mask.querySelector('#wbs-streak-send-group');
+      var convSelect = mask.querySelector('#wbs-streak-send-conversation');
+      var messageInput = mask.querySelector('#wbs-streak-send-message');
+      var modelSelect = mask.querySelector('#wbs-streak-send-model');
+      var errorEl = mask.querySelector('#wbs-streak-send-error');
+      var saveBtn = mask.querySelector('#wbs-streak-send-save');
+      var saveRunBtn = mask.querySelector('#wbs-streak-send-save-run');
+      function groupOptionHtml() {
+        var html = '<option value="">不指定分组（默认目录）</option>';
+        groups.forEach(function (group, index) {
+          html += '<option value="' + index + '">' + esc(group.name || group.path || '分组') + (group.path ? ' · ' + esc(group.path) : '') + '</option>';
+        });
+        return html;
+      }
+      function selectedGroup() {
+        var value = groupSelect.value;
+        if (value === '') return null;
+        return groups[Number(value)] || null;
+      }
+      function renderConversationOptions(preferredId, preferredTitle) {
+        var group = selectedGroup();
+        var list = conversations.filter(function (conv) { return streakSendConversationInGroup(conv, group); });
+        var html = '<option value="">新建会话' + (group && group.path ? '（' + esc(group.path) + '）' : '') + '</option>';
+        list.forEach(function (conv) {
+          html += '<option value="' + escAttr(conv.id) + '" data-title="' + escAttr(conv.title || '') + '">' + esc(conv.title || '(无标题)') + '</option>';
+        });
+        convSelect.innerHTML = html;
+        var targetId = String(preferredId || '');
+        if (targetId && list.some(function (conv) { return conv.id === targetId; })) {
+          convSelect.value = targetId;
+        } else if (preferredTitle) {
+          var byTitle = list.filter(function (conv) { return conv.title === preferredTitle; })[0];
+          convSelect.value = byTitle ? byTitle.id : '';
+        } else {
+          convSelect.value = '';
+        }
+      }
+      groupSelect.innerHTML = groupOptionHtml();
+      if (defaultGroup) groupSelect.value = String(groups.indexOf(defaultGroup));
+      else groupSelect.value = '';
+      renderConversationOptions(binding.conversationId || '', binding.conversationTitle || '');
+      messageInput.value = String(config.message || '');
+      var modelHtml = '';
+      if (defaultModel && modelIds.indexOf(defaultModel) < 0) {
+        modelHtml += '<option value="' + escAttr(defaultModel) + '">' + esc(defaultModel) + '</option>';
+      }
+      models.forEach(function (model) {
+        modelHtml += '<option value="' + escAttr(model.id) + '"' + (model.disabled ? ' disabled' : '') + '>' + esc(model.name || model.id) + (model.free ? '（免费）' : '') + '</option>';
+      });
+      modelSelect.innerHTML = modelHtml || '<option value="' + escAttr(defaultModel || '') + '">' + esc(defaultModel || '') + '</option>';
+      if (defaultModel) modelSelect.value = defaultModel;
+      groupSelect.addEventListener('change', function () {
+        renderConversationOptions('', '');
+      });
+      function collectValues() {
+        var group = selectedGroup();
+        var convId = convSelect.value || '';
+        var convOption = convSelect.options[convSelect.selectedIndex];
+        var convTitle = convId && convOption ? (convOption.getAttribute('data-title') || '') : '';
+        return {
+          groupPath: group ? String(group.path || '') : '',
+          groupName: group ? String(group.name || '') : '',
+          message: String(messageInput.value || '').trim(),
+          model: String(modelSelect.value || ''),
+          conversationId: convId,
+          conversationTitle: convTitle,
+        };
+      }
+      function save() {
+        var values = collectValues();
+        if (!values.message) { errorEl.textContent = '请输入要发送的消息内容'; messageInput.focus(); return Promise.reject(new Error('empty')); }
+        if (!values.model) { errorEl.textContent = '请选择模型'; return Promise.reject(new Error('empty')); }
+        errorEl.textContent = '';
+        var bindings = Object.assign({}, (config.bindings && typeof config.bindings === 'object') ? config.bindings : {});
+        if (values.conversationId || values.conversationTitle) {
+          bindings[uid] = { conversationId: values.conversationId, conversationTitle: values.conversationTitle };
+        } else {
+          delete bindings[uid];
+        }
+        saveBtn.disabled = true;
+        saveRunBtn.disabled = true;
+        return api('/api/growth/streak-send/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ config: {
+            groupPath: values.groupPath,
+            groupName: values.groupName,
+            message: values.message,
+            model: values.model,
+            bindings: bindings,
+          } }),
+        }).then(function (result) {
+          config = result && result.config || config;
+          return values;
+        }).finally(function () {
+          saveBtn.disabled = false;
+          saveRunBtn.disabled = false;
+        });
+      }
+      saveBtn.addEventListener('click', function () {
+        save().then(function () {
+          streakSendToast('连续登录消息配置已保存', false);
+          closeStreakSendModal(mask);
+        }).catch(function (error) {
+          if (error && error.message !== 'empty') errorEl.textContent = (error && error.message) || '保存失败';
+        });
+      });
+      saveRunBtn.addEventListener('click', function () {
+        save().then(function () {
+          closeStreakSendModal(mask);
+          streakSendRun(uid);
+        }).catch(function (error) {
+          if (error && error.message !== 'empty') errorEl.textContent = (error && error.message) || '保存失败';
+        });
+      });
+      mask.querySelector('#wbs-streak-send-cancel').addEventListener('click', function () { closeStreakSendModal(mask); });
+      mask.addEventListener('click', function (event) { if (event.target === mask) closeStreakSendModal(mask); });
+      mask.__wbsKeyHandler = function (event) { if (event.key === 'Escape') closeStreakSendModal(mask); };
+      document.addEventListener('keydown', mask.__wbsKeyHandler, true);
+      applyI18n(mask);
+    }
+
+    function openStreakSendConfig(uid) {
+      uid = String(uid || '');
+      if (!uid) return;
+      api('/api/growth/streak-send/options?uid=' + encodeURIComponent(uid)).then(function (options) {
+        if (!alive) return;
+        showStreakSendConfigModal(uid, options);
+      }).catch(function (error) {
+        streakSendToast((error && error.message) || '读取配置失败', true);
+      });
+    }
+
+    function setupStreakSend() {
+      if (!accountsPane) return;
+      listen(accountsPane, 'click', function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+        var sendBtn = target.closest('[data-wbs-streak-send]');
+        if (sendBtn && accountsPane.contains(sendBtn)) {
+          event.preventDefault();
+          event.stopPropagation();
+          var uid = sendBtn.getAttribute('data-wbs-streak-send');
+          if (state.streakSending && state.streakSending[uid]) return;
+          api('/api/growth/streak-send/options?uid=' + encodeURIComponent(uid)).then(function (options) {
+            if (!alive) return;
+            var config = options && options.config || {};
+            if (!config.message) { showStreakSendConfigModal(uid, options); return; }
+            streakSendRun(uid);
+          }).catch(function (error) {
+            streakSendToast((error && error.message) || '读取配置失败', true);
+          });
+          return;
+        }
+        var configBtn = target.closest('[data-wbs-streak-send-config]');
+        if (configBtn && accountsPane.contains(configBtn)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openStreakSendConfig(configBtn.getAttribute('data-wbs-streak-send-config'));
+        }
+      });
+      syncActiveStreakSendRuns();
     }
 
     function setupModelRateLimitPopover() {
@@ -18937,6 +19322,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         dailyRingsSvg(account) + activityStreakHtml(account) + '</button>';
     }
 
+    var STREAK_SEND_GEAR_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.6 1.9h2.8l.35 1.6 1.35.78 1.55-.55 1.4 2.42-1.2 1.1v1.56l1.2 1.1-1.4 2.42-1.55-.55-1.35.78-.35 1.6H6.6l-.35-1.6-1.35-.78-1.55.55L1.95 9.3l1.2-1.1V6.65l-1.2-1.1L3.35 3.13l1.55.55 1.35-.78z"/><circle cx="8" cy="8" r="1.9"/></svg>';
+
+    function streakSendButtonHtml(a) {
+      var uid = escAttr(a && a.uid || '');
+      var busy = !!(state.streakSending && state.streakSending[a && a.uid]);
+      return '<button type="button" class="wbs-streak-send-btn' + (busy ? ' is-busy' : '') + '" data-wbs-streak-send="' + uid + '"' + (busy ? ' disabled' : '') + ' title="' + escAttr(busy ? '发送中…' : '发送连续登录消息') + '">' + (busy ? '发送中…' : '发送消息') + '</button>' +
+        '<button type="button" class="wbs-streak-send-config" data-wbs-streak-send-config="' + uid + '" title="配置连续登录消息" aria-label="配置连续登录消息">' + STREAK_SEND_GEAR_SVG + '</button>';
+    }
+
+    function streakSendSlotHtml(a) {
+      if (!CAPS.growthDaily || WBS_PROFILE_IS_AI) return '';
+      var busy = !!(state.streakSending && state.streakSending[a && a.uid]);
+      if (!busy && !isGrowthInactiveToday(a)) return '';
+      return '<span class="wbs-streak-send-slot">' + streakSendButtonHtml(a) + '</span>';
+    }
+
     function formatDailyTravelCountdown(arriveAt, now) {
       var remaining = Math.max(0, Math.ceil((Number(arriveAt) - Number(now || Date.now())) / 1000));
       if (!isFinite(remaining) || remaining <= 0) return '';
@@ -19162,6 +19563,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (checkinSlot) checkinSlot.insertAdjacentHTML('beforebegin', dailyRingsHtml(account));
           else nameGroup.insertAdjacentHTML('beforeend', dailyRingsHtml(account));
         }
+        syncStreakSendSlot(cards[i], account);
+      }
+    }
+
+    function syncStreakSendSlot(card, account) {
+      if (!card) return;
+      var slot = card.querySelector('.wbs-streak-send-slot');
+      var html = streakSendSlotHtml(account);
+      if (slot) {
+        if (html) slot.outerHTML = html;
+        else slot.remove();
+        return;
+      }
+      if (!html) return;
+      var rings = card.querySelector('.wbs-daily-rings');
+      if (rings) rings.insertAdjacentHTML('afterend', html);
+      else {
+        var nameGroup = card.querySelector('.wbs-name-group');
+        if (nameGroup) nameGroup.insertAdjacentHTML('beforeend', html);
       }
     }
 
@@ -20068,7 +20488,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var idVal = accountDisplayId(a, state.mask);
         card.innerHTML =
           '<div class="wbs-info">' +
-          '<div class="wbs-row1"><div class="wbs-name-group"><button type="button" class="wbs-account-name" data-uid="' + escAttr(a.uid) + '" aria-label="查看或编辑账号备注" aria-haspopup="dialog" aria-controls="wbs-account-note-popover" aria-expanded="false"><span class="wbs-name">' + esc(nameVal) + '</span><span class="wbs-account-name-edit" aria-hidden="true">' + MODEL_EDIT_SVG + '</span></button>' + badge + dailyRingsHtml(a) + checkinBadge + modelRateLimitBadge + invalidAuthBadge + '</div>' + ops + '</div>' +
+          '<div class="wbs-row1"><div class="wbs-name-group"><button type="button" class="wbs-account-name" data-uid="' + escAttr(a.uid) + '" aria-label="查看或编辑账号备注" aria-haspopup="dialog" aria-controls="wbs-account-note-popover" aria-expanded="false"><span class="wbs-name">' + esc(nameVal) + '</span><span class="wbs-account-name-edit" aria-hidden="true">' + MODEL_EDIT_SVG + '</span></button>' + badge + dailyRingsHtml(a) + streakSendSlotHtml(a) + checkinBadge + modelRateLimitBadge + invalidAuthBadge + '</div>' + ops + '</div>' +
           '<div class="wbs-meta wbs-secondary-row">' +
           '<div class="wbs-mi wbs-phone-cell' + (isUinMode ? ' wbs-uin-cell' : '') + '"><span class="wbs-lbl">' + idLbl + '</span><span class="wbs-val">' + esc(idVal) + '</span></div>' +
           '<div class="wbs-mi wbs-token-cell"><span class="wbs-lbl">有效期至</span><span class="wbs-val' + (ts.warn ? ' wbs-warn' : '') + '">' + esc(ts.label) + '</span></div>' +
@@ -20283,6 +20703,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           fetchCreditsForAccounts();
           fetchActivityForAccounts();
           fetchDailyProgressForAccounts(forceDailyProgress);
+          syncActiveStreakSendRuns();
           pollActiveSessionCopyNotice();
         })
         .catch(function (e) {
@@ -20598,6 +21019,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                 growthControl.classList.toggle('is-login-today', isGrowthActiveToday(current));
                 growthControl.innerHTML = dailyRingsSvg(current) + activityStreakHtml(current);
               }
+              syncStreakSendSlot(card, current);
             });
           }).then(worker);
       }
@@ -21614,6 +22036,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-info{min-width:0}',
     '.wbs-row1{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px;min-height:26px}',
     '.wbs-name-group{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}.wbs-checkin-slot{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px}',
+    '.wbs-streak-send-slot{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}.wbs-streak-send-btn{display:inline-flex;height:22px;box-sizing:border-box;align-items:center;justify-content:center;padding:0 8px;border:1px solid var(--wb-button-primary-bg,#1f1f1f);border-radius:999px;background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);font:600 10px/1 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;white-space:nowrap;cursor:pointer;transition:background-color .15s,opacity .15s}.wbs-streak-send-btn:hover:not([disabled]){background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#1f1f1f))}.wbs-streak-send-btn[disabled]{opacity:.72;cursor:default}.wbs-streak-send-config{display:inline-flex;width:20px;height:20px;align-items:center;justify-content:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--wb-icon-tertiary,#7c818b);cursor:pointer}.wbs-streak-send-config:hover{background:var(--wb-bg-hover,#eef0f3);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-streak-send-modal{width:min(92vw,460px);max-width:460px}.wbs-streak-send-account{font-size:11px;color:var(--wb-color-text-secondary,#5f6368);margin-bottom:8px}.wbs-streak-send-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;font-size:11px;color:var(--wb-color-text-secondary,#5f6368)}.wbs-streak-send-field select,.wbs-streak-send-field textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.16));border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}.wbs-streak-send-field textarea{resize:vertical;min-height:72px}.wbs-streak-send-hint{font-size:10px;line-height:1.5;color:var(--wb-icon-tertiary,#7c818b);margin-top:2px}.wbs-streak-send-error{min-height:16px;margin-top:6px;font-size:11px;color:#d93025}',
     '.wbs-name{font-size:14px;font-weight:600;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-account-name{position:relative;display:inline-flex;align-items:center;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent;font:inherit;text-align:left;cursor:pointer;isolation:isolate}.wbs-account-name .wbs-name{position:relative;z-index:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-account-name:before{content:"";position:absolute;inset:-4px -5px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:7px;background:var(--wb-bg-popover,#fff);box-shadow:0 2px 7px rgba(0,0,0,.08);opacity:0;transition:opacity 200ms ease;pointer-events:none}.wbs-account-name-edit{position:absolute;right:0;top:50%;z-index:2;display:flex;align-items:center;justify-content:center;width:20px;max-width:100%;height:20px;border-radius:3px;background:var(--wb-bg-popover,#fff);color:var(--wb-icon-secondary,#666);opacity:0;transform:translateY(-50%);transition:opacity 200ms ease;pointer-events:none}.wbs-account-name-edit svg{width:13px;height:13px}.wbs-account-name:hover,.wbs-account-name:focus-visible,.wbs-account-name[aria-expanded="true"]{z-index:2}.wbs-account-name:hover:before,.wbs-account-name:focus-visible:before,.wbs-account-name[aria-expanded="true"]:before{opacity:1}.wbs-account-name:hover .wbs-account-name-edit,.wbs-account-name:focus-visible .wbs-account-name-edit,.wbs-account-name[aria-expanded="true"] .wbs-account-name-edit{opacity:1;pointer-events:auto}.wbs-account-name-edit:hover{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-root.wbs-acct-note-hover-off .wbs-account-name:hover:not(:focus-visible):not([aria-expanded="true"]) .wbs-account-name-edit{opacity:0;pointer-events:none}.wbs-root.wbs-acct-note-hover-off .wbs-account-name:hover:not(:focus-visible):not([aria-expanded="true"]):before{opacity:0}.wbs-account-name:focus-visible{outline:2px solid var(--wb-accent-primary,var(--wb-color-text-primary,#1f1f1f));outline-offset:4px;border-radius:4px}',
     '.wbs-account-note-popover{position:fixed;z-index:2147483647;box-sizing:border-box;width:280px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:12px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 94%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 10px 30px rgba(0,0,0,.16);color:var(--wb-color-text-primary,#1f1f1f);font:12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overscroll-behavior:contain}.wbs-account-note-popover[hidden]{display:none}.wbs-account-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;font-weight:600}.wbs-account-note-head .wbs-icon-btn{width:22px;height:22px}.wbs-account-note-popover textarea{display:block;box-sizing:border-box;width:100%;min-height:86px;max-height:180px;resize:vertical;padding:8px;border:1px solid var(--wb-border-default,#ddd);border-radius:8px;background:var(--wb-bg-secondary,#f7f8fa);color:inherit;font:inherit;line-height:1.6;overflow-wrap:anywhere;user-select:text}.wbs-account-note-popover textarea::placeholder{color:var(--wb-color-text-secondary,#777)}.wbs-account-note-popover textarea:focus-visible,.wbs-account-note-popover button:focus-visible{outline:2px solid var(--wb-accent-primary,var(--wb-color-text-primary,#1f1f1f));outline-offset:2px}.wbs-account-note-footer{display:flex;align-items:center;gap:6px;margin-top:9px}.wbs-account-note-footer [role="status"]{flex:1;min-width:0;overflow-wrap:anywhere;font-size:11px;color:var(--wb-color-text-secondary,#666)}.wbs-account-note-footer .wbs-modal-btn{flex:none;padding:4px 9px;font-size:11px}.wbs-account-note-footer .primary{background:var(--wb-button-primary-bg,#1f1f1f);border-color:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff)}.wbs-account-note-footer .primary:hover:not(:disabled){background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#333))}.wbs-account-note-footer button:disabled{opacity:.45;cursor:default}',

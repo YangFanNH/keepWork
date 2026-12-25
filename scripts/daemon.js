@@ -173,6 +173,7 @@ const {
   normalizeTimestamp: normalizeTokenTimestamp,
 } = require('./token-refresh.js');
 const { fetchGrowthTodayActive, activateGrowthAccount, fetchGrowthStreak, claimGrowthStreakReward, createGrowthStreakCache } = require('./growth-active.js');
+const streakSend = require('./streak-send.js');
 const {
   createDailyProgressCache,
   fetchDailyProgress,
@@ -2489,6 +2490,14 @@ async function connectCdp() {
     ws.onclose = () => {
       cdp.connected = false;
       cdp.ws = null;
+      // WebSocket 断开时立即结束所有悬挂的 CDP 请求，防止同步或切号流程永久卡死。
+      if (cdp.pending.size) {
+        const pendingEntries = Array.from(cdp.pending.values());
+        cdp.pending.clear();
+        for (const item of pendingEntries) {
+          try { item.reject(new Error('CDP 连接已断开')); } catch (_) {}
+        }
+      }
       if (pendingReloadInjection) settlePendingReloadInjection(pendingReloadInjection, false);
       log('[cdp] 连接已断开，5 秒后重连');
     };
@@ -3992,7 +4001,9 @@ async function waitForAccountSwitchSettled() {
 const SOURCE_ROW_RETRY_DELAYS_MS = [200, 500, 1000, 2000];
 const accountSyncFailures = new Map();
 function isIgnorableAutomationSyncFailure(job) {
-  if (!job || job.status === 'done' || !Array.isArray(job.details) || !job.details.length) return false;
+  if (!job || job.status === 'done') return false;
+  if (job.reconciled === true && !Number(job.conflicts)) return true;
+  if (!Array.isArray(job.details) || !job.details.length) return false;
   const failed = job.details.filter(item => item && item.status === 'failed');
   return failed.length > 0 && failed.every(item => ['会话消息文件没有消息，未同步', '会话消息文件为空，未同步'].includes(item.error));
 }
@@ -4008,9 +4019,17 @@ async function assertSessionSyncIdle(sessionIds = []) {
   const expression = ids.length
     ? "typeof window.__wbsSessionsBusy === 'function' ? window.__wbsSessionsBusy(" + JSON.stringify(ids) + ") : (typeof window.__wbsAnySessionBusy === 'function' ? window.__wbsAnySessionBusy() : null)"
     : "typeof window.__wbsAnySessionBusy === 'function' ? window.__wbsAnySessionBusy() : null";
-  const result = await cdpSend('Runtime.evaluate', {
-    expression,
-    returnByValue: true,
+  let timeoutId = null;
+  const result = await Promise.race([
+    cdpSend('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+    }),
+    new Promise((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('确认会话状态超时，请稍后重试')), 10000);
+    }),
+  ]).finally(() => {
+    if (timeoutId) clearTimeout(timeoutId);
   });
   const busy = result && result.result && result.result.value;
   if (result.exceptionDetails || typeof busy !== 'boolean') throw new Error('无法确认会话状态，请等待面板加载后重试');
@@ -4140,6 +4159,26 @@ function recordAccountSyncResult(job) {
       failed: job.failed, failedItems: job.failedItems, partial: job.partial, conflicts: job.conflicts,
     });
   }
+}
+
+// 后续全量会话补齐成功且无任何分叉冲突时，解除非冲突类瞬态失败（如切号时 CDP 短暂断开）留下的切号屏障。
+function clearResolvedAccountSyncFailures(targetUid) {
+  const uid = String(targetUid || '').trim();
+  if (!uid) return false;
+  let cleared = false;
+  const existing = accountSyncFailures.get(uid);
+  if (existing && !Number(existing.conflicts)) {
+    accountSyncFailures.delete(uid);
+    cleared = true;
+  }
+  for (const job of autoCopyJobs.values()) {
+    if (job && job.targetUid === uid && job.status === 'partial' && !Number(job.conflicts) && job.reconciled !== true) {
+      job.reconciled = true;
+      cleared = true;
+    }
+  }
+  if (cleared) log(`[sessions-auto-copy] 账号 ${uid.slice(0, 8)} 已通过会话补齐恢复一致，解除历史非冲突同步屏障`);
+  return cleared;
 }
 
 function automationSwitchProgress(options, phase, job = null) {
@@ -4331,6 +4370,15 @@ function startAutomationRun(task, event = null) {
     const accountUid = (currentAccount() || {}).uid;
     if (!accountUid) throw new Error('没有可用账号');
     let modelId = detail.model === undefined ? null : normalizeAutomationModelId(detail.model);
+    // 连续登录手动发送：先打开绑定的会话（如果当前选中的不是它）。
+    if (op === 'session.send' && detail.open === true) {
+      const current = await readSession();
+      if (!current || current.conversationId !== detail.conversationId) {
+        if (isCancelled()) throw new Error('任务已停止');
+        await streakSendOpenConversation(detail.conversationId);
+        appendRunLog('session:opened');
+      }
+    }
     if (op === 'session.create') await withInput(() => ensureAutomationNewTask({ guard: () => {
       if (isCancelled() || (currentAccount() || {}).uid !== accountUid) throw new Error('发送前账号或运行状态已变化');
     }, cwd: detail.cwd, workspace: detail.workspace }));
@@ -4351,6 +4399,29 @@ function startAutomationRun(task, event = null) {
     if (op === 'session.send') {
       if (!detail.conversationId || !before || before.conversationId !== detail.conversationId) throw new Error('只能发送到已选中的指定会话');
       if (before.busy) throw new Error('目标会话正在运行');
+      // 连续登录手动发送：发送前把会话撤销到第一条消息之前，让上下文最少。
+      if (detail.rewind === true) {
+        const rewindResult = await streakSendRewindToFirst(detail.conversationId);
+        appendRunLog(rewindResult && rewindResult.skipped ? 'session:rewind:empty' : 'session:rewind:done');
+        // WorkBuddy 撤销首条消息后可能把旧消息自动回填到输入框；仅当撤销前为空时清理回填文本。
+        if (rewindResult && rewindResult.composerFilledAfterRewind === true) {
+          await withInput(async () => {
+            await cdpSend('Runtime.evaluate', {
+              expression: `(function(){var el=Array.from(document.querySelectorAll('.chat-container [contenteditable="true"],[contenteditable="true"],textarea')).find(function(n){if(!n||n.closest('.wbs-root'))return false;var r=n.getBoundingClientRect();return r.width>0&&r.height>0;});if(!el)return false;el.focus();if(el.tagName!=='TEXTAREA'){var s=window.getSelection();var rg=document.createRange();rg.selectNodeContents(el);s.removeAllRanges();s.addRange(rg);}return true;})()`,
+              returnByValue: true,
+            });
+            await cdpSend('Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: ['selectAll'] });
+            await cdpSend('Input.dispatchKeyEvent', { type: 'keyUp' });
+            await cdpSend('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+            await cdpSend('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+            await sleep(120);
+          });
+          appendRunLog('session:rewind:cleared-composer');
+        }
+        before = await readSession();
+        if (!before || before.conversationId !== detail.conversationId) throw new Error('撤销会话后目标会话已变化');
+        if (before.busy) throw new Error('撤销会话后目标会话仍在运行');
+      }
       // The common sender checks the exact editor immediately before typing.
       // New Task surface discovery cannot identify a conversation composer.
     }
@@ -8398,6 +8469,70 @@ async function restoreAutomationNewTaskPreference(selection) {
   return response && response.result && response.result.value || { restored: false };
 }
 
+// ---- 连续登录手动发送：renderer 侧辅助调用 ----
+const STREAK_SEND_FALLBACK_MODELS = [
+  { id: streakSend.DEFAULT_MODEL, name: 'Hy4.1 flash', credits: 'x0.00', free: true, disabled: false },
+];
+let streakSendModelCache = { at: 0, options: [] };
+
+function streakSendRendererError(response, label) {
+  if (response && response.exceptionDetails) {
+    const description = response.exceptionDetails.exception && response.exceptionDetails.exception.description
+      || response.exceptionDetails.text || '未知错误';
+    return new Error(label + '：' + String(description).split('\n')[0].slice(0, 240));
+  }
+  return null;
+}
+
+async function streakSendOpenConversation(conversationId) {
+  if (!cdp.connected) throw new Error('WorkBuddy 未连接');
+  const response = await cdpSend('Runtime.evaluate', {
+    expression: '(' + streakSend.openConversationInRenderer.toString() + ')(' + JSON.stringify(String(conversationId || '')) + ')',
+    awaitPromise: true, returnByValue: true,
+  });
+  const error = streakSendRendererError(response, '打开会话失败');
+  if (error) throw error;
+  const value = response && response.result && response.result.value;
+  if (!value || value.ok !== true) throw new Error((value && value.error) || '目标会话未能打开');
+  return value;
+}
+
+async function streakSendRewindToFirst(conversationId) {
+  if (!cdp.connected) throw new Error('WorkBuddy 未连接');
+  const response = await cdpSend('Runtime.evaluate', {
+    expression: '(' + streakSend.rewindConversationToFirst.toString() + ')(' + JSON.stringify(String(conversationId || '')) + ')',
+    awaitPromise: true, returnByValue: true,
+  });
+  const error = streakSendRendererError(response, '撤销会话失败');
+  if (error) throw error;
+  const value = response && response.result && response.result.value;
+  if (!value || value.ok !== true) throw new Error((value && value.error) || '撤销会话到第一条失败');
+  return value;
+}
+
+async function streakSendReadModelOptions(force) {
+  const now = Date.now();
+  if (!force && streakSendModelCache.options.length && now - streakSendModelCache.at < 300000) {
+    return streakSendModelCache.options;
+  }
+  if (!cdp.connected) return STREAK_SEND_FALLBACK_MODELS;
+  try {
+    const response = await cdpSend('Runtime.evaluate', {
+      expression: '(' + streakSend.readModelOptionsFromRenderer.toString() + ')()',
+      awaitPromise: true, returnByValue: true,
+    });
+    const error = streakSendRendererError(response, '读取模型列表失败');
+    if (error) throw error;
+    const value = response && response.result && response.result.value;
+    const options = streakSend.normalizeModels(value && value.options);
+    if (options.length) {
+      streakSendModelCache = { at: now, options };
+      return options;
+    }
+  } catch (_) {}
+  return STREAK_SEND_FALLBACK_MODELS;
+}
+
 function automationAgentSurfaceExpression(focusComposer) {
   return `(function(){
     function visible(el){if(!el||el.closest('.wbs-root'))return false;var r=el.getBoundingClientRect();var s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'}
@@ -8413,17 +8548,41 @@ function automationAgentSurfaceExpression(focusComposer) {
     function hitTest(el,pt){try{var t=document.elementFromPoint(pt.x,pt.y);return !!(t&&(t===el||el.contains(t)||t.contains(el)))}catch(_){return false}}
     // WorkBuddy 的侧栏工作区（空间）分组把 cwd 放在 React fiber 的 props 上；
     // 只用 DOM 文本匹配会在重名/改名时出错，所以以 fiber 上的 cwd 为准。
+    // 5.13.2 起侧栏改为 FlatSpaceHeader/FlatSubfolderHeader：cwd 在
+    // props.row.subfolder.spaceMeta（primaryFolderPath）或会话 cwd 上。
     function fiberProps(el){
       try{
         var key=Object.keys(el).find(function(k){return k.indexOf('__reactFiber$')===0||k.indexOf('__reactInternalInstance$')===0});
         if(!key)return null;
         var node=el[key];
-        for(var depth=0;depth<12&&node;depth++,node=node.return){
+        for(var depth=0;depth<14&&node;depth++,node=node.return){
           var props=node.memoizedProps;
-          if(props&&typeof props.cwd==='string'&&props.cwd.trim())return props;
+          if(!props||typeof props!=='object')continue;
+          if(typeof props.cwd==='string'&&props.cwd.trim())return props;
+          if(props.row&&typeof props.row==='object'&&(props.row.label||props.row.groupValue))return props;
+          if(Array.isArray(props.spaceSubfolders)&&props.spaceSubfolders.length)return props;
         }
       }catch(_){}
       return null;
+    }
+    function workspaceInfo(props){
+      if(typeof props.cwd==='string'&&props.cwd.trim()){
+        return {cwd:props.cwd,displayName:String(props.displayName||'').trim(),groupKey:String(props.groupKey||''),spaceId:''};
+      }
+      var row=props.row&&typeof props.row==='object'?props.row:null;
+      var subs=Array.isArray(props.spaceSubfolders)?props.spaceSubfolders:[];
+      var sub=null;
+      if(row&&row.subfolder&&typeof row.subfolder==='object')sub=row.subfolder;
+      if(!sub&&row&&row.groupValue){
+        sub=subs.find(function(item){return item&&(item.key==='space:'+row.groupValue||item.spaceMeta&&String(item.spaceMeta.spaceId)===String(row.groupValue));})||null;
+      }
+      if(!sub&&subs.length===1)sub=subs[0];
+      if(!sub)return null;
+      var meta=sub.spaceMeta&&typeof sub.spaceMeta==='object'?sub.spaceMeta:{};
+      var cwd=String(meta.primaryFolderPath||meta.createFolderPath||(Array.isArray(meta.folderPaths)&&meta.folderPaths[0])||(Array.isArray(sub.conversations)&&sub.conversations[0]&&sub.conversations[0].cwd)||'').trim();
+      var displayName=String((row&&row.label)||sub.label||meta.name||'').trim();
+      var spaceId=String((row&&row.groupValue)||meta.spaceId||String(sub.key||'').replace(/^space:/,'')||'').trim();
+      return {cwd:cwd,displayName:displayName,groupKey:String((row&&row.scopeKey)||sub.key||''),spaceId:spaceId};
     }
     var workspaces=[];
     Array.from(document.querySelectorAll('.collapsible-section')).forEach(function(section){
@@ -8431,12 +8590,15 @@ function automationAgentSurfaceExpression(focusComposer) {
       if(!btn)return;
       var props=fiberProps(section);
       if(!props)return;
+      var info=workspaceInfo(props);
+      if(!info||(!info.cwd&&!info.displayName))return;
       var header=section.querySelector('.collapsible-section-header');
       var btnPoint=centerOf(btn);
       workspaces.push({
-        cwd:props.cwd,
-        displayName:String(props.displayName||'').trim(),
-        groupKey:String(props.groupKey||''),
+        cwd:info.cwd,
+        displayName:info.displayName,
+        groupKey:info.groupKey,
+        spaceId:info.spaceId,
         header:header?{x:header.getBoundingClientRect().left+Math.min(60,header.getBoundingClientRect().width/2),y:header.getBoundingClientRect().top+header.getBoundingClientRect().height/2}:null,
         button:btnPoint,
         // 「新建任务」按钮是 hover-only：未悬停时 visibility:hidden，点击会落空。
@@ -8477,7 +8639,7 @@ function automationAgentSurfaceExpression(focusComposer) {
       composer.focus();
       if(composer.tagName!=='TEXTAREA'){var selection=window.getSelection();var range=document.createRange();range.selectNodeContents(composer);selection.removeAllRanges();selection.addRange(range)}
     }
-    return {ready:ready,newTaskReady:newTaskReady,activeNewTask:activeNewTask,hasComposer:!!composer,composerText:composerText(composer),button:button,boundWorkspace:boundWorkspace,boundWorkspaceFull:boundWorkspaceFull,boundWorkspaceCwd:boundWorkspaceCwd,workspaces:workspaces};
+    return {ready:ready,newTaskReady:newTaskReady,activeNewTask:activeNewTask,hasComposer:!!composer,composerText:composerText(composer),button:button,boundWorkspace:boundWorkspace,boundWorkspaceFull:boundWorkspaceFull,boundWorkspaceCwd:boundWorkspaceCwd,workspaces:workspaces,viewportHeight:window.innerHeight||0};
   })()`;
 }
 
@@ -8497,14 +8659,24 @@ function normalizeAutomationWorkspaceCwd(value) {
   return trimmed || raw;
 }
 
+// 路径比较统一正斜杠并忽略大小写：Windows 上配置与侧栏可能一个用 / 一个用 \。
+function automationWorkspaceComparePath(value) {
+  return normalizeAutomationWorkspaceCwd(value).replace(/\\/g, '/').toLowerCase();
+}
+
 function automationWorkspaceEntryMatches(entry, cwd, name) {
   if (!entry) return false;
-  const wantedCwd = normalizeAutomationWorkspaceCwd(cwd);
+  const wantedCwd = automationWorkspaceComparePath(cwd);
   const wantedName = String(name || '').trim();
-  const entryCwd = normalizeAutomationWorkspaceCwd(entry.cwd);
+  const entryCwd = automationWorkspaceComparePath(entry.cwd);
   const entryName = String(entry.displayName || '').trim();
-  if (wantedCwd && wantedName) return entryCwd === wantedCwd && entryName === wantedName;
-  if (wantedCwd) return entryCwd === wantedCwd;
+  if (wantedCwd && entryCwd && entryCwd === wantedCwd) return true;
+  if (wantedCwd && !entryCwd && wantedName && entryName === wantedName) return true;
+  if (wantedCwd && !entryCwd && !wantedName) {
+    const base = wantedCwd.split('/').filter(Boolean).pop() || '';
+    if (base && entryName === base) return true;
+  }
+  if (wantedCwd) return false;
   return !!wantedName && entryName === wantedName;
 }
 
@@ -8523,11 +8695,71 @@ function automationWorkspaceLabelMatches(label, expected) {
 // 新建任务页的绑定可能同时暴露「截断显示名」和「完整名」两种标签，任一匹配即算绑定成功。
 function automationWorkspaceBoundMatches(surface, expected, expectedCwd = '') {
   if (!surface) return false;
-  const wantedCwd = normalizeAutomationWorkspaceCwd(expectedCwd);
-  const boundCwd = normalizeAutomationWorkspaceCwd(surface.boundWorkspaceCwd);
+  const wantedCwd = automationWorkspaceComparePath(expectedCwd);
+  const boundCwd = automationWorkspaceComparePath(surface.boundWorkspaceCwd);
   if (wantedCwd && boundCwd) return boundCwd === wantedCwd;
   const labels = [surface.boundWorkspace, surface.boundWorkspaceFull];
   return labels.some((label) => automationWorkspaceLabelMatches(label, expected));
+}
+
+// 侧栏工作区在视口外时先滚进视口，确保后续悬停与点击坐标落在可见区域内。
+async function scrollAutomationWorkspaceIntoView(cwd, workspace) {
+  const wantCwd = automationWorkspaceComparePath(cwd);
+  const wantName = String(workspace || '').trim();
+  if (!wantCwd && !wantName) return false;
+  try {
+    const response = await cdpSend('Runtime.evaluate', {
+      expression: `(function(wantCwd, wantName){
+        function norm(v){ return String(v||'').trim().replace(/[\\\\/]+$/,'').replace(/\\\\/g,'/').toLowerCase(); }
+        function fiberProps(el){
+          try{
+            var key=Object.keys(el).find(function(k){return k.indexOf('__reactFiber$')===0||k.indexOf('__reactInternalInstance$')===0;});
+            var node=key&&el[key];
+            for(var d=0;d<14&&node;d++,node=node.return){
+              var p=node.memoizedProps;
+              if(!p||typeof p!=='object')continue;
+              if(typeof p.cwd==='string'&&p.cwd.trim())return p;
+              if(p.row&&typeof p.row==='object'&&(p.row.label||p.row.groupValue))return p;
+              if(Array.isArray(p.spaceSubfolders)&&p.spaceSubfolders.length)return p;
+            }
+          }catch(_){}
+          return null;
+        }
+        function infoOf(p){
+          if(typeof p.cwd==='string'&&p.cwd.trim()) return {cwd:p.cwd,name:String(p.displayName||'').trim()};
+          var row=p.row&&typeof p.row==='object'?p.row:null;
+          var subs=Array.isArray(p.spaceSubfolders)?p.spaceSubfolders:[];
+          var sub=(row&&row.subfolder)||null;
+          if(!sub&&row&&row.groupValue) sub=subs.find(function(it){return it&&(it.key==='space:'+row.groupValue||it.spaceMeta&&String(it.spaceMeta.spaceId)===String(row.groupValue));})||null;
+          if(!sub&&subs.length===1)sub=subs[0];
+          if(!sub)return null;
+          var meta=sub.spaceMeta&&typeof sub.spaceMeta==='object'?sub.spaceMeta:{};
+          var cwd=String(meta.primaryFolderPath||meta.createFolderPath||(Array.isArray(meta.folderPaths)&&meta.folderPaths[0])||(Array.isArray(sub.conversations)&&sub.conversations[0]&&sub.conversations[0].cwd)||'').trim();
+          var name=String((row&&row.label)||sub.label||meta.name||'').trim();
+          return {cwd:cwd,name:name};
+        }
+        var sections=Array.from(document.querySelectorAll('.collapsible-section'));
+        for(var i=0;i<sections.length;i++){
+          var sec=sections[i];
+          var props=fiberProps(sec);
+          var info=props&&infoOf(props);
+          if(!info)continue;
+          var ec=norm(info.cwd);
+          var match=(wantCwd&&ec&&ec===wantCwd)||(wantCwd&&!ec&&wantName&&info.name===wantName)||(!wantCwd&&wantName&&info.name===wantName);
+          if(match){
+            var header=sec.querySelector('.collapsible-section-header')||sec;
+            if(typeof header.scrollIntoView==='function') header.scrollIntoView({block:'center'});
+            return true;
+          }
+        }
+        return false;
+      })(${JSON.stringify(wantCwd)}, ${JSON.stringify(wantName)})`,
+      returnByValue: true,
+    });
+    return !!(response && response.result && response.result.value);
+  } catch (_) {
+    return false;
+  }
 }
 
 // 把「新建任务」页切到指定工作区（cwd / 工作区名）。
@@ -8562,7 +8794,15 @@ async function navigateAutomationWorkspace({ cwd, workspace, guard }) {
           return { ok: true, already: true, bound: probe.boundWorkspace, boundCwd: probe.boundWorkspaceCwd, label: expectedLabel, cwd: entry.cwd };
         }
         if (!entry.header) throw new Error('目标工作区分组缺少可悬停的标题，无法唤出「新建任务」');
-        await cdpMouseMove('automation:workspaceHover', entry.header.x, entry.header.y);
+        let hoverTarget = entry.header;
+        if (hoverTarget.y < 16 || (probe.viewportHeight && hoverTarget.y > probe.viewportHeight - 16)) {
+          await scrollAutomationWorkspaceIntoView(wantCwd, wantName);
+          await sleep(150);
+          const scrolled = await readAutomationAgentSurface(false).catch(() => null);
+          const scrolledEntry = scrolled && (scrolled.workspaces || []).find((item) => automationWorkspaceEntryMatches(item, wantCwd, wantName));
+          if (scrolledEntry && scrolledEntry.header) hoverTarget = scrolledEntry.header;
+        }
+        await cdpMouseMove('automation:workspaceHover', hoverTarget.x, hoverTarget.y);
         const clickDeadline = Date.now() + 5000;
         let clicked = false;
         while (Date.now() < clickDeadline) {
@@ -11761,6 +12001,7 @@ async function reconcileSessionSets(sourceUid, targetUid, { apply = false } = {}
     if (current === target || current === source) await refreshWorkBuddySessionList(current, 'sessions-reconcile').catch(() => null);
   }
   log(`[sessions-reconcile] ${source.slice(0, 8)} -> ${target.slice(0, 8)} 补会话：复制 ${copied} / 跳过 ${skipped} / 冲突 ${conflicts} / 失败 ${failed}`);
+  if (failed === 0 && conflicts === 0) clearResolvedAccountSyncFailures(target);
   return { sourceUid: source, targetUid: target, total: missing.length, copied, skipped, conflicts, failed, errors };
 }
 
@@ -12948,7 +13189,7 @@ function handleApi(req, res) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       if (PROFILE.capabilities.growthDaily !== true) return json(res, 400, { ok: false, error: '当前客户端不支持成长活跃查询' });
       if (!fs.existsSync(accountBackupFile(uid))) return json(res, 404, { ok: false, error: '账号备份不存在' });
-      const activityStreak = await growthStreakCache.get(uid);
+      const activityStreak = await growthStreakCache.get(uid, { force: body && body.force === true });
       return json(res, 200, { ok: true, uid, activityStreak });
     });
   }
@@ -13047,6 +13288,199 @@ function handleApi(req, res) {
       } catch (e) {
         log(`[growth] 账号 ${uid} 独立会话活跃失败: ${e.message}`);
         return json(res, 500, { ok: false, error: e.message });
+      }
+    });
+  }
+
+  // 连续登录手动发送：读取配置与可选分组/会话/模型（只读，不发送）
+  if (req.method === 'GET' && p === '/api/growth/streak-send/options') {
+    const uid = String(url.searchParams.get('uid') || '').trim();
+    if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
+    return (async () => {
+      try {
+        const config = streakSend.readConfig(DATA_DIR);
+        let groups = [];
+        try {
+          const rows = await sqliteQuery(
+            'SELECT id, name, primary_folder_path, create_folder_path FROM spaces WHERE user_id = ? AND (deleted_at IS NULL OR deleted_at < 0) ORDER BY sort_order, name;',
+            [uid],
+          );
+          groups = streakSend.normalizeGroups(rows.map((row) => ({
+            id: row.id,
+            name: row.name,
+            path: row.primary_folder_path || row.create_folder_path || '',
+          })));
+        } catch (_) {}
+        let conversations = [];
+        try {
+          const rows = await sqliteQuery(
+            'SELECT id, title, custom_title, cwd, space_id, updated_at, last_activity_at FROM sessions WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 ORDER BY COALESCE(last_activity_at, updated_at, created_at) DESC LIMIT 500;',
+            [uid],
+          );
+          conversations = streakSend.normalizeConversations(rows.map((row) => ({
+            id: row.id,
+            title: row.custom_title || row.title || '',
+            cwd: row.cwd,
+            spaceId: row.space_id,
+            updatedAt: Number(row.last_activity_at || row.updated_at || 0) || 0,
+          })));
+        } catch (_) {}
+        if (!groups.length) {
+          const seen = new Set();
+          for (const conv of conversations) {
+            const cwd = String(conv.cwd || '').trim();
+            if (!cwd) continue;
+            const key = cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            groups.push({ id: '', name: cwd.split(/[\\/]/).filter(Boolean).pop() || cwd, path: cwd });
+          }
+        }
+        const models = await streakSendReadModelOptions(false);
+        return json(res, 200, {
+          ok: true,
+          uid,
+          config,
+          groups,
+          conversations,
+          models,
+          defaultModel: streakSend.pickDefaultModel(models),
+        });
+      } catch (error) {
+        return json(res, 500, { ok: false, error: error && error.message || '读取连续登录发送配置失败' });
+      }
+    })();
+  }
+
+  // 连续登录手动发送：保存配置（分组、消息内容、模型、按账号绑定的会话）
+  if (req.method === 'POST' && p === '/api/growth/streak-send/config') {
+    return readBody(req).then((body) => {
+      try {
+        const input = body && body.config && typeof body.config === 'object' ? body.config : body;
+        const config = streakSend.writeConfig(DATA_DIR, input);
+        return json(res, 200, { ok: true, config });
+      } catch (error) {
+        return json(res, 400, { ok: false, error: error && error.message || '保存连续登录发送配置失败' });
+      }
+    });
+  }
+
+  // 连续登录手动发送：查询进行中或最近刚完成的发送任务，供跨账号重载后前端恢复状态
+  if (req.method === 'GET' && p === '/api/growth/streak-send/status') {
+    const now = Date.now();
+    const runs = [];
+    for (const run of automationRuns.values()) {
+      if (!run || !String(run.taskId || '').startsWith('streak-send-')) continue;
+      if (run.status === 'running' || (run.finishedAt && now - run.finishedAt < 90000)) {
+        const uid = String(run.taskId).slice('streak-send-'.length);
+        runs.push({ uid, ...automationPublicRun(run) });
+      }
+    }
+    runs.sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0));
+    return json(res, 200, { ok: true, runs });
+  }
+
+  // 连续登录手动发送：针对指定账号发送一条配置好的消息（每次手动触发）
+  if (req.method === 'POST' && p === '/api/growth/streak-send/run') {
+    return readBody(req).then(async (body) => {
+      const uid = String(body && body.uid || '').trim();
+      if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
+      if (!fs.existsSync(accountBackupFile(uid))) return json(res, 404, { ok: false, error: '账号备份不存在' });
+      const config = streakSend.readConfig(DATA_DIR);
+      if (!config.message) return json(res, 400, { ok: false, error: '请先配置要发送的消息内容' });
+      if (!config.model) return json(res, 400, { ok: false, error: '请先配置模型' });
+      const taskId = 'streak-send-' + uid;
+      const running = Array.from(automationRuns.values()).find((run) => run.taskId === taskId && run.status === 'running');
+      if (running) return json(res, 409, { ok: false, error: '该账号的连续登录消息正在发送', run: automationPublicRun(running) });
+      // 跨账号发送前执行与手动切换一致的安全闸门：有会话正在运行、正在同步或存在未处理分叉时拦截，
+      // 避免强行切走当前账号打断正在执行的任务或触发同步失败卡在错误账号。
+      const activeAccount = currentAccount() || {};
+      const sourceUid = String(activeAccount.uid || '').trim();
+      if (sourceUid && sourceUid !== uid) {
+        if (accountSwitchInProgress || autoCopyWorkerRunning || autoCopyQueue.length || sessionCopyLocks.size) {
+          return json(res, 409, { ok: false, code: 'switch-busy', error: '当前正在切换账号或同步会话，请稍后再发送' });
+        }
+        try {
+          const busy = await listRunningSessions(sourceUid);
+          if (busy.running.length) {
+            log(`[streak-send] 已暂停跨账号发送：当前账号仍有 ${busy.running.length} 个会话在运行（probed=${busy.probed}）`);
+            return json(res, 409, {
+              ok: false,
+              code: 'session-busy',
+              error: `当前账号还有 ${busy.running.length} 个会话仍在运行，请等待完成或停止后再跨账号发送`,
+              sourceUid,
+              sourceName: activeAccount.nickname || '',
+              running: busy.running.slice(0, 20),
+              probed: busy.probed,
+            });
+          }
+          await assertNoAccountSwitchConflict(sourceUid, uid);
+          assertAutoCopySucceeded(accountSyncFailures.get(sourceUid));
+          let latestJob = null;
+          for (const job of autoCopyJobs.values()) if (job.targetUid === sourceUid) latestJob = job;
+          assertAutoCopySucceeded(latestJob);
+        } catch (gateError) {
+          if (gateError && gateError.code === 'session-conflict') {
+            return json(res, 409, {
+              ok: false,
+              code: 'session-conflict',
+              error: gateError.message,
+              conflicts: Array.isArray(gateError.conflicts) ? gateError.conflicts : [],
+            });
+          }
+          return json(res, 409, { ok: false, code: 'sync-blocked', error: gateError && gateError.message || '当前账号状态暂不允许切换' });
+        }
+      }
+      try {
+        let conversations = [];
+        try {
+          const rows = await sqliteQuery(
+            'SELECT id, title, custom_title, cwd, space_id, updated_at, last_activity_at FROM sessions WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 ORDER BY COALESCE(last_activity_at, updated_at, created_at) DESC LIMIT 500;',
+            [uid],
+          );
+          conversations = streakSend.normalizeConversations(rows.map((row) => ({
+            id: row.id,
+            title: row.custom_title || row.title || '',
+            cwd: row.cwd,
+            spaceId: row.space_id,
+            updatedAt: Number(row.last_activity_at || row.updated_at || 0) || 0,
+          })));
+        } catch (_) {}
+        const target = streakSend.resolveTarget(uid, config, conversations);
+        const task = streakSend.buildTask(uid, config, target);
+        const run = startAutomationRun(task);
+        run.completion.then(async () => {
+          if (run.status !== 'success') return;
+          const receipt = run.result && run.result.context && run.result.context.vars && run.result.context.vars.receipt;
+          if (!receipt || !receipt.conversationId) return;
+          let boundTitle = target.conversationTitle || '';
+          if (!boundTitle) {
+            try {
+              const titleRows = await sqliteQuery(
+                "SELECT COALESCE(NULLIF(custom_title, ''), title) AS title FROM sessions WHERE id = ? AND user_id = ? AND deleted_at IS NULL LIMIT 1;",
+                [receipt.conversationId, uid],
+              );
+              if (titleRows && titleRows[0] && titleRows[0].title) boundTitle = String(titleRows[0].title).trim();
+            } catch (_) {}
+          }
+          try {
+            const latest = streakSend.readConfig(DATA_DIR);
+            const next = streakSend.bindConversation(latest, uid, receipt.conversationId, boundTitle);
+            streakSend.writeConfig(DATA_DIR, next);
+          } catch (_) {}
+        }).catch(() => {});
+        log(`[streak-send] 账号 ${uid} 开始发送连续登录消息（${target.conversationId ? '复用会话 ' + target.conversationId : '新建会话'}）`);
+        return json(res, 202, {
+          ok: true,
+          uid,
+          runId: run.id,
+          target: { conversationId: target.conversationId, create: target.create, cwd: target.cwd },
+        });
+      } catch (error) {
+        log(`[streak-send] 账号 ${uid} 启动失败: ${error && error.message || error}`);
+        return json(res, 500, { ok: false, error: error && error.message || '启动连续登录消息发送失败' });
       }
     });
   }
