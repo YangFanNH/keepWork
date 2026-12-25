@@ -355,6 +355,14 @@ const RULES = [
     why: '用 absolute 时 left/top 相对 .wbs-root 偏移点算，拖拽方向完全反了',
   },
   {
+    id: 'inject-panel-no-drag-app-region',
+    file: 'inject.js',
+    needle: '-webkit-app-region:no-drag;app-region:no-drag',
+    min: 2,
+    title: '面板与浮层显式声明 app-region:no-drag（防宿主顶栏拖拽区拦截点击）',
+    why: '宿主顶栏与菜单栏带 app-region:drag，默认 none 的高 z-index 浮层无法穿透挖空，面板贴近顶部时右上角缩放/关闭按钮完全点不动',
+  },
+  {
     id: 'inject-modal-not-tiny',
     file: 'inject.js',
     needle: "'.wbs-modal{width:420px",

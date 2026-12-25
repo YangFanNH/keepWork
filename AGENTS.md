@@ -18,7 +18,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 145 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/verify-sources.js`（当前 146 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
    `node tools/run-tests.js`（36 套回归）。
 
 ## 常用命令
@@ -155,6 +155,7 @@ zip —— 改完代码重编这一份、重启即可。
 - **冲突 ≠ 差异**：时间戳、内嵌会话 id、锁文件、路径正反斜杠都会造成假冲突，
   比较前必须归一化（`canonicalArtifactIndex`、`normalizeWsKey`）。
 - **前端判定不要用 `aria-label` 包含匹配**：文档标题里出现「停止」就会让「生成中」永久为真。
+- **Electron 浮层必须显式 `app-region: no-drag`**：宿主顶部菜单栏（`#workbuddy-menubar-container`）与顶栏（`.titlebar-row.workbuddy-topbar`）带 `app-region: drag`；默认 `none` 即使 `z-index` 最高也不会挖空系统窗口拖拽区，面板贴近顶部时右上角关闭/缩放按钮会被系统 `WM_NCHITTEST` 直接吞掉。所有可能重叠顶部的 keepWork 面板、手柄与浮层都需保留 `-webkit-app-region:no-drag;app-region:no-drag`（切勿用 `*` 通配，避免产生海量拖拽区域矩形）。
 - **杀掉启动器的父进程 = 杀掉启动器**：`keepWork.exe` 用 `io.MultiWriter` 把子进程 stdout
   转发成管道，父进程一死子进程写日志就是 EPIPE，Node 对未监听的 stream error 直接退出
   （日志会「停在一行、无异常、无退出码」）。凡是按镜像名批量结束进程的 helper，都要排除

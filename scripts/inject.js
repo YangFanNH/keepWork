@@ -2171,7 +2171,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '#' + rootId + ' .wbs-ide-fab{width:36px;height:36px;border-radius:50%;border:1px solid var(--wb-border,#d0d4da);background:var(--wb-bg-elevated,#fff);box-shadow:0 4px 12px rgba(0,0,0,.15);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .15s,box-shadow .15s;padding:0;}',
         '#' + rootId + ' .wbs-ide-fab:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.2);}',
         '#' + rootId + ' .wbs-ide-fab svg{width:20px;height:20px;display:block;}',
-        '#' + rootId + ' .wbs-ide-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);align-items:center;justify-content:center;z-index:1;}',
+        '#' + rootId + ' .wbs-ide-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);align-items:center;justify-content:center;z-index:1;-webkit-app-region:no-drag;app-region:no-drag;}',
         '#' + rootId + ' .wbs-ide-modal-card{width:400px;max-width:calc(100vw - 24px);max-height:60vh;display:flex;flex-direction:column;background:var(--wb-bg-elevated,#fff);border:1px solid var(--wb-border,#d0d4da);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.2);overflow:hidden;}',
         '#' + rootId + ' .wbs-ide-modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--wb-border,#e6e8eb);font-size:13px;color:var(--wb-color-text,#1f2329);background:var(--wb-bg-elevated,#fff);}',
         '#' + rootId + ' .wbs-ide-modal-body{flex:1;overflow:auto;padding:6px;}',
@@ -3526,7 +3526,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 配色自成一套：宿主页面的 --wb-bg-elevated 在本机主题里是 #3c3c3c、
       // --wb-color-text 又是空值，直接借用会出现深底深字（实测不可读）。
       // 这里用默认浅色 + 深色覆盖，和会话同步浮层保持同一策略。
-      '.wbs-cg-mask{--wbcg-bg:#fff;--wbcg-fg:#1f2329;--wbcg-muted:#6b7280;--wbcg-line:#e2e5e9;--wbcg-soft:#f6f7f9;--wbcg-danger:#d4380d;--wbcg-danger-soft:#fdf1ec;--wbcg-primary:#141416;--wbcg-primary-fg:#fff;position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(10,14,20,.62);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);}',
+      '.wbs-cg-mask{--wbcg-bg:#fff;--wbcg-fg:#1f2329;--wbcg-muted:#6b7280;--wbcg-line:#e2e5e9;--wbcg-soft:#f6f7f9;--wbcg-danger:#d4380d;--wbcg-danger-soft:#fdf1ec;--wbcg-primary:#141416;--wbcg-primary-fg:#fff;position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(10,14,20,.62);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);-webkit-app-region:no-drag;app-region:no-drag;}',
       'html.cb-dark .wbs-cg-mask,html[data-theme="dark"] .wbs-cg-mask,body[data-vscode-theme-name*="dark" i] .wbs-cg-mask{--wbcg-bg:#25262a;--wbcg-fg:#f2f3f5;--wbcg-muted:#b9bdc7;--wbcg-line:#3a3d44;--wbcg-soft:#2f3136;--wbcg-danger:#ff6a4d;--wbcg-danger-soft:#3a2620;--wbcg-primary:#f2f3f5;--wbcg-primary-fg:#1f2329;}',
       '.wbs-cg-card{width:min(780px,100%);max-height:min(90vh,920px);display:flex;flex-direction:column;background:var(--wbcg-bg);color:var(--wbcg-fg);border:2px solid var(--wbcg-danger);border-radius:14px;box-shadow:0 20px 52px rgba(0,0,0,.4);overflow:hidden;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}',
       '.wbs-cg-head{display:flex;align-items:flex-start;gap:12px;padding:15px 18px;background:var(--wbcg-danger-soft);border-bottom:1px solid var(--wbcg-line);}',
@@ -21891,6 +21891,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 最大化也铺不满窗口。fixed 让 left/top/width/height 直接对应屏幕坐标。
     '.wbs-panel{position:fixed;right:22px;bottom:22px;width:960px;max-width:96vw;height:720px;max-height:calc(100vh - 44px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25)}',
     '.wbs-panel.show{display:flex}',
+    // 宿主顶栏（#workbuddy-menubar-container / .titlebar-row.workbuddy-topbar）带 app-region:drag；
+    // Chromium/Electron 中即使 z-index 更高，默认 app-region:none 也不会覆盖底层 drag，
+    // 面板紧贴顶部时右上角缩放/关闭按钮与标题栏拖拽会被系统窗口拖拽区拦截。
+    // 显式声明 no-drag 让面板、按钮、手柄与各类浮层在可见时从宿主拖拽区挖空。
+    '.wbs-panel,.wbs-panel .wbs-head,.wbs-panel .wbs-head-actions,.wbs-panel .wbs-btn-icon,.wbs-panel .wbs-btn-close,.wbs-panel .wbs-resize-handle,.wbs-fab,.wbs-modal-mask,.wbs-panel-modal-mask,.wbs-usage-modal-mask,.wbs-status-popover,.wbs-account-note-popover,.wbs-credit-summary-popover,.wbs-session-usage-popover,.wbs-explore-pop,.wbs-qp-insert-tooltip,.wbs-credit-rotation-notice,.wbs-session-copy-notice,.wbs-automation-stop,.wbs-message-nav-rail,.wbs-message-nav-tooltip{-webkit-app-region:no-drag;app-region:no-drag}',
     // 窗口管理：标题栏可拖拽、四边四角可拉伸、最大化时铺满窗口。
     // 拖拽/拉伸期间禁用整页选中：指针会拖出面板落到 WorkBuddy 上，
     // 不禁用的话会一路选中宿主的文本（setPointerCapture 在合成事件下还会失败）。

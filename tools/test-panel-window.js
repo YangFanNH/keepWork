@@ -179,6 +179,26 @@ console.log('场景 5b：顶边不压住宿主窗口栏');
     /Math\.min\(hostTopChromeBottom\(\), Math\.max\(0, vh - height - 8\)\)/.test(inject));
 }
 
+console.log('场景 5d：贴近宿主顶部时不被 Electron app-region:drag 拦截');
+{
+  // WorkBuddy 顶栏（.titlebar-row.workbuddy-topbar，y:30..94）与菜单栏（#workbuddy-menubar-container，y:0..30）
+  // 均声明 app-region:drag；Electron 中上层浮层若未显式声明 no-drag，点击会被系统窗口拖拽区直接吞掉，
+  // 表现为面板贴近顶部时右上角关闭/缩放按钮不可点击。
+  const noDragMatch = inject.match(/'([^']*\{-webkit-app-region:no-drag;app-region:no-drag\})'/);
+  const noDragRule = noDragMatch ? noDragMatch[1] : '';
+  check('面板与右上角缩放/关闭按钮显式声明 app-region:no-drag',
+    noDragRule.includes('.wbs-panel,')
+    && noDragRule.includes('.wbs-panel .wbs-head,')
+    && noDragRule.includes('.wbs-panel .wbs-btn-icon,')
+    && noDragRule.includes('.wbs-panel .wbs-btn-close,')
+    && noDragRule.includes('.wbs-panel .wbs-resize-handle,'));
+  check('悬浮球、弹窗遮罩与气泡浮层一并声明 app-region:no-drag',
+    noDragRule.includes('.wbs-fab,')
+    && noDragRule.includes('.wbs-modal-mask,')
+    && noDragRule.includes('.wbs-status-popover,')
+    && /\.wbs-cg-mask\{[^']*-webkit-app-region:no-drag;app-region:no-drag;/.test(inject));
+}
+
 console.log('场景 6：子弹窗不再被压小');
 {
   check('基础弹窗从 300px 提到 420px', /'\.wbs-modal\{width:420px/.test(inject) && !/'\.wbs-modal\{width:300px/.test(inject));
