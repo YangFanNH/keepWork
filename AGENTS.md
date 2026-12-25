@@ -107,6 +107,9 @@ zip —— 改完代码重编这一份、重启即可。
 
 > 只改 `scripts/*.js` 时重启即生效，但仍要重编 exe：根目录那份必须与源码版本号一致，
 > 否则关于页与日志显示的版本会落后于实际代码。
+> 若改动涉及 `scripts/daemon.js` 且**尚未升版本**（`DAEMON_VERSION` / `DAEMON_BUILD_ID` 未变），
+> 仅关闭 WorkBuddy 不会重启后台旧 `watchdog.js` + `daemon.js`，`win-launcher.js` 会判定版本匹配并直接复用旧 daemon，
+> 导致新增 HTTP 路由返回 404；本地验证前需精准结束旧 `watchdog.js` 与 `daemon.js` 进程（严禁按镜像名 `node.exe` 批量结束），或经用户确认后升版本。
 
 ## 代码地图（按「要改什么」找）
 

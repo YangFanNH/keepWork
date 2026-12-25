@@ -148,7 +148,7 @@ function sha256(fp) {
   return crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex');
 }
 
-function main() {
+async function main() {
   const accounts = [
     { uid: UID_A, nickname: '账号A' },
     { uid: UID_B, nickname: '账号B' },
@@ -156,10 +156,10 @@ function main() {
   ];
 
   let passed = 0;
-  function test(name, fn) {
+  async function test(name, fn) {
     const env = makeTempEnv();
     try {
-      fn(env);
+      await fn(env);
       passed += 1;
       console.log(`  [PASS] ${name}`);
     } finally {
@@ -168,7 +168,7 @@ function main() {
   }
 
   // 测试 1：预演 + 开启迁移（血缘配对保留原 idA/idB、B 侧更长胜出、真分叉双留、企业号排除、云会话与定时任务不动、热备份与归档）
-  test('预演与开启迁移：收敛重复、真分叉双留、排除企业号', ({ dataRoot, backupRoot, dbPath }) => {
+  await test('预演与开启迁移：收敛重复、真分叉双留、排除企业号', ({ dataRoot, backupRoot, dbPath }) => {
     const db = new DatabaseSync(dbPath);
     const spA = 'sp-a-1';
     const spB = 'sp-b-1';
@@ -260,7 +260,7 @@ function main() {
   });
 
   // 测试 2：A -> B -> A 切号投影往返（全部 9 类路径、sidecar 重写、.jsonl 字节零修改、UI 缓存同步）
-  test('A -> B -> A 切号往返：全路径改名、sidecar 重写、jsonl 字节零改动', ({ dataRoot, backupRoot, dbPath }) => {
+  await test('A -> B -> A 切号往返：全路径改名、sidecar 重写、jsonl 字节零改动', ({ dataRoot, backupRoot, dbPath }) => {
     const slug = 'e-Demo-App';
     const cwd = 'E:\\Demo\\App';
     const spA = 'sp-round-a';
@@ -368,7 +368,7 @@ function main() {
   });
 
   // 测试 3：磁盘改名中途失败自动回滚（不留半成品、DB 不变）
-  test('磁盘改名中途失败完整回滚', ({ dataRoot, backupRoot, dbPath }) => {
+  await test('磁盘改名中途失败完整回滚', ({ dataRoot, backupRoot, dbPath }) => {
     const slug = 'e-Demo-Fail';
     const sidA = '11111111-aaaa-4aaa-8aaa-111111111111';
     const sidB = '22222222-bbbb-4bbb-8bbb-222222222222';
@@ -401,7 +401,7 @@ function main() {
   });
 
   // 测试 4：WAL journal 崩溃自愈（stage='files' 与 stage='db'）
-  test('WAL journal 崩溃自愈：files 回滚与 db 补提交', ({ dataRoot, backupRoot, dbPath }) => {
+  await test('WAL journal 崩溃自愈：files 回滚与 db 补提交', ({ dataRoot, backupRoot, dbPath }) => {
     const slug = 'e-Demo-Crash';
     const sidA = '33333333-aaaa-4aaa-8aaa-333333333333';
     const sidB = '44444444-bbbb-4bbb-8bbb-444444444444';
@@ -444,7 +444,91 @@ function main() {
     assert.equal(ss.readSharedSessionSettings(backupRoot).activeUid, UID_B);
   });
 
+  // 测试 5：异步预演/开启 + autoCopy 精确版本快路径与分叉登记簿绕过保护
+  await test('异步预演与快路径：精确版本命中合并、分叉登记簿强制回落双留', async ({ dataRoot, backupRoot, dbPath }) => {
+    const slug = 'e-Demo-Fast';
+    const cwd = 'E:\\Demo\\Fast';
+    const ssFastA = '50000000-0000-4000-8000-000000000001';
+    const ssFastB = '60000000-0000-4000-8000-000000000001';
+    const ssDivA = '50000000-0000-4000-8000-000000000002';
+    const ssDivB = '60000000-0000-4000-8000-000000000002';
+
+    const db = new DatabaseSync(dbPath);
+    const ins = db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+    ins.run(ssFastA, cwd, UID_A, '快路径会话', null, 'completed', 10, 100, 100, null, 'local', null);
+    ins.run(ssFastB, cwd, UID_B, '快路径会话', null, 'completed', 10, 100, 100, null, 'local', null);
+    ins.run(ssDivA, cwd, UID_A, '分叉登记会话', null, 'completed', 20, 200, 200, null, 'local', null);
+    ins.run(ssDivB, cwd, UID_B, '分叉登记会话', null, 'completed', 20, 200, 200, null, 'local', null);
+    db.close();
+
+    // 快路径对：两侧 jsonl 字节数一致且版本串精确匹配
+    writeJsonl(dataRoot, slug, ssFastA, [{ role: 'user', text: 'same' }, { role: 'assistant', text: 'reply' }]);
+    writeJsonl(dataRoot, slug, ssFastB, [{ role: 'user', text: 'same' }, { role: 'assistant', text: 'reply' }]);
+    // 登记在 session-diverged.json 中的对：即使版本串匹配也必须回落完整快照并识别为真分叉双留
+    writeJsonl(dataRoot, slug, ssDivA, [{ role: 'user', text: 'base' }, { role: 'assistant', text: 'ans-A' }]);
+    writeJsonl(dataRoot, slug, ssDivB, [{ role: 'user', text: 'base' }, { role: 'assistant', text: 'ans-B' }]);
+
+    const rev = (id, uid, ts, title) => JSON.stringify([id, uid, ts, ts, 'completed', title, '']);
+    const metaAutoCopy = {
+      sessionIndex: {
+        [UID_A]: { [ssFastA]: 'lin-fast', [ssDivA]: 'lin-div' },
+        [UID_B]: { [ssFastB]: 'lin-fast', [ssDivB]: 'lin-div' },
+      },
+      sessions: {
+        'lin-fast': { members: [{ uid: UID_A, id: ssFastA }, { uid: UID_B, id: ssFastB }] },
+        'lin-div': { members: [{ uid: UID_A, id: ssDivA }, { uid: UID_B, id: ssDivB }] },
+      },
+      copies: {
+        [JSON.stringify(['lin-fast', UID_B])]: {
+          targetId: ssFastB,
+          sourceRevision: rev(ssFastA, UID_A, 100, '快路径会话'),
+          targetRevision: rev(ssFastB, UID_B, 100, '快路径会话'),
+        },
+        [JSON.stringify(['lin-div', UID_B])]: {
+          targetId: ssDivB,
+          sourceRevision: rev(ssDivA, UID_A, 200, '分叉登记会话'),
+          targetRevision: rev(ssDivB, UID_B, 200, '分叉登记会话'),
+        },
+      },
+    };
+    fs.writeFileSync(path.join(backupRoot, 'session-diverged.json'), JSON.stringify({
+      version: 1,
+      entries: {
+        'lin-div': {
+          lineageId: 'lin-div',
+          sourceUid: UID_A,
+          targetUid: UID_B,
+          sourceId: ssDivA,
+          targetId: ssDivB,
+          detectedAt: 200,
+        },
+      },
+    }), 'utf8');
+
+    const syncCache = new Map();
+    const pv = await ss.previewEnableSharedModeAsync({
+      dataRoot, backupRoot, currentUid: UID_A, accounts, metaAutoCopy, dbPath, syncCache,
+    });
+    assert.equal(pv.paired, 1);
+    assert.equal(pv.conflictsKeptBoth, 1);
+    assert.equal(pv.kept, 3);
+    assert.equal(pv.unique, 0);
+
+    const res = await ss.enableSharedModeAsync({
+      dataRoot, backupRoot, currentUid: UID_A, accounts, metaAutoCopy, confirmed: true, dbPath, syncCache,
+    });
+    assert.equal(res.ok, true);
+    const db2 = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db2.prepare("SELECT id, user_id FROM sessions WHERE transport = 'local'").all();
+    assert.equal(rows.length, 3);
+    assert.ok(rows.every((r) => r.user_id === UID_A));
+    db2.close();
+  });
+
   console.log(`\n全部通过：${passed} 项共享会话回归`);
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

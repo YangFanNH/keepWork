@@ -13937,19 +13937,21 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'GET' && p === '/api/sessions/shared/preview') {
-    try {
-      if (PROFILE.kind !== 'workbuddy') return json(res, 400, { ok: false, error: '当前客户端不支持共享会话模式' });
-      const current = currentAccount();
-      if (!current || !current.uid) throw new Error('请先登录账号');
-      const accounts = listAccounts(DATA_DIR);
-      if (!accounts.some(a => String(a.uid) === String(current.uid))) accounts.push(current);
-      const preview = sharedSessions.previewEnableSharedMode({
-        dataRoot: PROFILE.dataRoot,
-        backupRoot: DATA_DIR,
-        currentUid: String(current.uid),
-        accounts,
-        metaAutoCopy: readMetaAutoCopyForShared(),
-      });
+    if (PROFILE.kind !== 'workbuddy') return json(res, 400, { ok: false, error: '当前客户端不支持共享会话模式' });
+    const current = currentAccount();
+    if (!current || !current.uid) return json(res, 400, { ok: false, error: '请先登录账号' });
+    const accounts = listAccounts(DATA_DIR);
+    if (!accounts.some(a => String(a.uid) === String(current.uid))) accounts.push(current);
+    const syncCache = getSessionSyncCache();
+    return sharedSessions.previewEnableSharedModeAsync({
+      dataRoot: PROFILE.dataRoot,
+      backupRoot: DATA_DIR,
+      currentUid: String(current.uid),
+      accounts,
+      metaAutoCopy: readMetaAutoCopyForShared(),
+      syncCache,
+    }).then((preview) => {
+      scheduleSessionSyncCacheSave();
       return json(res, 200, {
         ...preview,
         memberAccounts: preview.memberUids.map((uid) => {
@@ -13957,9 +13959,7 @@ function handleApi(req, res) {
           return { uid, nickname: hit && hit.nickname ? String(hit.nickname) : uid.slice(0, 8) };
         }),
       });
-    } catch (error) {
-      return json(res, 400, { ok: false, error: error.message });
-    }
+    }).catch((error) => json(res, 400, { ok: false, error: error.message }));
   }
 
   if (req.method === 'POST' && p === '/api/sessions/shared/enable') {
@@ -13982,15 +13982,18 @@ function handleApi(req, res) {
         }
         const accounts = listAccounts(DATA_DIR);
         if (!accounts.some(a => String(a.uid) === String(current.uid))) accounts.push(current);
-        const result = sharedSessions.enableSharedMode({
+        const syncCache = getSessionSyncCache();
+        const result = await sharedSessions.enableSharedModeAsync({
           dataRoot: PROFILE.dataRoot,
           backupRoot: DATA_DIR,
           currentUid: String(current.uid),
           accounts,
           metaAutoCopy: readMetaAutoCopyForShared(),
+          syncCache,
           confirmed: true,
           log,
         });
+        scheduleSessionSyncCacheSave();
         let reloaded = false;
         try { await reloadWorkBuddyPage({ waitForInjection: false, account: current }); reloaded = true; } catch (_) {}
         return json(res, 200, {

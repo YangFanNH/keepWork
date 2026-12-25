@@ -1060,9 +1060,79 @@ function sessionDiskBytes(dataRoot, sessionId, projectsIndex) {
  *   - conflict：两条都保留（绝不丢任何一侧消息）
  *   - keep-a / keep-b：保留内容更全或较新的一方，另一方移入备份目录
  */
-function pickPairWinner(dataRoot, rowA, rowB, currentUid) {
-  const hasA = sessionSync.hasSessionTranscript(dataRoot, rowA.id);
-  const hasB = sessionSync.hasSessionTranscript(dataRoot, rowB.id);
+function getTranscriptStatFromIndex(dataRoot, sessionId, projectsIndex) {
+  if (!projectsIndex || !validSessionId(sessionId)) return null;
+  const slugs = projectsIndex.get(sessionId);
+  if (!slugs) return null;
+  for (const slug of slugs) {
+    const absPath = path.join(dataRoot, 'projects', slug, `${sessionId}.jsonl`);
+    try {
+      const stat = fs.lstatSync(absPath);
+      if (!stat.isSymbolicLink() && stat.isFile() && stat.size > 0) {
+        return { absPath, size: stat.size, mtimeMs: stat.mtimeMs };
+      }
+    } catch (_) { /* 换下一个项目目录 */ }
+  }
+  return null;
+}
+
+function buildSessionRowRevision(row) {
+  return JSON.stringify([
+    row.id,
+    row.user_id,
+    Number(row.updated_at || 0),
+    Number(row.last_activity_at || 0),
+    String(row.status || ''),
+    String(row.title || ''),
+    String(row.custom_title || ''),
+  ]);
+}
+
+function readDivergedIdSet(backupRoot) {
+  const out = new Set();
+  if (!backupRoot) return out;
+  try {
+    const file = path.join(resolveTrustedRoot(backupRoot), 'session-diverged.json');
+    if (!fs.existsSync(file)) return out;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const entries = raw && raw.entries && typeof raw.entries === 'object' ? Object.values(raw.entries) : [];
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.lineageId) out.add(String(item.lineageId));
+      if (item.sourceId) out.add(String(item.sourceId));
+      if (item.targetId) out.add(String(item.targetId));
+    }
+  } catch (_) {}
+  return out;
+}
+
+function tryFastPairDecision({ dataRoot, rowA, rowB, currentUid, lineageId, metaAutoCopy, projectsIndex, divergedSet }) {
+  if (!lineageId || !metaAutoCopy || !metaAutoCopy.copies || typeof metaAutoCopy.copies !== 'object') return null;
+  if (divergedSet && (divergedSet.has(lineageId) || divergedSet.has(String(rowA.id)) || divergedSet.has(String(rowB.id)))) {
+    return null;
+  }
+  const copies = metaAutoCopy.copies;
+  const revA = buildSessionRowRevision(rowA);
+  const revB = buildSessionRowRevision(rowB);
+  const recAtoB = copies[JSON.stringify([lineageId, rowB.user_id])];
+  const recBtoA = copies[JSON.stringify([lineageId, rowA.user_id])];
+  const hitAtoB = !!(recAtoB && recAtoB.targetId === rowB.id && recAtoB.targetRevision === revB && (recAtoB.sourceRevision === revA || (recAtoB.sourceRevisions && recAtoB.sourceRevisions[rowA.user_id] === revA)));
+  const hitBtoA = !!(recBtoA && recBtoA.targetId === rowA.id && recBtoA.targetRevision === revA && (recBtoA.sourceRevision === revB || (recBtoA.sourceRevisions && recBtoA.sourceRevisions[rowB.user_id] === revB)));
+  const bothTargetMatch = !!(recAtoB && recBtoA && recAtoB.targetId === rowB.id && recAtoB.targetRevision === revB && recBtoA.targetId === rowA.id && recBtoA.targetRevision === revA);
+  if (!hitAtoB && !hitBtoA && !bothTargetMatch) return null;
+  const stA = getTranscriptStatFromIndex(dataRoot, rowA.id, projectsIndex);
+  const stB = getTranscriptStatFromIndex(dataRoot, rowB.id, projectsIndex);
+  if (!stA || !stB || stA.size !== stB.size) return null;
+  if (rowA.user_id === currentUid) return { kind: 'keep-a', reason: 'autocopy-verified-same' };
+  if (rowB.user_id === currentUid) return { kind: 'keep-b', reason: 'autocopy-verified-same' };
+  return Number(rowA.updated_at || 0) >= Number(rowB.updated_at || 0)
+    ? { kind: 'keep-a', reason: 'autocopy-verified-same' }
+    : { kind: 'keep-b', reason: 'autocopy-verified-same' };
+}
+
+function decideByTranscriptPresence(dataRoot, rowA, rowB, currentUid, projectsIndex) {
+  const hasA = projectsIndex ? !!getTranscriptStatFromIndex(dataRoot, rowA.id, projectsIndex) : sessionSync.hasSessionTranscript(dataRoot, rowA.id);
+  const hasB = projectsIndex ? !!getTranscriptStatFromIndex(dataRoot, rowB.id, projectsIndex) : sessionSync.hasSessionTranscript(dataRoot, rowB.id);
   if (hasA && !hasB) return { kind: 'keep-a', reason: 'b-empty-shell' };
   if (!hasA && hasB) return { kind: 'keep-b', reason: 'a-empty-shell' };
   if (!hasA && !hasB) {
@@ -1072,26 +1142,80 @@ function pickPairWinner(dataRoot, rowA, rowB, currentUid) {
       ? { kind: 'keep-a', reason: 'both-empty-newer' }
       : { kind: 'keep-b', reason: 'both-empty-newer' };
   }
+  return null;
+}
+
+function decideFromSnapshots(snapA, snapB, rowA, rowB, currentUid) {
+  const cmp = sessionSync.compareSnapshots(snapA, snapB);
+  if (cmp.kind === 'conflict') return { kind: 'conflict', reason: 'content-diverged' };
+  if (cmp.kind === 'left-extends') return { kind: 'keep-a', reason: 'a-extends' };
+  if (cmp.kind === 'right-extends') return { kind: 'keep-b', reason: 'b-extends' };
+  // 内容一致：优先保留当前账号那一份（减少磁盘改名与云端抖动）
+  if (rowA.user_id === currentUid) return { kind: 'keep-a', reason: 'same-prefer-current' };
+  if (rowB.user_id === currentUid) return { kind: 'keep-b', reason: 'same-prefer-current' };
+  return Number(rowA.updated_at || 0) >= Number(rowB.updated_at || 0)
+    ? { kind: 'keep-a', reason: 'same-newer' }
+    : { kind: 'keep-b', reason: 'same-newer' };
+}
+
+/**
+ * 对比一对同血缘会话，返回胜出者与是否真分叉
+ *   - conflict：两条都保留（绝不丢任何一侧消息）
+ *   - keep-a / keep-b：保留内容更全或较新的一方，另一方移入备份目录
+ */
+function pickPairWinner(dataRoot, rowA, rowB, currentUid, ctx = {}) {
+  const presence = decideByTranscriptPresence(dataRoot, rowA, rowB, currentUid, ctx.projectsIndex || null);
+  if (presence) return presence;
+  const fast = tryFastPairDecision({
+    dataRoot,
+    rowA,
+    rowB,
+    currentUid,
+    lineageId: ctx.lineageId || null,
+    metaAutoCopy: ctx.metaAutoCopy || null,
+    projectsIndex: ctx.projectsIndex || null,
+    divergedSet: ctx.divergedSet || null,
+  });
+  if (fast) return fast;
   try {
-    const snapA = sessionSync.readSnapshot(dataRoot, rowA.id, [rowB.id]);
-    const snapB = sessionSync.readSnapshot(dataRoot, rowB.id, [rowA.id]);
-    const cmp = sessionSync.compareSnapshots(snapA, snapB);
-    if (cmp.kind === 'conflict') return { kind: 'conflict', reason: 'content-diverged' };
-    if (cmp.kind === 'left-extends') return { kind: 'keep-a', reason: 'a-extends' };
-    if (cmp.kind === 'right-extends') return { kind: 'keep-b', reason: 'b-extends' };
-    // 内容一致：优先保留当前账号那一份（减少磁盘改名与云端抖动）
-    if (rowA.user_id === currentUid) return { kind: 'keep-a', reason: 'same-prefer-current' };
-    if (rowB.user_id === currentUid) return { kind: 'keep-b', reason: 'same-prefer-current' };
-    return Number(rowA.updated_at || 0) >= Number(rowB.updated_at || 0)
-      ? { kind: 'keep-a', reason: 'same-newer' }
-      : { kind: 'keep-b', reason: 'same-newer' };
+    const syncCache = ctx.syncCache || null;
+    const snapA = sessionSync.readSnapshot(dataRoot, rowA.id, [rowB.id], syncCache);
+    const snapB = sessionSync.readSnapshot(dataRoot, rowB.id, [rowA.id], syncCache);
+    return decideFromSnapshots(snapA, snapB, rowA, rowB, currentUid);
   } catch (error) {
     // 任意快照解析异常一律按保守处理：两条都保留，绝不丢数据
     return { kind: 'conflict', reason: `snapshot-error:${error.message}` };
   }
 }
 
-function buildMigrationPlan({ dataRoot, currentUid, accounts = [], metaAutoCopy = null, dbPath }) {
+async function pickPairWinnerAsync(dataRoot, rowA, rowB, currentUid, ctx = {}) {
+  const presence = decideByTranscriptPresence(dataRoot, rowA, rowB, currentUid, ctx.projectsIndex || null);
+  if (presence) return presence;
+  const fast = tryFastPairDecision({
+    dataRoot,
+    rowA,
+    rowB,
+    currentUid,
+    lineageId: ctx.lineageId || null,
+    metaAutoCopy: ctx.metaAutoCopy || null,
+    projectsIndex: ctx.projectsIndex || null,
+    divergedSet: ctx.divergedSet || null,
+  });
+  if (fast) return fast;
+  try {
+    const syncCache = ctx.syncCache || null;
+    const [snapA, snapB] = await Promise.all([
+      sessionSync.readSnapshotAsync(dataRoot, rowA.id, [rowB.id], syncCache),
+      sessionSync.readSnapshotAsync(dataRoot, rowB.id, [rowA.id], syncCache),
+    ]);
+    return decideFromSnapshots(snapA, snapB, rowA, rowB, currentUid);
+  } catch (error) {
+    // 任意快照解析异常一律按保守处理：两条都保留，绝不丢数据
+    return { kind: 'conflict', reason: `snapshot-error:${error.message}` };
+  }
+}
+
+function prepareMigrationPlanInputs({ dataRoot, backupRoot, currentUid, accounts = [], metaAutoCopy = null, dbPath }) {
   const root = resolveTrustedRoot(dataRoot);
   const targetDb = dbPath || path.join(root, 'workbuddy.db');
   const memberUids = eligibleMemberUids(accounts, currentUid);
@@ -1146,7 +1270,6 @@ function buildMigrationPlan({ dataRoot, currentUid, accounts = [], metaAutoCopy 
   }
   const spaceGroups = [];
   const primarySpaces = spacesByUid.get(currentUid) || [];
-  const usedOtherSpaceIds = new Set();
   for (const sp of primarySpaces) {
     spaceGroups.push({
       logicalId: `sp_${crypto.randomUUID()}`,
@@ -1166,7 +1289,6 @@ function buildMigrationPlan({ dataRoot, currentUid, accounts = [], metaAutoCopy 
       const grp = spaceGroups.find((g) => g.mergedMeta === pair.a);
       if (!grp) continue;
       grp.ids[uid] = pair.b.id;
-      usedOtherSpaceIds.add(pair.b.id);
       if (pair.b.rawRow.id !== grp.winner.id) grp.duplicates.push(pair.b.rawRow);
       // 合并元数据：取 updatedAt 较新的一侧，folders 取并集
       if (Number(pair.b.updatedAt || 0) > Number(grp.mergedMeta.updatedAt || 0)) {
@@ -1180,7 +1302,6 @@ function buildMigrationPlan({ dataRoot, currentUid, accounts = [], metaAutoCopy 
       grp.mergedMeta.folders = Array.from(folderMap.values());
     }
     for (const onlyOther of matched.onlyB) {
-      usedOtherSpaceIds.add(onlyOther.id);
       spaceGroups.push({
         logicalId: `sp_${crypto.randomUUID()}`,
         ids: { [uid]: onlyOther.id },
@@ -1192,35 +1313,17 @@ function buildMigrationPlan({ dataRoot, currentUid, accounts = [], metaAutoCopy 
     }
   }
   const spaceLookup = new Map();
-  const spaceMapByUid = {};
   for (const grp of spaceGroups) {
     for (const uid of memberUids) {
       if (!grp.ids[uid]) grp.ids[uid] = crypto.randomUUID();
-      if (!spaceMapByUid[uid]) spaceMapByUid[uid] = new Map();
-      spaceMapByUid[uid].set(grp.ids[uid], grp.ids[currentUid]);
       spaceLookup.set(grp.ids[uid], grp);
     }
   }
 
-  // 2. 会话配对：优先血缘索引（autoCopy.sessionIndex + sessions），其次兜底同 cwd + 同标题 + 快照一致/前缀延伸
+  // 2. 准备会话索引与血缘分组
   const projectsIndex = buildProjectsSessionIndex(root);
-  const byUidAndId = new Map(aliveSessions.map((r) => [`${r.user_id}|${r.id}`, r]));
-  const consumed = new Set();
-  const sessionEntries = []; // { logicalId, winner, duplicates: [], ids: { [uid]: id }, kind }
+  const divergedSet = readDivergedIdSet(backupRoot);
   const usedSessionIds = new Set(aliveSessions.map((r) => String(r.id)));
-  const reserveId = () => allocateUnusedId(usedSessionIds);
-
-  const stats = {
-    paired: 0,
-    kept: 0,
-    unique: 0,
-    conflictsKeptBoth: 0,
-    spacesMerged: 0,
-    archivedDuplicates: 0,
-    estimatedSavedBytes: 0,
-  };
-
-  // 2a. 血缘索引配对
   const sessionIndex = (metaAutoCopy && metaAutoCopy.sessionIndex) || {};
   const lineages = (metaAutoCopy && metaAutoCopy.sessions) || {};
   const lineageMembersById = new Map();
@@ -1231,29 +1334,144 @@ function buildMigrationPlan({ dataRoot, currentUid, accounts = [], metaAutoCopy 
     lineageMembersById.get(lid).push(row);
   }
 
-  const processGroupRows = (groupRows) => {
-    // 若同组只有 1 个账号，直接作为独有保留
-    const byUid = new Map();
-    for (const r of groupRows) {
-      if (!byUid.has(r.user_id)) byUid.set(r.user_id, r);
-      else if (Number(r.updated_at || 0) > Number(byUid.get(r.user_id).updated_at || 0)) {
-        // 同账号内有重复行，也标记为 conflict 双留以防误删
-        byUid.set(`${r.user_id}#dup#${r.id}`, r);
-      }
-    }
-    const distinctRows = Array.from(byUid.values());
-    if (distinctRows.length <= 1) return;
+  return {
+    root,
+    targetDb,
+    currentUid,
+    memberUids,
+    excludedAccounts,
+    aliveSessions,
+    projectsIndex,
+    divergedSet,
+    metaAutoCopy,
+    spaceGroups,
+    spaceLookup,
+    usedSessionIds,
+    lineageMembersById,
+    stats: {
+      paired: 0,
+      kept: 0,
+      unique: 0,
+      conflictsKeptBoth: 0,
+      spacesMerged: 0,
+      archivedDuplicates: 0,
+      estimatedSavedBytes: 0,
+    },
+  };
+}
 
-    // 逐对收敛：优先以 currentUid 侧作为基准依次比较
-    distinctRows.sort((a, b) => (a.user_id === currentUid ? -1 : b.user_id === currentUid ? 1 : 0));
+function collectDistinctGroupRows(groupRows, currentUid) {
+  const byUid = new Map();
+  for (const r of groupRows) {
+    if (!byUid.has(r.user_id)) byUid.set(r.user_id, r);
+    else if (Number(r.updated_at || 0) > Number(byUid.get(r.user_id).updated_at || 0)) {
+      // 同账号内有重复行，也标记为 conflict 双留以防误删
+      byUid.set(`${r.user_id}#dup#${r.id}`, r);
+    }
+  }
+  const distinctRows = Array.from(byUid.values());
+  if (distinctRows.length <= 1) return null;
+  distinctRows.sort((a, b) => (a.user_id === currentUid ? -1 : b.user_id === currentUid ? 1 : 0));
+  return distinctRows;
+}
+
+function buildFallbackBuckets(aliveSessions, consumed) {
+  const buckets = new Map();
+  for (const row of aliveSessions) {
+    if (consumed.has(`${row.user_id}|${row.id}`)) continue;
+    const title = String(row.custom_title || row.title || '').trim().toLowerCase();
+    const key = `${normalizeCwdKey(row.cwd)}|${title}`;
+    if (!title) continue;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(row);
+  }
+  const out = [];
+  for (const rows of buckets.values()) {
+    const uids = new Set(rows.map((r) => r.user_id));
+    if (uids.size >= 2) out.push(rows);
+  }
+  return out;
+}
+
+function finalizeGroupResult(groupRows, winner, duplicates, ids, conflictKeep, inputs, consumed, sessionEntries, reserveId) {
+  for (const r of groupRows) consumed.add(`${r.user_id}|${r.id}`);
+  for (const uid of inputs.memberUids) {
+    if (!ids[uid]) ids[uid] = reserveId();
+  }
+  sessionEntries.push({
+    logicalId: `ss_${crypto.randomUUID()}`,
+    winner,
+    duplicates,
+    ids,
+    kind: duplicates.length ? 'paired' : (conflictKeep.length ? 'conflict-kept' : 'unique'),
+  });
+  if (duplicates.length) inputs.stats.paired += 1;
+  else if (!conflictKeep.length) inputs.stats.unique += 1;
+  inputs.stats.kept += 1;
+  for (const dup of duplicates) {
+    inputs.stats.archivedDuplicates += 1;
+    inputs.stats.estimatedSavedBytes += sessionDiskBytes(inputs.root, dup.id, inputs.projectsIndex);
+  }
+  for (const extra of conflictKeep) {
+    const extraIds = { [extra.user_id]: extra.id };
+    for (const uid of inputs.memberUids) {
+      if (!extraIds[uid]) extraIds[uid] = reserveId();
+    }
+    sessionEntries.push({ logicalId: `ss_${crypto.randomUUID()}`, winner: extra, duplicates: [], ids: extraIds, kind: 'conflict-kept' });
+    inputs.stats.conflictsKeptBoth += 1;
+    inputs.stats.kept += 1;
+  }
+}
+
+function finalizeRemainingSessions(inputs, consumed, sessionEntries, reserveId) {
+  for (const row of inputs.aliveSessions) {
+    if (consumed.has(`${row.user_id}|${row.id}`)) continue;
+    consumed.add(`${row.user_id}|${row.id}`);
+    const ids = { [row.user_id]: row.id };
+    for (const uid of inputs.memberUids) {
+      if (!ids[uid]) ids[uid] = reserveId();
+    }
+    sessionEntries.push({ logicalId: `ss_${crypto.randomUUID()}`, winner: row, duplicates: [], ids, kind: 'unique' });
+    inputs.stats.unique += 1;
+    inputs.stats.kept += 1;
+  }
+  inputs.stats.spacesMerged = inputs.spaceGroups.filter((g) => g.duplicates.length > 0).length;
+  return {
+    root: inputs.root,
+    targetDb: inputs.targetDb,
+    currentUid: inputs.currentUid,
+    memberUids: inputs.memberUids,
+    excludedAccounts: inputs.excludedAccounts,
+    projectsIndex: inputs.projectsIndex,
+    spaceGroups: inputs.spaceGroups,
+    spaceLookup: inputs.spaceLookup,
+    sessionEntries,
+    stats: inputs.stats,
+  };
+}
+
+function buildMigrationPlan({ dataRoot, backupRoot = null, currentUid, accounts = [], metaAutoCopy = null, dbPath, syncCache = null }) {
+  const inputs = prepareMigrationPlanInputs({ dataRoot, backupRoot, currentUid, accounts, metaAutoCopy, dbPath });
+  const consumed = new Set();
+  const sessionEntries = [];
+  const reserveId = () => allocateUnusedId(inputs.usedSessionIds);
+
+  const processGroupRows = (groupRows, lineageId) => {
+    const distinctRows = collectDistinctGroupRows(groupRows, inputs.currentUid);
+    if (!distinctRows) return;
     let winner = distinctRows[0];
     const duplicates = [];
     const ids = { [winner.user_id]: winner.id };
     const conflictKeep = [];
-
     for (let i = 1; i < distinctRows.length; i += 1) {
       const candidate = distinctRows[i];
-      const decision = pickPairWinner(root, winner, candidate, currentUid);
+      const decision = pickPairWinner(inputs.root, winner, candidate, inputs.currentUid, {
+        lineageId,
+        metaAutoCopy: inputs.metaAutoCopy,
+        projectsIndex: inputs.projectsIndex,
+        divergedSet: inputs.divergedSet,
+        syncCache,
+      });
       if (decision.kind === 'conflict') {
         conflictKeep.push(candidate);
       } else if (decision.kind === 'keep-b') {
@@ -1265,83 +1483,69 @@ function buildMigrationPlan({ dataRoot, currentUid, accounts = [], metaAutoCopy 
         if (!ids[candidate.user_id]) ids[candidate.user_id] = candidate.id;
       }
     }
-
-    for (const r of groupRows) consumed.add(`${r.user_id}|${r.id}`);
-    // 胜出者 + 合并的重复副本组成一个共享会话，保留原两侧 UUID
-    for (const uid of memberUids) {
-      if (!ids[uid]) ids[uid] = reserveId();
-    }
-    sessionEntries.push({ logicalId: `ss_${crypto.randomUUID()}`, winner, duplicates, ids, kind: duplicates.length ? 'paired' : (conflictKeep.length ? 'conflict-kept' : 'unique') });
-    if (duplicates.length) stats.paired += 1;
-    else if (!conflictKeep.length) stats.unique += 1;
-    stats.kept += 1;
-    for (const dup of duplicates) {
-      stats.archivedDuplicates += 1;
-      stats.estimatedSavedBytes += sessionDiskBytes(root, dup.id, projectsIndex);
-    }
-
-    // 真分叉项独立保留为另一个共享会话（各自生成对方新 UUID）
-    for (const extra of conflictKeep) {
-      const extraIds = { [extra.user_id]: extra.id };
-      for (const uid of memberUids) {
-        if (!extraIds[uid]) extraIds[uid] = reserveId();
-      }
-      sessionEntries.push({ logicalId: `ss_${crypto.randomUUID()}`, winner: extra, duplicates: [], ids: extraIds, kind: 'conflict-kept' });
-      stats.conflictsKeptBoth += 1;
-      stats.kept += 1;
-    }
+    finalizeGroupResult(groupRows, winner, duplicates, ids, conflictKeep, inputs, consumed, sessionEntries, reserveId);
   };
 
-  for (const [, rows] of lineageMembersById) {
-    processGroupRows(rows);
+  for (const [lid, rows] of inputs.lineageMembersById) {
+    processGroupRows(rows, lid);
   }
-
-  // 2b. 兜底配对：未入血缘的会话按「同归一化 cwd + 同标题」查跨账号同内容副本
-  const buckets = new Map();
-  for (const row of aliveSessions) {
-    if (consumed.has(`${row.user_id}|${row.id}`)) continue;
-    const title = String(row.custom_title || row.title || '').trim().toLowerCase();
-    const key = `${normalizeCwdKey(row.cwd)}|${title}`;
-    if (!title) continue;
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(row);
+  for (const rows of buildFallbackBuckets(inputs.aliveSessions, consumed)) {
+    processGroupRows(rows, null);
   }
-  for (const rows of buckets.values()) {
-    const uids = new Set(rows.map((r) => r.user_id));
-    if (uids.size >= 2) processGroupRows(rows);
-  }
-
-  // 2c. 剩余独有会话全部纳管
-  for (const row of aliveSessions) {
-    if (consumed.has(`${row.user_id}|${row.id}`)) continue;
-    consumed.add(`${row.user_id}|${row.id}`);
-    const ids = { [row.user_id]: row.id };
-    for (const uid of memberUids) {
-      if (!ids[uid]) ids[uid] = reserveId();
-    }
-    sessionEntries.push({ logicalId: `ss_${crypto.randomUUID()}`, winner: row, duplicates: [], ids, kind: 'unique' });
-    stats.unique += 1;
-    stats.kept += 1;
-  }
-
-  stats.spacesMerged = spaceGroups.filter((g) => g.duplicates.length > 0).length;
-
-  return {
-    root,
-    targetDb,
-    currentUid,
-    memberUids,
-    excludedAccounts,
-    projectsIndex,
-    spaceGroups,
-    spaceLookup,
-    sessionEntries,
-    stats,
-  };
+  return finalizeRemainingSessions(inputs, consumed, sessionEntries, reserveId);
 }
 
-function previewEnableSharedMode({ dataRoot, backupRoot, currentUid, accounts = [], metaAutoCopy = null, dbPath }) {
-  const plan = buildMigrationPlan({ dataRoot, currentUid, accounts, metaAutoCopy, dbPath });
+async function buildMigrationPlanAsync({ dataRoot, backupRoot = null, currentUid, accounts = [], metaAutoCopy = null, dbPath, syncCache = null }) {
+  const inputs = prepareMigrationPlanInputs({ dataRoot, backupRoot, currentUid, accounts, metaAutoCopy, dbPath });
+  const consumed = new Set();
+  const sessionEntries = [];
+  const reserveId = () => allocateUnusedId(inputs.usedSessionIds);
+  let yieldedCounter = 0;
+
+  const processGroupRowsAsync = async (groupRows, lineageId) => {
+    const distinctRows = collectDistinctGroupRows(groupRows, inputs.currentUid);
+    if (!distinctRows) return;
+    let winner = distinctRows[0];
+    const duplicates = [];
+    const ids = { [winner.user_id]: winner.id };
+    const conflictKeep = [];
+    for (let i = 1; i < distinctRows.length; i += 1) {
+      const candidate = distinctRows[i];
+      const decision = await pickPairWinnerAsync(inputs.root, winner, candidate, inputs.currentUid, {
+        lineageId,
+        metaAutoCopy: inputs.metaAutoCopy,
+        projectsIndex: inputs.projectsIndex,
+        divergedSet: inputs.divergedSet,
+        syncCache,
+      });
+      if (decision.kind === 'conflict') {
+        conflictKeep.push(candidate);
+      } else if (decision.kind === 'keep-b') {
+        duplicates.push(winner);
+        if (!ids[candidate.user_id]) ids[candidate.user_id] = candidate.id;
+        winner = candidate;
+      } else {
+        duplicates.push(candidate);
+        if (!ids[candidate.user_id]) ids[candidate.user_id] = candidate.id;
+      }
+    }
+    finalizeGroupResult(groupRows, winner, duplicates, ids, conflictKeep, inputs, consumed, sessionEntries, reserveId);
+    if (duplicates.length) {
+      yieldedCounter += 1;
+      if (yieldedCounter % 10 === 0) await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  for (const [lid, rows] of inputs.lineageMembersById) {
+    await processGroupRowsAsync(rows, lid);
+  }
+  for (const rows of buildFallbackBuckets(inputs.aliveSessions, consumed)) {
+    await processGroupRowsAsync(rows, null);
+  }
+  return finalizeRemainingSessions(inputs, consumed, sessionEntries, reserveId);
+}
+
+function formatPreviewResponse(plan) {
   return {
     ok: true,
     currentUid: plan.currentUid,
@@ -1358,17 +1562,17 @@ function previewEnableSharedMode({ dataRoot, backupRoot, currentUid, accounts = 
   };
 }
 
-/**
- * 开启共享会话模式并执行一次性历史双份收敛迁移：
- *   1. 全量热备份 workbuddy.db / meta.json / edge-sync-mapping-v4.db；
- *   2. 冗余副本移入备份目录保留 30 天（不硬删）；
- *   3. 胜出者/独有会话按 currentUid 侧目标 ID 改名并重写小 sidecar；
- *   4. 单事务收敛 workbuddy.db 至 currentUid 唯一一份；
- *   5. 落盘 shared-sessions.json 与 .keepwork-shared-aliases.json。
- */
-function enableSharedMode({ dataRoot, backupRoot, currentUid, accounts = [], metaAutoCopy = null, confirmed, dbPath, log = () => {}, options = {} }) {
-  if (confirmed !== true) throw new Error('请先确认开启共享会话模式并合并历史副本');
-  const plan = buildMigrationPlan({ dataRoot, currentUid, accounts, metaAutoCopy, dbPath });
+function previewEnableSharedMode({ dataRoot, backupRoot, currentUid, accounts = [], metaAutoCopy = null, dbPath, syncCache = null }) {
+  const plan = buildMigrationPlan({ dataRoot, backupRoot, currentUid, accounts, metaAutoCopy, dbPath, syncCache });
+  return formatPreviewResponse(plan);
+}
+
+async function previewEnableSharedModeAsync({ dataRoot, backupRoot, currentUid, accounts = [], metaAutoCopy = null, dbPath, syncCache = null }) {
+  const plan = await buildMigrationPlanAsync({ dataRoot, backupRoot, currentUid, accounts, metaAutoCopy, dbPath, syncCache });
+  return formatPreviewResponse(plan);
+}
+
+function executeEnableSharedPlan({ plan, backupRoot, log = () => {}, options = {} }) {
   const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(2).toString('hex')}`;
   const backupDir = path.join(resolveTrustedRoot(backupRoot), BACKUP_ROOT_NAME, `enable-${stamp}`);
   fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
@@ -1627,6 +1831,26 @@ function enableSharedMode({ dataRoot, backupRoot, currentUid, accounts = [], met
   return { ok: true, state: nextState, migration: lastMigration };
 }
 
+/**
+ * 开启共享会话模式并执行一次性历史双份收敛迁移：
+ *   1. 全量热备份 workbuddy.db / meta.json / edge-sync-mapping-v4.db；
+ *   2. 冗余副本移入备份目录保留 30 天（不硬删）；
+ *   3. 胜出者/独有会话按 currentUid 侧目标 ID 改名并重写小 sidecar；
+ *   4. 单事务收敛 workbuddy.db 至 currentUid 唯一一份；
+ *   5. 落盘 shared-sessions.json 与 .keepwork-shared-aliases.json。
+ */
+function enableSharedMode({ dataRoot, backupRoot, currentUid, accounts = [], metaAutoCopy = null, confirmed, dbPath, log = () => {}, options = {}, syncCache = null }) {
+  if (confirmed !== true) throw new Error('请先确认开启共享会话模式并合并历史副本');
+  const plan = buildMigrationPlan({ dataRoot, backupRoot, currentUid, accounts, metaAutoCopy, dbPath, syncCache });
+  return executeEnableSharedPlan({ plan, backupRoot, log, options });
+}
+
+async function enableSharedModeAsync({ dataRoot, backupRoot, currentUid, accounts = [], metaAutoCopy = null, confirmed, dbPath, log = () => {}, options = {}, syncCache = null }) {
+  if (confirmed !== true) throw new Error('请先确认开启共享会话模式并合并历史副本');
+  const plan = await buildMigrationPlanAsync({ dataRoot, backupRoot, currentUid, accounts, metaAutoCopy, dbPath, syncCache });
+  return executeEnableSharedPlan({ plan, backupRoot, log, options });
+}
+
 function disableSharedMode({ dataRoot, backupRoot, log = () => {} }) {
   const current = readSharedSessionSettings(backupRoot);
   const next = writeSharedSessionSettings(backupRoot, {
@@ -1659,7 +1883,9 @@ module.exports = {
   projectSwitch,
   removeDeletedSessions,
   previewEnableSharedMode,
+  previewEnableSharedModeAsync,
   enableSharedMode,
+  enableSharedModeAsync,
   disableSharedMode,
   // 供测试直接使用
   _rewriteSidecarContent: rewriteSidecarContent,
