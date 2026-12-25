@@ -556,10 +556,98 @@ const RULES = [
   {
     id: 'automation-read-cache-clone',
     file: 'automation.js',
-    needle: 'return clone(cached.tasks);',
+    needle: 'return cloneCachedValue(readAutomationsSnapshot(dataDir));',
     min: 1,
     title: '读缓存返回副本（防调用方原地修改污染缓存）',
     why: 'daemon 里有 allTasks[i]=… / task.enabled=… 原地修改，共享引用会让缓存变脏',
+  },
+  {
+    id: 'daemon-client-running-async-probe',
+    file: 'daemon.js',
+    needle: 'execFile(command, args',
+    min: 1,
+    title: '客户端存活探针在 daemon 内异步执行（不再每 15s 冷启整份 Node 脚本）',
+    why: '回归成每轮派生 node daemon.js --probe-client-running 会周期性白白冷启全量模块，甚至再次触发提权探针',
+  },
+  {
+    id: 'daemon-session-size-index',
+    file: 'session-sync.js',
+    needle: 'const projectIndex = new Map();',
+    min: 1,
+    title: '会话体积单次构建 projects 索引（消除 S×P 的无缓存探测）',
+    why: '会话列表每 5s 轮询会对所有历史会话×全部项目目录反复 lstat，拖慢并造成 IO 尖峰',
+  },
+  {
+    id: 'inject-hidden-debug-guard',
+    file: 'inject.js',
+    needle: 'if (debugPanel.style.display === \'none\') return;',
+    min: 1,
+    title: '隐藏调试面板（Alt+D）不做强制布局读取',
+    why: '500ms 轮询对隐藏节点读取 innerText/getBoundingClientRect 会持续触发同步布局',
+  },
+  {
+    id: 'inject-passive-window-scroll',
+    file: 'inject.js',
+    needle: 'var windowScrollPassive = { capture: true, passive: true };',
+    min: 1,
+    title: '全局滚动监听走 passive 捕获并过滤 keepWork 浮层',
+    why: '无 passive 的滚动监听会让浏览器每次都等主线程处理，任意容器滚动都会拖慢长对话渲染',
+  },
+  {
+    id: 'inject-automation-stop-signature',
+    file: 'inject.js',
+    needle: 'automationStopState.rendered',
+    min: 1,
+    title: '悬浮停止按钮按状态签名跳过空写 DOM',
+    why: '无运行任务时仍每 2.5s 重写 innerHTML 会唤醒 i18nObserver，并打断按钮的可访问性状态',
+  },
+  {
+    id: 'inject-i18n-buckets',
+    file: 'inject.js',
+    needle: 'wbsI18nBuckets = buckets;',
+    min: 1,
+    title: '英文翻译按首字符分桶匹配（避免逐字符全词典线性扫描）',
+    why: '词典约 1700 条时英文界面每个字符位置都扫全表，面板交互出现数十毫秒主线程延迟',
+  },
+  {
+    id: 'inject-token-rate-ratio-cache',
+    file: 'inject.js',
+    needle: 'tokenRateRatioCache',
+    min: 1,
+    title: '生成速率按消息指纹缓存校准系数并倒序扫描',
+    why: '每秒遍历全部历史消息并递归数字数会让长对话产生持续 CPU 尖峰',
+  },
+  {
+    id: 'daemon-inject-script-cache',
+    file: 'daemon.js',
+    needle: 'injectScriptCache',
+    min: 1,
+    title: '注入脚本按源文件指纹缓存拼接结果',
+    why: '每次注入同步读盘并执行十遍全串正则替换，1.8 MB 字符串重新解析会明显拖慢首屏注入',
+  },
+  {
+    id: 'daemon-devtools-frame-fast-path',
+    file: 'daemon.js',
+    needle: "msg.indexOf('screencastVisibilityChanged') >= 0",
+    min: 1,
+    title: 'DevTools 代理仅在可能为截屏可见事件的帧上 JSON.parse',
+    why: '对数 MB 的 base64 截屏帧无条件解析会让打开 DevTools 时 daemon CPU 抖动',
+  },
+  {
+    id: 'lib-credential-single-acl-run',
+    file: 'lib.js',
+    needle: 'hardenCredentialFile(tmp);\n  fs.renameSync(tmp, dest);',
+    min: 1,
+    title: '备份凭据只对临时文件收紧一次 ACL，改名后不重复同步 icacls',
+    why: '同卷 rename 保留 ACL，第二次 icacls 是同步外部进程的纯浪费',
+  },
+  {
+    id: 'session-db-busy-timeout',
+    file: 'session-db.js',
+    needle: 'PRAGMA busy_timeout = ${busyTimeoutMs}',
+    min: 1,
+    title: 'SQLite 连接设置 busy_timeout（并发写入时等待锁而非直接失败）',
+    why: '额度账本并发刷新/读取同一库时缺等待预算会出现 database is locked 报错',
   },
   {
     id: 'inject-automation-poll-gate',
@@ -1319,7 +1407,11 @@ function readSource(file) {
   return fs.readFileSync(abs, 'utf8');
 }
 
+function normalizeLineEndings(text) { return text.replace(/\r\n?/g, '\n'); }
+
 function countOccurrences(haystack, needle) {
+  haystack = normalizeLineEndings(haystack);
+  needle = normalizeLineEndings(needle);
   let count = 0;
   let from = 0;
   for (;;) {

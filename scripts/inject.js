@@ -2976,9 +2976,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   }
   function wbsNormalizeLanguage(value) { return value === 'zh' ? 'zh' : 'en'; }
   // 翻译匹配器：普通条目直接按 key 匹配；模板条目（key 含 {name}）编译为正则。
-  // 相同语义的变体（如带/不带尾随空格）均收录；扫描时按位置取「最长优先匹配」，
-  // 保证整句模板覆盖短词，避免短词把长句撕成中英混合。
+  // 相同语义的变体（如带/不带尾随空格）均收录；扫描时按位置取「最早结束」的最长匹配，
+  // 保证整句模板覆盖短词。按 normKey 首字符分桶，避免每个字符位置线性扫全词典。
   var wbsI18nMatchers = null;
+  var wbsI18nBuckets = null;
   function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function wbsI18nBuildMatchers() {
     var entries = [];
@@ -3015,6 +3016,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     entries.sort(function (a, b) { return b.normKey.length - a.normKey.length; });
     wbsI18nMatchers = entries;
+    // 按归一化 key 的首字符分桶：与全表过滤后顺序一致（仍按长度降序），
+    // 只在以当前字符开头的条目中查找，不再对每个字符位置扫描 1700+ 条。
+    var buckets = Object.create(null);
+    for (var bi = 0; bi < entries.length; bi++) {
+      var first = entries[bi].normKey.charAt(0);
+      if (!buckets[first]) buckets[first] = [];
+      buckets[first].push(entries[bi]);
+    }
+    wbsI18nBuckets = buckets;
   }
 
   function wbsTranslateString(value, language) {
@@ -3031,9 +3041,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var ch = nsource.charAt(pos);
       var best = null;
       // 只尝试以当前字符开头的条目（key 原文总是从此字符开始，含空格/符号开头项）
-      for (var i = 0; i < wbsI18nMatchers.length; i++) {
-        var entry = wbsI18nMatchers[i];
-        if (entry.normKey.charAt(0) !== ch) continue;
+      var candidates = wbsI18nBuckets && wbsI18nBuckets[ch];
+      for (var i = 0; candidates && i < candidates.length; i++) {
+        var entry = candidates[i];
         if (!entry.hasPlaceholder) {
           if (nsource.indexOf(entry.normKey, pos) === pos) { best = entry; break; }
           continue;
@@ -3470,6 +3480,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!r.ok || j.ok === false) {
           var error = new Error(j.error || '请求失败');
           error.payload = j;
+          error.status = r.status;
           throw error;
         }
         return j;
@@ -4261,6 +4272,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       ctrlCacheId: null,
       ctrlCache: null,
       ctrlScanTick: 0,
+      ctrlCacheMap: typeof Map === 'function' ? new Map() : null,
+      ctrlCacheAt: Object.create(null),
       geoEls: null,
       lastWrite: null,
       lastSig: '',
@@ -4303,25 +4316,51 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function usageController(id) {
       if (!WBS_COMPAT || typeof WBS_COMPAT.findConversationControllers !== 'function') return null;
       var key = String(id || '');
-      // 缓存命中：同会话且 controller 仍有效时跳过全文档 React 扫描（每 12 tick 强制重扫兜底）
-      conversationUsage.ctrlScanTick++;
-      var cached = conversationUsage.ctrlCache;
-      if (cached && conversationUsage.ctrlCacheId === key && cached.messageStore && conversationUsage.ctrlScanTick % 12 !== 0) {
+      var now = Date.now();
+      // 按会话 ID 缓存 controller；同一有效 controller 只在 30s 过期、会话切换
+      // 或短缓存未命中时才做全树 React Fiber 扫描。两个定时器此前共享一个计数器，
+      // 把 12 tick 实际耗尽成约 5.3s，且 selected 与 surface.id 不同名会互相逐出。
+      var cacheMap = conversationUsage.ctrlCacheMap;
+      var cached = key && cacheMap ? cacheMap.get(key) : null;
+      var freshAt = conversationUsage.ctrlCacheAt[key];
+      // 命中时同会话且 controller 仍带有效 messageStore 才跳过全文档 React 扫描；
+      // 缓存以时间戳（30s）过期，不再依赖双定时器共享的 ctrlScanTick。
+      if (cached && cached.messageStore && cached.__wbsUsageKey === key && freshAt && now - freshAt < 30000) {
         return cached;
       }
       var controllers = [];
       try { controllers = WBS_COMPAT.findConversationControllers(document) || []; } catch (_) {}
-      for (var i = 0; i < controllers.length; i++) {
-        if (!id || String(controllers[i].conversationId || '') === String(id)) {
-          conversationUsage.ctrlCache = controllers[i];
-          conversationUsage.ctrlCacheId = String(controllers[i].conversationId || '');
-          return controllers[i];
+      for (var i = 0; i < controllers.length; i += 1) {
+        var candidate = controllers[i];
+        var cid = String(candidate.conversationId || '');
+        if (!cid) continue;
+        try { candidate.__wbsUsageKey = cid; } catch (_) {}
+        if (cacheMap && cacheMap.size >= 8 && !cacheMap.has(cid)) cacheMap.delete(cacheMap.keys().next().value);
+        if (cacheMap) cacheMap.set(cid, candidate);
+        conversationUsage.ctrlCacheAt[cid] = now;
+        if (key && cid === key) {
+          conversationUsage.ctrlCache = candidate;
+          conversationUsage.ctrlCacheId = cid;
+          return candidate;
         }
       }
-      conversationUsage.ctrlCache = null;
-      conversationUsage.ctrlCacheId = null;
-      return null;
+      if (key) {
+        // selected 可能为空或尚未挂载；保留现有缓存但清除过期时间，下一次可见时重扫。
+        conversationUsage.ctrlCacheAt[key] = 0;
+      }
+      var fallback = key ? (cacheMap && cacheMap.get(key)) : controllers[0];
+      if (fallback && fallback.messageStore) return fallback;
+      conversationUsage.ctrlCache = controllers[0] || null;
+      conversationUsage.ctrlCacheId = controllers[0] ? String(controllers[0].conversationId || '') : null;
+      return conversationUsage.ctrlCache;
     }
+    function invalidateUsageControllers() {
+      conversationUsage.ctrlCacheAt = Object.create(null);
+      if (conversationUsage.ctrlCacheMap) conversationUsage.ctrlCacheMap.clear();
+    }
+    // 页面从后台恢复时强制下一次 usageController 重新发现（会话可能在此期间切换）。
+    // 使用构建期 listen 以便组件销毁时解绑，不残留监听器。
+    listen(document, 'visibilitychange', function () { if (!document.hidden) invalidateUsageControllers(); });
     function hideUsagePopover() {
       if (!conversationUsage.popover) return;
       conversationUsage.popover.classList.remove('is-visible');
@@ -4696,6 +4735,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function syncConversationUsage() {
       if (!alive) return;
+      // 后台页签暂停 DOM 定位/store 读取；回前台由同一兜底循环重新挂接。
+      if (document.hidden) return;
       if (!conversationUsageEnabled) {
         if (conversationUsage.summary) conversationUsage.summary.remove();
         if (conversationUsage.spacer) conversationUsage.spacer.remove();
@@ -4743,8 +4784,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
     listen(window, 'scroll', scheduleUsageReposition, true);
-    setBuildInterval(syncConversationUsage, 800);
+    // 兜底定位从 800ms 放宽到 3000ms：scroll/resize/store 订阅已是主要驱动。
+    setBuildInterval(syncConversationUsage, 3000);
     setBuildTimeout(syncConversationUsage, 120);
+    listen(document, 'visibilitychange', function () {
+      if (!document.hidden) syncConversationUsage();
+    });
     registerDisposer(function () {
       if (conversationUsage.unsubscribe) { try { conversationUsage.unsubscribe(); } catch (_) {} }
       unbindConversationUsageScroll();
@@ -5018,12 +5063,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var i18nTextSources = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
     var i18nAttrSources = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
     var i18nApplying = false;
+    // 默认中文且从未切到英文时，不扫描 DOM、不挂载 i18nObserver（覆盖全部 root 的
+    // 文本/属性变更）。首次 setLanguage('en') 时激活，此后一直保留翻译映射，
+    // 以便从英文切回中文时能按 source 原样还原。
+    var i18nEnabled = WBS_LANGUAGE === 'en';
     function applyI18n(scope) {
       if (!scope || !scope.ownerDocument) return;
       var isSkipped = function (el) {
         // data-wbs-i18n-skip 子树不参与翻译（如语言切换按钮需固定显示 中文/English）
         return !!(el && el.closest && el.closest('[data-wbs-i18n-skip]'));
       };
+      if (!i18nEnabled) return;
       i18nApplying = true;
       try {
         var nodeFilter = (scope.ownerDocument.defaultView && scope.ownerDocument.defaultView.NodeFilter) || { SHOW_TEXT: 4 };
@@ -5042,7 +5092,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var elements = scope.querySelectorAll ? scope.querySelectorAll('*') : [];
         var processElement = function (element) {
           if (!element || !element.hasAttribute) return;
-          if (isSkipped(element) || (element.closest && element.closest('[data-wbs-i18n-skip]'))) return;
+          if (isSkipped(element)) return;
           ['title', 'aria-label', 'placeholder', 'alt', 'data-tip'].forEach(function (name) {
             if (!element.hasAttribute(name)) return;
             var currentAttr = element.getAttribute(name) || '';
@@ -5061,10 +5111,43 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (scope.nodeType === 1 && !isSkipped(scope)) processElement(scope);
         else if (scope.nodeType === 1 && isSkipped(scope)) elements = [];
         for (var i = 0; i < elements.length; i++) processElement(elements[i]);
-      } finally { i18nApplying = false; }
+      } finally {
+        // 本函数自己改写的 nodeValue/属性也会被 MutationObserver 记录；在恢复
+        // i18nApplying 之前丢弃这批自激记录，避免英文下每次扫描都再跑第二遍。
+        if (i18nObserver) { try { i18nObserver.takeRecords(); } catch (_) {} }
+        i18nApplying = false;
+      }
+    }
+    // 激活英文翻译：首次切换英文时才扫描已挂载的注入 UI，此后 observer 才挂上。
+    function enableI18n() {
+      if (i18nEnabled) return;
+      i18nEnabled = true;
+      if (!i18nObserver && typeof MutationObserver !== 'undefined') {
+        i18nObserver = new MutationObserver(function (records) {
+          if (!i18nEnabled || i18nApplying) return;
+          // 同一批中父节点覆盖子节点；去重后只翻译每个被变动的顶层区域。
+          var hosts = [];
+          for (var ri = 0; ri < records.length; ri++) {
+            var target = records[ri].target;
+            var host = target && target.nodeType === 1 ? target : (target && target.parentNode);
+            if (!host || !host.closest || host.closest('.wbs-root') !== root) continue;
+            if (hosts.indexOf(host) >= 0) continue;
+            var covered = false;
+            for (var hi = 0; hi < hosts.length; hi++) {
+              if (hosts[hi].contains && hosts[hi].contains(host)) { covered = true; break; }
+            }
+            if (!covered) hosts.push(host);
+          }
+          for (var h = hosts.length - 1; h >= 0; h--) applyI18n(hosts[h]);
+        });
+        i18nObserver.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder', 'alt', 'data-tip'] });
+        registerDisposer(function () { if (i18nObserver) i18nObserver.disconnect(); i18nObserver = null; });
+      }
+      applyInjectedI18n();
     }
     function setLanguage(value) {
       WBS_LANGUAGE = wbsNormalizeLanguage(value);
+      if (WBS_LANGUAGE === 'en') enableI18n();
       try { localStorage.setItem(WBS_LANGUAGE_KEY, WBS_LANGUAGE); } catch (_) {}
       try {
         document.documentElement.setAttribute('data-wbs-language', WBS_LANGUAGE);
@@ -5084,7 +5167,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function applyInjectedI18n() {
       applyI18n(root);
-      var nodes = document.querySelectorAll('.wbs-stash-inline,.wbs-queue-tag,.wbs-message-nav-root,#wbs-qp-insert-tooltip,#wbs-auto-inspector,#wbs-auto-inspect-tip');
+      if (!i18nEnabled) return;
+      var nodes = document.querySelectorAll('.wbs-stash-inline,.wbs-queue-tag,.wbs-message-nav-root,#wbs-qp-insert-tooltip,#wbs-auto-inspector,#wbs-auto-inspect-tip,#wbs-session-usage-summary,#wbs-session-usage-popover,#wbs-status-popover,#wbs-credit-summary-popover,#wbs-account-note-popover');
       for (var i = 0; i < nodes.length; i++) applyI18n(nodes[i]);
     }
     window.__wbsSetLanguage = setLanguage;
@@ -5212,19 +5296,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       document.documentElement.setAttribute('lang', WBS_LANGUAGE === 'zh' ? 'zh-CN' : 'en');
     } catch (_) {}
     var i18nObserver = null;
-    if (typeof MutationObserver !== 'undefined') {
-      i18nObserver = new MutationObserver(function (records) {
-        if (i18nApplying) return;
-        for (var ri = 0; ri < records.length; ri++) {
-          var target = records[ri].target;
-          var host = target && target.nodeType === 1 ? target : (target && target.parentNode);
-          if (host && host.closest && host.closest('.wbs-root') === root) applyI18n(host);
-        }
-      });
-      i18nObserver.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder', 'alt', 'data-tip'] });
-      registerDisposer(function () { if (i18nObserver) i18nObserver.disconnect(); i18nObserver = null; });
-    }
-    applyI18n(root);
+    // 默认中文（或从未切到英文）时都不挂载 observer；enableI18n 会在首次切英文时
+    // 初始化并立即扫描已挂载的界面。初始中文不执行 applyI18n(root)。
+    if (i18nEnabled) enableI18n();
 
     // 不同客户端只开放明确支持的能力；保留统一面板结构可避免模式切换时布局抖动。
     // 主题能力由 profile capabilities 统一控制，两个 WorkBuddy 客户端均可使用。
@@ -5452,6 +5526,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function startNativeNavObserver() {
       if (nativeNavObserver || typeof MutationObserver !== 'function' || !document.body) return;
       nativeNavObserver = new MutationObserver(function () {
+        if (document.hidden) return;
         if (!fallbackVisible || !hasNativeHistoryNavigation()) return;
         nativeHistoryNavPresent = true;
         if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
@@ -7095,6 +7170,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     if (nativeHistoryNavPresent) setFallbackVisible(false);
     else restartFallbackClock();
     setBuildInterval(function () {
+      // 页面不可见时省掉布局读取与 querySelector；恢复可见后最多 500ms 内补测。
+      if (document.hidden) return;
       var present = hasNativeHistoryNavigation();
       if (present === nativeHistoryNavPresent) return;
       nativeHistoryNavPresent = present;
@@ -7146,20 +7223,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
       });
     }
-    function onInputSync() { if (!alive) return; guardSessionChange(); scheduleFabPos(); syncStash(); syncQueueTags(); wrapQueueReorder(); }
-    syncThemeAuditRoot();
-    if (themeAudit) setBuildInterval(syncThemeAuditRoot, 1200);
-    // 暂存项暂停守护：600ms 周期轮询，保证暂存提示词绝不被自动发送（见 guardStashedPause 注释）
-    if (CAPS.enhance !== false) setBuildInterval(guardStashedPause, 600);
-    watchRow();
-    watchSend();
-    // 输入框输入/粘贴/中文合成结束也直接触发，覆盖 React 仅改内部状态、不动属性的情况
+    function onInputSync() { if (!alive) return; guardSessionChange(); scheduleFabPos(); syncStash(); syncQueueTags(); /* wrapQueueReorder is a no-op */ }
+    // 捕获阶段观察整个窗口滚动，但只为定位工具条/浮球；passive 不阻塞浏览器滚动。
+    // 通过 rAF 合并重定位，来源过滤避免 keepWork 面板内部滚动触碰宿主输入热路径。
+    var windowScrollPending = false;
+    var windowScrollPassive = { capture: true, passive: true };
+    var keyupSyncPending = false;
+    function onWindowScroll(event) {
+      if (!alive || windowScrollPending) return;
+      var target = event && event.target;
+      if (target && root && (target === root || (root.contains && root.contains(target)))) return;
+      if (target && target.closest && target.closest('.wbs-panel,.wbs-explore-pop,.wbs-status-popover,.wbs-token-rate')) return;
+      windowScrollPending = true;
+      requestBuildFrame(function () {
+        windowScrollPending = false;
+        // 只做定位/暂存/队列同步；不要整段 onInputSync（重复 guard/包装）。
+        if (alive) { guardSessionChange(); scheduleFabPos(); syncStash(); syncQueueTags(); }
+      });
+    }
+    function onKeyupSync(event) {
+      // Enter/Escape/Tab 等可能改变提交状态或焦点；普通字符由 input/compositionend 覆盖。
+      if (!alive || keyupSyncPending) return;
+      var key = event && event.key || '';
+      if (key !== 'Enter' && key !== 'Escape' && key !== 'Tab') return;
+      keyupSyncPending = true;
+      requestBuildFrame(function () { keyupSyncPending = false; if (alive) onInputSync(); });
+    }
     if (CAPS.enhance !== false) {
       listen(document, 'input', onInputSync);
       listen(document, 'compositionend', onInputSync);
-      listen(document, 'keyup', onInputSync);
+      listen(document, 'keyup', onKeyupSync);
     }
-    listen(window, 'scroll', onInputSync, true);
+    listen(window, 'scroll', onWindowScroll, windowScrollPassive);
     listen(window, 'resize', onInputSync);
     // 暂存项禁拖：捕获阶段拦截 dragstart（只 preventDefault/stopPropagation，不改 React 管理的 draggable 属性，
     // 不触发 mutation；普通项拖拽不受影响，官方 onDragStart 照常执行）
@@ -7393,6 +7488,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var WIDGET_IFRAME_STYLE_ID = 'wbs-iframe-transparent';
     function fixWidgetIframeBg() {
       if (!alive) return;
+      // 后台页签不做主线程 DOM 读取；回前台后下轮兜底仍会补齐深色 iframe 样式。
+      if (document.hidden) return;
       try {
         var h = document.documentElement;
         var dark = h && (h.getAttribute('data-theme') === 'dark' || h.classList.contains('cb-dark'));
@@ -8336,7 +8433,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     var fab = root.querySelector('.wbs-fab');
     var automationStop = root.querySelector('.wbs-automation-stop');
-    var automationStopState = { runId: '', stopping: false };
+    var automationStopState = { runId: '', stopping: false, rendered: '' };
     function syncAutomationStopPosition() {
       if (!automationStop || !fab || automationStop.hidden) return;
       var rect = fab.getBoundingClientRect();
@@ -8349,6 +8446,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function renderAutomationStop(run) {
       if (!automationStop) return;
       var visible = !!run && !state.open;
+      // 状态签名：visible/runId/stopping。面板关闭且无运行任务时原实现每 2.5s
+      // 重写 innerHTML，空写也会唤醒挂在 root 上的 i18nObserver；未变绝不触碰 DOM。
+      var nextRunId = visible ? String(run.id || '') : '';
+      var stopping = visible ? !!(automationStopState.stopping || run.stopRequested) : false;
+      var signature = (visible ? 'v:' : 'h:') + nextRunId + ':' + (stopping ? '1' : '0');
+      if (signature === automationStopState.rendered) {
+        if (visible) syncAutomationStopPosition();
+        return;
+      }
+      automationStopState.rendered = signature;
       automationStop.hidden = !visible;
       if (!visible) {
         automationStopState.runId = '';
@@ -8358,8 +8465,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         automationStop.innerHTML = AUTO_TAB_SVG + '<span class="wbs-automation-stop-label">停止运行</span>';
         return;
       }
-      automationStopState.runId = String(run.id || '');
-      var stopping = automationStopState.stopping || !!run.stopRequested;
+      automationStopState.runId = nextRunId;
       automationStop.classList.toggle('is-stopping', stopping);
       automationStop.disabled = stopping;
       automationStop.title = stopping ? '正在停止…' : '停止运行';
@@ -8368,19 +8474,33 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       syncAutomationStopPosition();
     }
     function refreshAutomationStop() {
-      if (!automationStop || state.open) return Promise.resolve();
-      return api('/api/automations').then(function (result) {
-        var run = findLatestManualAutomationRun(result && result.tasks, result && result.runs);
-        renderAutomationStop(run);
-      }).catch(function () {});
+      if (!automationStop || state.open || document.hidden) return Promise.resolve();
+      // 轻量运行态不读收件箱；旧 daemon 没有该路由时响应库/桥接层报 not-found，
+      // 仅这种 404 回退全量接口；网络/超时/500 保持上次状态，不额外轰炸全量。
+      return api('/api/automations/running').then(function (result) {
+        renderAutomationStop(result && result.run || null);
+      }).catch(function (error) {
+        // 旧 daemon 没有这条路由时 HTTP 404 的语义响应是 ok:false、error:not found；
+        // 仅对这种 404 回退 /api/automations，网络/超时/500 不再同步多发一次全量请求。
+        var legacyRoute = !!(error && error.status === 404 && /not found/i.test(String(error.message || '')));
+        if (!legacyRoute) return;
+        return api('/api/automations').then(function (result) {
+          renderAutomationStop(findLatestManualAutomationRun(result && result.tasks, result && result.runs));
+        }).catch(function () {});
+      });
     }
     if (automationStop) {
+      listen(document, 'visibilitychange', function () {
+        if (!document.hidden && !state.open) refreshAutomationStop();
+      });
       automationStop.addEventListener('click', function (event) {
         if (event.preventDefault) event.preventDefault();
         if (event.stopPropagation) event.stopPropagation();
         var runId = automationStopState.runId;
         if (!runId || automationStopState.stopping) return;
         automationStopState.stopping = true;
+        // 点击后的「正在停止…」也写进签名，防止紧接着的轮询把 still-running 恢复成默认文案。
+        automationStopState.rendered = 'v:' + runId + ':1';
         automationStop.classList.add('is-stopping');
         automationStop.disabled = true;
         automationStop.title = '正在停止…';
@@ -8395,6 +8515,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           return refreshAutomationStop();
         }).catch(function (error) {
           automationStopState.stopping = false;
+          automationStopState.rendered = '';
           toast(error.message || '停止失败', true, root);
           renderAutomationStop({ id: runId, status: 'running' });
         }).finally(function () {
@@ -10849,6 +10970,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       if (name === 'about' && aboutPane && !aboutPane.dataset.built) buildAboutPane();
       if (name === 'settings' && settingsPane && !settingsPane.dataset.built) buildSettingsPane();
+      // 从其他页签/后台切回账号页时立即补刷一次额度与活跃（定时轮询仅在账号页激活时跑）。
+      if (name === 'account' && CAPS.accounts && accountsPane) {
+        if (state.open && !document.hidden) {
+          try { fetchCreditsForAccounts(); } catch (e) {}
+          try { fetchActivityForAccounts(); } catch (e) {}
+        }
+      }
     }
     var tabBtns = root.querySelectorAll('.wbs-tab');
     for (var ti = 0; ti < tabBtns.length; ti++) {
@@ -15530,7 +15658,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
       loadWallpaperRotation();
     }
-    setBuildInterval(function () { if (state.open && themePane && themePane.style.display !== 'none') loadWallpaperRotation(); }, 15000);
+    setBuildInterval(function () {
+      // 切页用的是 .wbs-pane 的 active 类，不是 style.display；同时补 document.hidden。
+      if (state.open && !document.hidden && themePane && themePane.classList.contains('active')) loadWallpaperRotation();
+    }, 15000);
 
     // 官方壁纸网格：加载 /api/wallpapers，渲染缩略图，点击切换背景图
     // file:// 页面无法直接 <img src="http://...">（Electron 拦截），改为 fetch → blob → objectURL 预览
@@ -15727,8 +15858,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         resetPanelGesture();
       }
       if (typeof automationStop !== 'undefined' && automationStop && typeof automationStopState !== 'undefined') {
-        automationStop.hidden = open || !automationStopState.runId;
-        if (!automationStop.hidden) syncAutomationStopPosition();
+        // 面板开/关时保持同一可见性语义；签名与当前 DOM 一致，避免下次 render 重复写。
+        var stopVisible = !open && !!automationStopState.runId;
+        automationStopState.rendered = (stopVisible ? 'v:' : 'h:') + automationStopState.runId + ':' + (stopVisible && automationStopState.stopping ? '1' : '0');
+        automationStop.hidden = !stopVisible;
+        if (stopVisible) syncAutomationStopPosition();
       }
       fabQuietMode.wake();
       if (open) {
@@ -16987,6 +17121,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var sessionDirtySidebarPrimed = false;
     function pollSessionDirtySidebar() {
       if (sessionDirtyDisposed || !WBS_COMPAT || typeof WBS_COMPAT.findConversationListRecords !== 'function') return;
+      // 后台页签跳过侧栏 Fiber/DOM 扫描；回前台后下一次 5s poll 按签名补发。
+      if (document.hidden) return;
       var records;
       try { records = WBS_COMPAT.findConversationListRecords(document); } catch (_) { return; }
       if (!Array.isArray(records) || !records.length) return;
@@ -21659,13 +21795,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!alive || !state.open || runId !== state.activityRunId || !retryAt || state.activityRetryUsed) return;
         state.activityRetryUsed = true;
         activityRetryTimer = setBuildTimeout(function () {
-          if (alive && state.open && runId === state.activityRunId) fetchActivityForAccounts();
+          if (alive && state.open && !document.hidden && accountsPane && accountsPane.classList.contains('active') && runId === state.activityRunId) fetchActivityForAccounts();
         }, Math.max(0, retryAt - Date.now()));
       });
     }
 
     setBuildInterval(function () {
-      if (!alive || !state.open || WBS_PROFILE_IS_AI || !CAPS.accounts) return;
+      if (!alive || !state.open || document.hidden || WBS_PROFILE_IS_AI || !CAPS.accounts) return;
+      // 后台或切到其他页签时，定时轮询不再对全部账号发外部强刷；只在账号页激活时刷新。
+      if (!accountsPane || !accountsPane.classList.contains('active')) return;
       // Clear yesterday's fill even if the next backend request is still pending.
       updateDailyProgressCells();
       if (!activityBatchPromise) fetchActivityForAccounts();
@@ -21674,10 +21812,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 面板保持打开时也要反映最新消耗：额度与今日用量按 20s 轮询重新拉取。
     // 后端 /api/credits 已改为强制同步（不再受 15s 节流限制），因此这里能拿到实时值。
     setBuildInterval(function () {
-      if (!alive || !state.open || WBS_PROFILE_IS_AI || !CAPS.accounts) return;
+      if (!alive || !state.open || document.hidden || WBS_PROFILE_IS_AI || !CAPS.accounts) return;
+      if (!accountsPane || !accountsPane.classList.contains('active')) return;
       if (!state.accounts || !state.accounts.length) return;
       fetchCreditsForAccounts();
     }, 20000);
+    // 从后台回到前台：若账号页当前激活，补刷一次额度与活跃数据（避免等 20s/60s）。
+    listen(document, 'visibilitychange', function () {
+      if (document.hidden || !alive || !state.open || WBS_PROFILE_IS_AI || !CAPS.accounts) return;
+      if (!accountsPane || !accountsPane.classList.contains('active')) return;
+      try { fetchCreditsForAccounts(); } catch (e) {}
+      try { fetchActivityForAccounts(); } catch (e) {}
+    });
 
     function requestCredit(uid) {
       return new Promise(function (resolve, reject) {
@@ -21926,6 +22072,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function pollLiveCredit() {
       if (!alive || WBS_PROFILE_IS_AI || !CAPS.accounts) return;
+      // 页面隐藏时不读两条 footer 查询；回来后再由下次 tick 捕获。结算窗口的
+      // 8s 观察期若跨后台则恢复后再接受 done，不凭旧 DOM 文本误结算。
+      if (document.hidden) return;
       var streaming = document.querySelector('.conversation-streaming-footer .cb-credit-usage-text');
       if (streaming) {
         if (!creditLiveState.running) {
@@ -22012,6 +22161,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     // 读当前会话的流式消息。只取计数与时间戳，绝不读正文内容本身。
+    // 按已完成 assistant 的 requestId+tokens 指纹缓存校准 ratio，避免每秒重复
+    // 遍历全部历史消息并递归数正文。倒序扫描先找最近 assistant/流式 target，
+    // 同时用首条最近的已完成后 assistant 校准；找到 target、last 与 ratio 即停。
+    var tokenRateRatioCache = { key: '', ratio: 0 };
     function readTokenRate() {
       if (!WBS_COMPAT || typeof WBS_COMPAT.findConversationControllers !== 'function') return null;
       var selected = '';
@@ -22026,20 +22179,34 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!messages || typeof messages.length !== 'number') return null;
       var streamingId = String(state.streamingRequestId || state.streamingMessageId || '');
       var target = null, last = null, ratio = 0;
-      for (var i = 0; i < messages.length; i += 1) {
+      var cachedRatioKey = tokenRateRatioCache.key, cachedRatio = tokenRateRatioCache.ratio;
+      for (var i = messages.length - 1; i >= 0; i -= 1) {
         var item = messages[i];
         if (!item || (item.messageType || item.role) !== 'assistant') continue;
         if (/^timeline:/.test(String(item.id || ''))) continue;
-        last = item;
-        if (streamingId && String(item.requestId || '') === streamingId) target = item;
+        if (!last) last = item;
+        if (streamingId && !target && String(item.requestId || '') === streamingId) target = item;
         // 校准只认已完成消息：流式中 tokens 还在涨，拿它算系数会把系数算小。
         var usage = item.usage || {};
         var tokens = Number(usage.outputTokens) || 0;
-        var chars = tokenRateContentLength(item.content);
-        if (item.complete === true && tokens > 0 && chars > 0) {
-          var candidate = chars / tokens;
-          if (candidate > 0.8 && candidate < 8) ratio = candidate;
+        if (item.complete === true && tokens > 0) {
+          var ratioKey = String(item.requestId || item.id || '') + '|' + tokens;
+          var chars = 0;
+          if (cachedRatioKey === ratioKey) {
+            ratio = cachedRatio;
+          } else {
+            chars = tokenRateContentLength(item.content);
+            if (item.complete === true && tokens > 0 && chars > 0) {
+              var candidate = chars / tokens;
+              if (candidate > 0.8 && candidate < 8) ratio = candidate;
+            }
+            // 记住刚遇到的最近一条已完成 assistant（即使系数不在有效范围也记 0），
+            // 后续轮询直接复用，不需重算它的全文；换到另一轮才重新校准。
+            tokenRateRatioCache = { key: ratioKey, ratio: ratio };
+          }
+          if (ratio > 0 && (target || !streamingId)) break;
         }
+        if (target && last && ratio > 0) break;
       }
       if (!target) target = last;
       if (!target) return { active: false, requestId: '', tokens: 0, chars: 0, startedAt: 0, finishedAt: 0, ratio: ratio };
@@ -22125,6 +22292,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function pollTokenRate() {
       if (!alive || WBS_PROFILE_IS_AI) return;
+      // 页面切到后台/最小化时暂停 DOM/store 采样（回到前台立即由同一 tick 恢复）。
+      if (document.hidden) return;
       var now = Date.now();
       var sample = null;
       try { sample = readTokenRate(); } catch (_) { sample = null; }
@@ -22212,6 +22381,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     mountPersistentOverlay(debugPanel);
     function updateDebugPanel() {
       if (!alive) return;
+      // 隐藏的临时调试面板（Alt+D）不读布局：innerText/getComputedStyle/
+      // getBoundingClientRect 会强制同步布局。只有显示时才刷新它。
+      if (debugPanel.style.display === 'none') return;
       try {
         var sd = window.__wbsDiag.sendInfo, ed = window.__wbsDiag.composerInfo;
         var should = window.__wbsDiag.shouldShowStash();

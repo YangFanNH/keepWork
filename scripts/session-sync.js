@@ -167,13 +167,43 @@ async function safePathAsync(root, relative) {
 
 // List views need byte counts, not message parsing or payload buffers. Limit
 // concurrent scans, never the size/file count of a session itself.
-async function readSessionSizes(root, ids) {
+// Build one projects/ index instead of probing every project for every session.
+// Raw sizes stay under a bounded TTL so a session still being written is never
+// reported from an old snapshot. Nothing here reads conversation contents.
+// Polling the list repeatedly usually finds the same sessions on disk. Reuse
+// the completed result for a short window and cap the map per data root.
+// Cleanup must be exact: its daemon route passes `{ fresh: true }` and never
+// reads or leaves this cache. Listed byte counts converge within the window.
+// Do not seed this cache with snapshots; it only stores numeric totals.
+const SESSION_SIZE_CACHE_MAX_IDS = 2000;
+const SESSION_SIZE_CACHE_TTL_MS = 15000;
+const sessionSizeCache = new Map(); // real root -> { expiresAt, sizes: Map }
+
+async function readSessionSizes(root, ids, options = {}) {
   try { root = await fs.promises.realpath(path.resolve(root)); }
   catch (error) {
     if (error && error.code === 'ENOENT') return new Map((ids || []).map(id => [id, null]));
     throw error;
   }
   const sizes = new Map();
+  const queue = Array.from(new Set(ids));
+  const ttl = options.fresh === true || options.noCache === true ? 0
+    : Math.max(0, Math.min(60000, Number(options.ttlMs === undefined ? SESSION_SIZE_CACHE_TTL_MS : options.ttlMs) || 0));
+  const now = Date.now();
+  if (!ttl) sessionSizeCache.delete(root);
+  let cachedRoot = ttl ? sessionSizeCache.get(root) : null;
+  if (cachedRoot && cachedRoot.expiresAt <= now) {
+    sessionSizeCache.delete(root);
+    cachedRoot = null;
+  }
+  if (cachedRoot) {
+    let complete = true;
+    for (const id of queue) if (!cachedRoot.sizes.has(id)) { complete = false; break; }
+    if (complete) return new Map(queue.map(id => [id, cachedRoot.sizes.get(id)]));
+  }
+  // Reusing the previous batch when only a subset was requested would also
+  // carry its old timestamp. Start a new complete batch for fresh results.
+  const nextCache = new Map();
   const sharedStats = new Map();
   async function stat(file) {
     try {
@@ -202,11 +232,40 @@ async function readSessionSizes(root, ids) {
     return total;
   }
   let projects;
+  const unreadable = new Map(queue.map(id => [id, null]));
   try {
     const info = await base('projects');
-    projects = info ? (await fs.promises.readdir(path.join(root, 'projects'), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name) : [];
-  } catch (_) { return new Map(ids.map(id => [id, null])); }
-  const queue = Array.from(new Set(ids));
+    projects = info ? (await fs.promises.readdir(path.join(root, 'projects'), { withFileTypes: true }))
+      .filter(entry => entry.isDirectory()).map(entry => entry.name) : [];
+  } catch (_) {
+    // Keep the original fail-closed behavior for an unreadable project index.
+    sessionSizeCache.delete(root);
+    return unreadable;
+  }
+  // One directory enumeration builds the inverse index. Do not probe every
+  // project for every session: that was the O(sessions × projects) syscall
+  // storm on every session-list poll.
+  const projectIndex = new Map();
+  for (const project of projects) {
+    let entries;
+    try {
+      const parent = await base('projects/' + project);
+      if (!parent || !parent.isDirectory()) continue;
+      entries = await fs.promises.readdir(path.join(root, 'projects', project), { withFileTypes: true });
+    } catch (_) { /* Original per-session base() either skipped or nulled it. */ }
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const name = entry.name;
+      let id = null, kind = '';
+      if (entry.isFile() && name.endsWith('.jsonl')) { id = name.slice(0, -'.jsonl'.length); kind = 'file'; }
+      else if (entry.isDirectory()) { id = name; kind = 'dir'; }
+      if (!id) continue;
+      let slots = projectIndex.get(id);
+      if (!slots) { slots = []; projectIndex.set(id, slots); }
+      slots.push({ project, kind });
+    }
+  }
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
     while (next < queue.length) {
@@ -214,9 +273,19 @@ async function readSessionSizes(root, ids) {
       try {
         if (typeof id !== 'string' || !id || /[/\\\x00]/.test(id) || id === '.' || id === '..') throw Error('invalid id');
         let total = 0;
-        const paths = projects.flatMap(project => ['projects/' + project + '/' + id + '.jsonl', 'projects/' + project + '/' + id]);
-        paths.push('workspace/sessions/' + id, 'tasks/' + id, 'file-history/' + id, 'artifact-index/' + id + '.json');
-        for (const relative of paths) {
+        // Candidate paths for this id come from the index. A project may hold
+        // both <id>.jsonl and a <id>/ auxiliary directory; both are counted.
+        const slots = projectIndex.get(id) || [];
+        for (const slot of slots) {
+          const relative = 'projects/' + slot.project + '/' + (slot.kind === 'file' ? id + '.jsonl' : id);
+          const parent = await base(path.dirname(relative));
+          if (parent) {
+            if (!parent.isDirectory()) throw Error('invalid directory');
+            total += await visit(path.join(root, relative), relative);
+          }
+        }
+        const auxiliary = ['workspace/sessions/' + id, 'tasks/' + id, 'file-history/' + id, 'artifact-index/' + id + '.json'];
+        for (const relative of auxiliary) {
           const parent = await base(path.dirname(relative));
           if (parent) {
             if (!parent.isDirectory()) throw Error('invalid directory');
@@ -224,9 +293,24 @@ async function readSessionSizes(root, ids) {
           }
         }
         sizes.set(id, total);
-      } catch (_) { sizes.set(id, null); }
+        nextCache.set(id, total);
+      } catch (_) { sizes.set(id, null); nextCache.set(id, null); }
     }
   }));
+  if (ttl) {
+    // Only a complete batch is reusable. Partial results from an older,
+    // already expired or fresh scan are never mixed into this one.
+    if (!cachedRoot) sessionSizeCache.set(root, { expiresAt: now + ttl, sizes: nextCache });
+    else {
+      cachedRoot.sizes = nextCache;
+      cachedRoot.expiresAt = now + ttl;
+    }
+    while (nextCache.size > SESSION_SIZE_CACHE_MAX_IDS) {
+      const removable = [...nextCache.keys()].reverse().find(key => !queue.includes(key));
+      if (removable === undefined) break;
+      nextCache.delete(removable);
+    }
+  }
   return sizes;
 }
 
@@ -365,6 +449,7 @@ function readSnapshot(root, id, aliases = [], cache = null) {
     if (!(entry.records && entry.semantic && aliasesEqual(entry.semanticAliases, knownIds))) {
       const lines = entry.bytes.toString('utf8').split(/\r?\n/).filter(line => line.trim());
       if (!lines.length) throw Error('会话消息文件为空，未同步');
+      let hasMessage = false;
       entry.records = lines.map(line => {
         let record;
         try { record = JSON.parse(line); } catch (_) { throw Error('会话消息文件未写完或已损坏，未同步'); }
@@ -373,11 +458,14 @@ function readSnapshot(root, id, aliases = [], cache = null) {
         // only one account after navigation, so it must not change the
         // conversation continuation shape used for sync decisions.
         if (record.type === 'session-meta') return null;
+        if (record.type === 'message') hasMessage = true;
         return digest(JSON.stringify(canonicalTranscriptRecord(record, knownIds)));
       });
       entry.records = entry.records.filter(Boolean);
       // Require actual messages: a metadata-only journal is not an empty base.
-      if (!lines.some(line => JSON.parse(line).type === 'message')) throw Error('会话消息文件没有消息，未同步');
+      // hasMessage is collected in the single parse pass above; re-parsing every
+      // line here doubled the full transcript JSON parse.
+      if (!hasMessage) throw Error('会话消息文件没有消息，未同步');
       entry.semantic = digest(entry.records.join('\n'));
       entry.semanticAliases = [...knownIds];
     }

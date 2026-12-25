@@ -274,19 +274,44 @@ function cacheFile(root, options = {}) {
   return options.cacheFile || path.join(root, '.keepwork-token-stats-cache.json');
 }
 
-function readCache(file) {
-  try {
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!value || value.version !== CACHE_VERSION || !Array.isArray(value.historicalBuckets) || !value.todayFiles || typeof value.todayFiles !== 'object') return null;
-    if (Object.values(value.todayFiles).some(item => !item || !Array.isArray(item.entries))) return null;
-    return value;
-  } catch (_) { return null; }
-}
-
 function usableCache(cache, now) {
   return !!cache && Number.isFinite(cache.generatedAt) && cache.generatedAt <= now &&
     Number.isFinite(cache.cutoff) && cache.cutoff <= dateBounds(now, { days: MAX_CACHE_DAYS }).from &&
     cache.timezone === Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function cacheFileIdentity(file) {
+  try {
+    const stat = fs.statSync(file);
+    return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs].join(':');
+  } catch (_) { return ''; }
+}
+
+// The same on-disk cache is read again as soon as a user changes days/account/
+// model. Keep the parsed, already validated result keyed by the file identity;
+// aggregateCachedBuckets filters entries without writing them. Disk writes
+// invalidate synchronously and identity catches external replacement. Callers
+// receive a deep clone so adding display metadata cannot leak into the memo.
+const readCacheMemo = new Map();
+function cloneCacheValue(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(cloneCacheValue);
+  const copy = {};
+  for (const key of Object.keys(value)) copy[key] = cloneCacheValue(value[key]);
+  return copy;
+}
+
+function readCache(file) {
+  try {
+    const identity = cacheFileIdentity(file);
+    const cached = readCacheMemo.get(file);
+    if (identity && cached && cached.identity === identity) return cloneCacheValue(cached.value);
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!value || value.version !== CACHE_VERSION || !Array.isArray(value.historicalBuckets) || !value.todayFiles || typeof value.todayFiles !== 'object') return null;
+    if (Object.values(value.todayFiles).some(item => !item || !Array.isArray(item.entries))) return null;
+    if (identity) readCacheMemo.set(file, { identity, value });
+    return cloneCacheValue(value);
+  } catch (_) { readCacheMemo.delete(file); return null; }
 }
 
 function tokenStatsCacheReady(root, options = {}) {
@@ -299,6 +324,7 @@ function writeCache(file, payload) {
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
     fs.renameSync(tmp, file);
+    readCacheMemo.delete(file);
     return true;
   } catch (_) { return false; /* cache failure must not break statistics */ }
 }

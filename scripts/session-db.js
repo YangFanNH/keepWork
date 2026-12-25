@@ -397,6 +397,13 @@ function createSessionDb(options = {}) {
     ? null
     : (Object.prototype.hasOwnProperty.call(options, 'nodeSqlite') ? options.nodeSqlite : loadNodeSqlite());
   const sqliteCommand = options.sqliteCommand || process.env.KEEPWORK_SQLITE3 || 'sqlite3';
+  // 外部库/文件变换期间并发打开同一 DB 时，busy_timeout 让 SQLite 等待锁释放
+  // 而不是立刻报 "database is locked"。两个后端使用同样的默认等待时长。
+  const busyTimeoutMs = Number.isFinite(Number(options.busyTimeoutMs)) && Number(options.busyTimeoutMs) >= 0
+    ? Math.floor(Number(options.busyTimeoutMs)) : 3000;
+  function configureBusyTimeout(db) {
+    try { db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`); } catch (_) {}
+  }
 
   if (sqliteModule && typeof sqliteModule.DatabaseSync === 'function') {
     return {
@@ -406,6 +413,7 @@ function createSessionDb(options = {}) {
         let db;
         try {
           db = new sqliteModule.DatabaseSync(dbPath, { readOnly: true });
+          configureBusyTimeout(db);
           return db.prepare(sql).all(...values).map((row) => Object.fromEntries(Object.entries(row)));
         } catch (error) {
           throw new Error(`sqlite 查询失败: ${error.message}`);
@@ -418,6 +426,7 @@ function createSessionDb(options = {}) {
         let db;
         try {
           db = new sqliteModule.DatabaseSync(dbPath);
+          configureBusyTimeout(db);
           const result = db.prepare(sql).run(...values);
           return { changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid };
         } catch (error) {
@@ -431,6 +440,7 @@ function createSessionDb(options = {}) {
         let db;
         try {
           db = new sqliteModule.DatabaseSync(dbPath);
+          configureBusyTimeout(db);
           db.exec('BEGIN IMMEDIATE');
           const results = preparedStatements.map((statement) => {
             const result = db.prepare(statement.sql).run(...statement.params);
@@ -448,11 +458,13 @@ function createSessionDb(options = {}) {
     };
   }
 
+  // sqlite3 CLI 的每条语句都是单连接；-cmd 设置同样等待预算。内部拼参数 SQL
+  // 前用 bindCliSql 转义，不改各语句的 -readonly / -json 参数语义。
   return {
     backend: 'sqlite3-cli',
     async all(sql, params = []) {
       const compiled = bindCliSql(sql, params);
-      const stdout = await runCli(sqliteCommand, ['-readonly', '-json', dbPath], `${compiled}\n`);
+      const stdout = await runCli(sqliteCommand, ['-readonly', '-json', '-cmd', `.timeout ${busyTimeoutMs}`, dbPath], `${compiled}\n`);
       if (!stdout.trim()) return [];
       try {
         const rows = JSON.parse(stdout);
@@ -464,7 +476,7 @@ function createSessionDb(options = {}) {
     },
     async run(sql, params = []) {
       const compiled = bindCliSql(sql, params);
-      await runCli(sqliteCommand, [dbPath], `${compiled}\n`);
+      await runCli(sqliteCommand, ['-cmd', `.timeout ${busyTimeoutMs}`, dbPath], `${compiled}\n`);
       return { changes: null, lastInsertRowid: null };
     },
     async transaction(statements) {
@@ -473,7 +485,7 @@ function createSessionDb(options = {}) {
         const compiled = bindCliSql(statement.sql, statement.params);
         return statement.hasTrailingSemicolon ? compiled : compiled + '\n;';
       }).join('\n');
-      await runCli(sqliteCommand, ['-bail', dbPath], `BEGIN IMMEDIATE;\n${sql}\nCOMMIT;\n`);
+      await runCli(sqliteCommand, ['-bail', '-cmd', `.timeout ${busyTimeoutMs}`, dbPath], `BEGIN IMMEDIATE;\n${sql}\nCOMMIT;\n`);
       return preparedStatements.map(() => ({ changes: null, lastInsertRowid: null }));
     },
   };

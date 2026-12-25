@@ -66,11 +66,18 @@ const {
   selectRunningProfileBinary,
   selectPreferredDiscoveredBinary,
 } = require('./windows-process-boundary.js');
-const DAEMON_PRIVILEGE = process.platform === 'win32'
-  ? (process.env.WBSWITCH_NATIVE_LAUNCHER === '1'
-    ? detectNativeWindowsPrivilege(path.resolve(__dirname, '..'), process.env.WBSWITCH_PROFILE || 'workbuddy-cn')
-    : detectWindowsPrivilege())
-  : 'standard';
+// 提权检测会派生 keepWork.exe/PowerShell；--probe-client-running 只需要读进程名，
+// 不应为它再算一次提权。延迟到真正启动服务、首次请求 /api/status 时取值。
+let daemonPrivilegeValue = null;
+function daemonPrivilege() {
+  if (daemonPrivilegeValue !== null) return daemonPrivilegeValue;
+  daemonPrivilegeValue = process.platform === 'win32'
+    ? (process.env.WBSWITCH_NATIVE_LAUNCHER === '1'
+      ? detectNativeWindowsPrivilege(path.resolve(__dirname, '..'), process.env.WBSWITCH_PROFILE || 'workbuddy-cn')
+      : detectWindowsPrivilege())
+    : 'standard';
+  return daemonPrivilegeValue;
+}
 // ws（WebSocketServer）用于 DevTools 代理：Electron 的 CDP server 拒绝带 Origin 的 WS 连接
 // （浏览器必带 Origin → DevTools 前端 "websocket disconnected"），daemon 代理中转去掉 Origin
 let wsLib = null;
@@ -238,6 +245,7 @@ const {
 const {
   ACCOUNT_SCOPE_KEY: AUTOMATION_ACCOUNT_SCOPE_KEY,
   readAccountAutomations,
+  readAccountAutomationsSnapshot,
   readAutomationSyncSettings,
   writeAutomationSyncSettings,
   syncAutomationsToAccount,
@@ -2571,8 +2579,16 @@ async function connectCdp() {
       resolve(false);
     };
     ws.onclose = () => {
+      const wasConnected = cdp.connected;
       cdp.connected = false;
       cdp.ws = null;
+      // 断开后旧的 clientRunningState 可能来自连接期间跳过的探针，立即清为未知并
+      // 异步复查；否则 cdpLoop 会在新探针完成前用旧 true 误报「调试端口丢失」。
+      if (wasConnected) {
+        clientRunningState.value = null;
+        clientRunningState.checkedAt = 0;
+        refreshClientRunning().catch(() => {});
+      }
       // WebSocket 断开时立即结束所有悬挂的 CDP 请求，防止同步或切号流程永久卡死。
       if (cdp.pending.size) {
         const pendingEntries = Array.from(cdp.pending.values());
@@ -3019,26 +3035,63 @@ function clientRunningRefreshDelay() {
 const CLIENT_RUNNING_MAC_SCAN_TIMEOUT_MS = 2000;
 // Windows 的验证包含 CIM 查询，保留较长预算；macOS 探针则在扫描超时前结束。
 const CLIENT_RUNNING_PROBE_TIMEOUT_MS = IS_MAC ? 4000 : 15000;
-let clientRunningRefreshInFlight = false;
-function refreshClientRunning() {
-  // 探测子进程会从本文件顶部开始执行；即使未来有调用路径早于启动门禁，
-  // 也不能让它再次派生 --probe-client-running，避免形成进程链。
-  if (PROBE_CLIENT_RUNNING) return Promise.resolve(clientRunningState.value);
-  if (clientRunningRefreshInFlight) return Promise.resolve(clientRunningState.value);
-  clientRunningRefreshInFlight = true;
-  return new Promise((resolve) => {
-    execFile(process.execPath, [__filename, '--probe-client-running'], {
-      encoding: 'utf8', timeout: CLIENT_RUNNING_PROBE_TIMEOUT_MS, windowsHide: true,
-    }, (error, stdout) => {
-      // 探测失败（超时/异常/输出不可解析）时保留上一次已知值，绝不让状态接口失败
-      if (!error) {
-        try { clientRunningState.value = JSON.parse(String(stdout)).running; } catch (_) {}
-      }
-      clientRunningState.checkedAt = Date.now();
-      clientRunningRefreshInFlight = false;
-      resolve(clientRunningState.value);
-    });
+let clientRunningRefreshInFlight = null;
+// 与 lightClientRunning() 语义相同，但直接在主进程异步探测。
+// Windows 同时查 stub 名与版本化 app 名（tasklist 异步回调，不阻塞事件循环），
+// macOS 用 pgrep 子进程；Linux /proc 扫描量很小，只在没有 CDP 连接时按 15s 节奏做。
+function probeClientRunningAsync() {
+  const runCommand = (command, args, timeout) => new Promise(resolve => {
+    try {
+      const child = execFile(command, args, { encoding: 'utf8', timeout, windowsHide: true }, (error, stdout) => {
+        resolve({ error: error || null, stdout: String(stdout || '') });
+      });
+      child.on('error', () => {});
+    } catch (error) { resolve({ error: error || new Error('probe failed'), stdout: '' }); }
   });
+  // 异步 tasklist 与原 lightClientRunning 相同语义，但不冷启整份 daemon 模块图；
+  // 探测全失败时返回 null，保留上次真实值，不伪造 true/false。
+  // 每条命令单独 spawn，parallel Promise.all 取代原来的逐条 spawnSync。
+  if (IS_WIN) {
+    const names = [...PROFILE_QUERY_PROCESS_NAMES];
+    return Promise.all(names.map(name => runCommand('tasklist', ['/FI', `IMAGENAME eq ${name}`, '/NH', '/FO', 'CSV'], CLIENT_RUNNING_PROBE_TIMEOUT_MS)))
+      .then(outputs => {
+        let probed = false;
+        for (let i = 0; i < names.length; i += 1) {
+          if (outputs[i].error) continue;
+          probed = true;
+          const escaped = names[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`"${escaped}"\\s*,\\s*"\\d+"`, 'i').test(outputs[i].stdout)) return true;
+        }
+        return probed ? false : null;
+      });
+  }
+  if (IS_MAC) {
+    return runCommand('pgrep', ['-f', WORKBUDDY_APP], CLIENT_RUNNING_MAC_SCAN_TIMEOUT_MS).then(result => {
+      if (!result.error) return true;
+      // pgrep 退出码 1 才是「没匹配」；超时或其他异常返回未知，不能误报 false。
+      return result.error.code === 1 && !result.error.killed ? false : null;
+    });
+  }
+  if (IS_LINUX) return Promise.resolve().then(() => linuxWorkBuddyPids(WORKBUDDY_BINARY).length > 0);
+  return Promise.resolve(null);
+}
+
+function refreshClientRunning() {
+  if (PROBE_CLIENT_RUNNING) return Promise.resolve(clientRunningState.value);
+  if (clientRunningRefreshInFlight) return clientRunningRefreshInFlight;
+  // CDP 已连上时无需再查进程表；保留上次真实结果，不凭空写 true。
+  if (cdp.connected) return Promise.resolve(clientRunningState.value);
+  const task = probeClientRunningAsync()
+    .then(running => {
+      // 探测失败（超时/异常）时保留上一次已知值，绝不让状态接口失败。
+      if (running === true || running === false) clientRunningState.value = running;
+      clientRunningState.checkedAt = Date.now();
+      return clientRunningState.value;
+    })
+    .catch(() => clientRunningState.value)
+    .finally(() => { if (clientRunningRefreshInFlight === task) clientRunningRefreshInFlight = null; });
+  clientRunningRefreshInFlight = task;
+  return task;
 }
 // 仅由取得单实例锁的正常 daemon 启动。不能在模块顶层调用刷新：
 // --probe-client-running 也会加载本文件，提前刷新会递归拉起探测子进程。
@@ -5093,6 +5146,24 @@ async function injectWidget(reason, executionContextId) {
 }
 
 function buildInjectScript() {
+  // 注入同一页面/多窗口共用拼好的字符串。源文件 mtime+size、端口、令牌、profile
+  // 和平台任一变化才重建；失败不缓存，下一次调用重新读取并抛出真实错误。
+  const statFile = (file) => {
+    const info = fs.statSync(file);
+    return info.mtimeMs + ':' + info.size + ':' + info.ctimeMs;
+  };
+  const cacheKey = [
+    HOST, ACTUAL_PORT, API_TOKEN, PROFILE.id, PROFILE.kind, DAEMON_VERSION, process.platform,
+    JSON.stringify(PROFILE.capabilities || {}), JSON.stringify(PROFILE.appName || ''),
+    statFile(__filename), statFile(path.join(__dirname, 'renderer-api-bridge.js')),
+    statFile(path.join(__dirname, 'markdown-preview.js')), statFile(path.join(__dirname, 'toast-runtime.js')),
+    statFile(path.join(__dirname, 'workbuddy-compat.js')), statFile(path.join(__dirname, 'host-compat.js')),
+    statFile(path.join(__dirname, 'inject.js')), statFile(path.join(__dirname, 'automation-picker.js')),
+    statFile(path.join(__dirname, 'assets', 'keepwork-app-icon-source.svg')),
+    statFile(path.join(__dirname, 'assets', 'keepwork-logo.svg')),
+    statFile(path.join(__dirname, 'assets', 'workbuddy-buddy-mark.svg')),
+  ].join('|');
+  if (injectScriptCache && injectScriptCache.key === cacheKey) return injectScriptCache.script;
   const markdownScript = fs.readFileSync(path.join(__dirname, 'markdown-preview.js'), 'utf8');
   const toastScript = fs.readFileSync(path.join(__dirname, 'toast-runtime.js'), 'utf8');
   const compatScript = fs.readFileSync(path.join(__dirname, 'workbuddy-compat.js'), 'utf8');
@@ -5140,7 +5211,11 @@ function buildInjectScript() {
     .replace(/__WBS_LOGO__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'keepwork-logo.svg')).toString('base64'))
     .replace(/__WBS_BUDDY_MARK__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'workbuddy-buddy-mark.svg')).toString('base64'))
     .replace(/__WBS_PLATFORM__/g, JSON.stringify(process.platform));
+  // 只在完整返回后写入缓存；不要把让出后的半成品放进缓存。
+  injectScriptCache = { key: cacheKey, script: source };
+  return source;
 }
+let injectScriptCache = null;
 
 function injectWidgetManual() {
   if (manualInjectPromise) return manualInjectPromise;
@@ -5283,8 +5358,24 @@ async function sqliteQuery(sql, params = []) {
   const expectedParams = parameterCount(sql);
   if (expectedParams !== params.length) throw new Error(`sqlite 参数数量不匹配: SQL 需要 ${expectedParams} 个，实际收到 ${params.length} 个`);
   const rows = await (CODEBUDDY_SESSIONS || SESSION_DB).all(sql, sessionDatabaseParams(sql, params));
-  rows.forEach(row => { if (row.user_id) assertSessionAccountIdentity(row.user_id); });
-  return rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, key === 'user_id' ? sessionAccountResolver().identity(value == null ? '' : String(value).trim()) : value == null ? '' : String(value).trim()])));
+  // Resolve the account mapping once for this query, not once per row. Each
+  // resolver call stats accounts/ and meta.json; a 500-row list did 1000 sync
+  // stats before this. Rows are normalised in one pass (session-db already
+  // copied them out of SQLite, so a second full row copy is unnecessary).
+  if (!rows.length) return [];
+  const resolver = sessionAccountResolver();
+  for (const row of rows) if (row.user_id) resolver.assertUnambiguous(row.user_id);
+  const normalized = new Array(rows.length);
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const copy = {};
+    for (const [key, value] of Object.entries(row)) {
+      const text = value == null ? '' : String(value).trim();
+      copy[key] = key === 'user_id' ? resolver.identity(text) : text;
+    }
+    normalized[i] = copy;
+  }
+  return normalized;
 }
 
 // WorkBuddy 将会话正文保存在 ~/.workbuddy*/projects 等系统目录，同时在 sessions.cwd
@@ -9146,7 +9237,9 @@ function currentAccount() {
   try {
     const resolution = resolveCurrentAuth();
     if (!resolution.file || resolution.ambiguous) return null;
-    const c = readAuthFile(resolution.file);
+    // resolveCurrentAuth 已解析并校验同一份凭据；丢弃后 readAuthFile 又重新读盘解密
+    // 一次。排除旧版明文与当前账号判定都以它为准。
+    const c = resolution.record || readAuthFile(resolution.file);
     const a = (c.raw && c.raw.auth) || {};
     return {
       uid: c.accountId || c.uid,
@@ -9168,6 +9261,11 @@ function currentAccount() {
 function readCurrentAutomations() {
   const uid = String((currentAccount() || {}).uid || '').trim();
   return readAccountAutomations(DATA_DIR, uid);
+}
+
+function readCurrentAutomationsSnapshot() {
+  const uid = String((currentAccount() || {}).uid || '').trim();
+  return readAccountAutomationsSnapshot(DATA_DIR, uid);
 }
 
 function automationSyncEnabled() {
@@ -11793,6 +11891,7 @@ async function readSessionRowAny(id, uid) {
   return rows[0] || null;
 }
 
+let tokenStatsMemo = null;
 function transcriptFileFor(sessionId) {
   const id = String(sessionId || '').trim();
   if (!id || !isValidSessionId(id)) return '';
@@ -11823,36 +11922,38 @@ function messageTextOf(record) {
   return '';
 }
 
-function sessionTailPreview(sessionId, limit = 3) {
+// 只在冲突登记簿的一对会话上使用（低频），但分支内容可能几十 MB。一次读入
+// UTF-8 文本 / 逐行 JSON.parse 同时得到条数和最后 limit 条有正文预览，避免
+// describeDivergence 每侧读两遍并解析两遍。编码/CRLF/损坏行处理沿用原逻辑：
+// 坏行跳过；count 包含所有 type=message 记录；tail 要求正文非空。
+function sessionTranscriptSummary(sessionId, limit = 3) {
   const file = transcriptFileFor(sessionId);
-  if (!file) return [];
+  if (!file) return { count: 0, tail: [] };
   let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return []; }
+  try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return { count: 0, tail: [] }; }
+  let count = 0;
   const messages = [];
+  const keep = Math.max(1, limit);
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     let record;
     try { record = JSON.parse(line); } catch (_) { continue; }
     if (!record || record.type !== 'message') continue;
+    count += 1;
     const body = messageTextOf(record).replace(/\s+/g, ' ').trim();
-    const role = String(record.role || (record.message && record.message.role) || '').toLowerCase() || 'assistant';
     if (!body) continue;
+    const role = String(record.role || (record.message && record.message.role) || '').toLowerCase() || 'assistant';
     messages.push({ role, text: body.slice(0, 160) });
+    if (messages.length > keep) messages.shift();
   }
-  return messages.slice(-Math.max(1, limit));
+  return { count, tail: messages.slice(-keep) };
+}
+function sessionTailPreview(sessionId, limit = 3) {
+  return sessionTranscriptSummary(sessionId, limit).tail;
 }
 
 function sessionMessageCount(sessionId) {
-  const file = transcriptFileFor(sessionId);
-  if (!file) return 0;
-  let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return 0; }
-  let count = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try { if (JSON.parse(line).type === 'message') count += 1; } catch (_) {}
-  }
-  return count;
+  return sessionTranscriptSummary(sessionId, 1).count;
 }
 
 function accountNickname(uid) {
@@ -11866,13 +11967,16 @@ async function describeDivergence(entry) {
     readSessionRowAny(entry.targetId, entry.targetUid),
   ]);
   if (!sourceRow || !targetRow) return null;
-  const side = (row, uid) => ({
-    uid, id: String(row.id), nickname: accountNickname(uid),
-    title: String(row.custom_title || row.title || '未命名会话'),
-    updatedAt: Number(row.updated_at || 0),
-    messages: sessionMessageCount(row.id),
-    tail: sessionTailPreview(row.id, 3),
-  });
+  const side = (row, uid) => {
+    const summary = sessionTranscriptSummary(row.id, 3);
+    return {
+      uid, id: String(row.id), nickname: accountNickname(uid),
+      title: String(row.custom_title || row.title || '未命名会话'),
+      updatedAt: Number(row.updated_at || 0),
+      messages: summary.count,
+      tail: summary.tail,
+    };
+  };
   return {
     lineageId: entry.lineageId,
     detectedAt: entry.detectedAt,
@@ -12332,8 +12436,9 @@ function handleApi(req, res) {
     const imported = importAgentInbox(DATA_DIR, { profileId: PROFILE.id });
     imported.forEach((item) => log(`[automation-agent] request=${item.requestId} ${item.ok ? 'imported=' + item.taskId : 'rejected=' + item.error}`));
     const tasks = typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR);
-    let builtinMarkers = {};
-    try { builtinMarkers = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'automation-builtins.json'), 'utf8')) || {}; } catch (_) {}
+    // 内置标记文件只在安装/升级内置任务时变化；按 mtime/size 缓存读取，免去
+    // 每次打开自动化页都同步解析同一份 JSON。读取结果只读消费，不写回。
+    const builtinMarkers = readBuiltinAutomationMarkers();
     const runs = Array.from(automationRuns.values()).slice(-50).map(automationPublicRun);
     return json(res, 200, { ok: true, tasks: tasks.map((task) => ({ ...task, manualRunnable: canManuallyRunTask(task), compatible: isTaskCompatible(task), builtinManaged: builtinMarkers[task.id] === true || builtinMarkers[task.id] && builtinMarkers[task.id].managed === true })), runs });
   }
@@ -12409,6 +12514,36 @@ function handleApi(req, res) {
   if (req.method === 'GET' && p === '/api/automations/run-status') {
     const run = automationRuns.get(String(url.searchParams.get('id') || ''));
     return run ? json(res, 200, { ok: true, run: automationPublicRun(run) }) : json(res, 404, { ok: false, error: '运行记录不存在' });
+  }
+
+  // 轻量版运行态：悬浮停止按钮每 2.5s 只需知道「有没有可手动停止的运行中任务」。
+  // 不读任务文件/收件箱，返回与 GET /api/automations 经 findLatestManualAutomationRun
+  // 筛选后的最新一条（同 startedAt 取最后写入项）；前端遇到旧 daemon 404 会回退全量。
+  if (req.method === 'GET' && p === '/api/automations/running') {
+    const runningRuns = Array.from(automationRuns.values()).filter(run => run && run.status === 'running' && !run.safetyReviewTaskId);
+    if (!runningRuns.length) return json(res, 200, { ok: true, run: null });
+    // 只读快照（由 mtime/size 校验，别名/调用方不修改）：逐 run 查对应任务，
+    // 不深拷贝整份 automations.json；旧 /api/automations 才需要全量克隆与每个任务判定。
+    let uid = '';
+    try { uid = String((currentAccount() || {}).uid || '').trim(); } catch (_) {}
+    const candidates = [];
+    let tasks = [];
+    try { tasks = readAccountAutomationsSnapshot(DATA_DIR, uid) || []; } catch (_) {}
+    for (const run of runningRuns) {
+      const task = tasks.find(item => item && item.id === run.taskId) || null;
+      if (!task) continue;
+      let manual = false;
+      try { manual = canManuallyRunTask(task) === true; } catch (_) {}
+      if (manual) candidates.push(run);
+    }
+    let latest = null;
+    for (const run of candidates) {
+      if (!latest || Number(run.startedAt || 0) > Number(latest.startedAt || 0)) latest = run;
+    }
+    return json(res, 200, { ok: true, run: latest ? {
+      id: latest.id, taskId: latest.taskId, status: latest.status, startedAt: latest.startedAt,
+      stopRequested: !!latest.stopRequested, phase: latest.phase || 'executing',
+    } : null });
   }
 
   if (req.method === 'POST' && p === '/api/automations/stop') {
@@ -12768,7 +12903,7 @@ function handleApi(req, res) {
       version: DAEMON_VERSION,
       buildId: DAEMON_BUILD_ID,
       pid: process.pid,
-      privilege: DAEMON_PRIVILEGE,
+      privilege: daemonPrivilege(),
       profile: { id: PROFILE.id, name: PROFILE.name, kind: PROFILE.kind, mode: PROFILE.mode, capabilities: PROFILE.capabilities },
       cdp: {
         connected: cdp.connected,
@@ -13251,6 +13386,16 @@ function handleApi(req, res) {
         .then((rows) => Object.fromEntries(rows.map((row) => [String(row.id || ''), String(row.user_id || '')]).filter((item) => item[0] && item[1])));
     return owners
       .then((sessionAccounts) => {
+        if (url.searchParams.get('refresh') !== '1' && tokenStatsMemo && tokenStatsMemo.expiresAt > Date.now()) {
+          const memo = tokenStatsMemo;
+          const stampFile = codeBuddyFiles ? path.join(DATA_DIR, 'token-stats-cache.json') : path.join(PROFILE.dataRoot, '.keepwork-token-stats-cache.json');
+          let stamp = '';
+          try { const st = fs.statSync(stampFile); stamp = st.mtimeMs + ':' + st.size + ':' + st.ctimeMs; } catch (_) {}
+          const key = JSON.stringify([PROFILE.id, PROFILE.dataRoot, days,
+            url.searchParams.get('account') || '', url.searchParams.get('model') || '', '',
+            accounts.map(a => [a.uid, a.nickname || '']), historyOptions ? 'codebuddy' : 'default', sessionAccounts, stamp]);
+          if (memo.key === key) return json(res, 200, { ok: true, stats: Object.assign({}, memo.stats), accounts: accounts.map((a) => ({ uid: a.uid, nickname: a.nickname || '', phone: a.phone || '' })) });
+        }
         const stats = scanTokenStatsCached(PROFILE.dataRoot, {
           ...(historyOptions || {}),
           ...(codeBuddyFiles ? {cacheFile:path.join(DATA_DIR,'token-stats-cache.json')} : {}),
@@ -13260,6 +13405,15 @@ function handleApi(req, res) {
           accountOptions: accounts,
           sessionAccounts,
         });
+        try {
+          const stampFile = codeBuddyFiles ? path.join(DATA_DIR, 'token-stats-cache.json') : path.join(PROFILE.dataRoot, '.keepwork-token-stats-cache.json');
+          const st = fs.statSync(stampFile);
+          const stamp = st.mtimeMs + ':' + st.size + ':' + st.ctimeMs;
+          const key = JSON.stringify([PROFILE.id, PROFILE.dataRoot, days,
+            url.searchParams.get('account') || '', url.searchParams.get('model') || '',
+            accounts.map(a => [a.uid, a.nickname || '']), historyOptions ? 'codebuddy' : 'default', sessionAccounts, stamp]);
+          tokenStatsMemo = { key, expiresAt: Date.now() + 5 * 60 * 1000, stats };
+        } catch (_) { /* 缓存失败不影响统计响应；下次重新扫描 */ }
         return json(res, 200, { ok: true, stats, accounts: accounts.map((a) => ({ uid: a.uid, nickname: a.nickname || '', phone: a.phone || '' })) });
       })
       .catch((e) => {
@@ -14226,7 +14380,8 @@ function handleApi(req, res) {
             }
           }
         } catch (_) { /* 读取元信息失败时安全降级，仅按字节与哈希检测 */ }
-        const sizes = await sessionSync.readSessionSizes(PROFILE.dataRoot, allSessions.map((row) => String(row.id)));
+        // Exact cleanup decisions must not reuse the list-view size cache.
+        const sizes = await sessionSync.readSessionSizes(PROFILE.dataRoot, allSessions.map((row) => String(row.id)), { fresh: true });
         const scanResult = classifyRedundantSessions({
           rows: allSessions,
           sizes,
@@ -15832,13 +15987,17 @@ function startServer() {
           // 拦截真实 screencastVisibilityChanged：visible 一律改写为 true 再转发，
           // 防止窗口失焦/遮挡后 DevTools 前端再次切入 "The tab is inactive"
           let msg = ev.data.toString();
-          try {
-            const j = JSON.parse(msg);
-            if (j.method === 'Page.screencastVisibilityChanged' && j.params && j.params.visible === false) {
-              j.params.visible = true;
-              msg = JSON.stringify(j);
-            }
-          } catch (_) {}
+          // 绝大多数帧是截屏/网络负载（数 MB base64）。只有可能含该事件名的帧才
+          // JSON.parse，其他直接原样转发，避免每帧全量解析造成 DevTools CPU 抖动。
+          if (msg.indexOf('screencastVisibilityChanged') >= 0) {
+            try {
+              const j = JSON.parse(msg);
+              if (j.method === 'Page.screencastVisibilityChanged' && j.params && j.params.visible === false) {
+                j.params.visible = true;
+                msg = JSON.stringify(j);
+              }
+            } catch (_) {}
+          }
           try { front.send(msg); } catch (_) {}
         };
         back.onerror = () => { try { front.close(); } catch (_) {} };
@@ -15956,10 +16115,27 @@ if (sessionBackupCleanup.removed || sessionBackupCleanup.retainedRecovery) {
   log(`[session-sync-backups] 启动清理 ${sessionBackupCleanup.removed} 个无用备份，保留 ${sessionBackupCleanup.retainedRecovery} 个 recovery-needed 备份`);
 }
 ensureAgentBridge(DATA_DIR, { profileId: PROFILE.id });
-const automationAgentInboxTimer = setInterval(() => {
+// 收件箱轮询只用于导入外部任务文件；不存在目录时不创建，避免每秒 2×mkdirSync。
+// 有目录时按 10s 兜底（原 1s tick 每轮 sync readdir；任务文件通常几分钟才出现一次）。
+function readBuiltinAutomationMarkers() {
+  const file = path.join(DATA_DIR, 'automation-builtins.json');
+  try {
+    const stat = fs.statSync(file);
+    if (!builtinMarkersCache || builtinMarkersCache.mtimeMs !== stat.mtimeMs || builtinMarkersCache.size !== stat.size) {
+      builtinMarkersCache = { mtimeMs: stat.mtimeMs, size: stat.size, value: JSON.parse(fs.readFileSync(file, 'utf8')) || {} };
+    }
+    return builtinMarkersCache.value;
+  } catch (_) { builtinMarkersCache = null; return {}; }
+}
+let builtinMarkersCache = null;
+const AUTOMATION_INBOX_POLL_MS = 10000;
+function pollAutomationAgentInbox() {
+  const paths = agentBridgePaths(DATA_DIR);
+  if (!fs.existsSync(paths.inboxDir)) return;
   const imported = importAgentInbox(DATA_DIR, { profileId: PROFILE.id });
   imported.forEach((item) => log(`[automation-agent] request=${item.requestId} ${item.ok ? 'imported=' + item.taskId : 'rejected=' + item.error}`));
-}, 1000);
+}
+const automationAgentInboxTimer = setInterval(pollAutomationAgentInbox, AUTOMATION_INBOX_POLL_MS);
 automationAgentInboxTimer.unref && automationAgentInboxTimer.unref();
 CREDIT_USAGE_STORE.initialize().catch((error) => log('[credits-usage] 初始化数据库失败: ' + error.message));
 // 首次启动初始化（新电脑 / 数据目录为空时）：内置壁纸 + keepWork 主题 + 默认蒙版 10%
@@ -16063,11 +16239,15 @@ setTimeout(() => { migrateAutoCopyTargetRevisionBaselines().catch(() => {}); }, 
 const tickAutomationSchedules = createScheduleTicker(DATA_DIR);
 function runAutomationSchedules() {
   if (PROFILE.capabilities.automations === false) return;
-  tickAutomationSchedules(readCurrentAutomations(), startAutomationRun,
+  tickAutomationSchedules(readCurrentAutomationsSnapshot(), startAutomationRun,
     (id) => Array.from(automationRuns.values()).some((run) => run.taskId === id && run.status === 'running'));
 }
 runAutomationSchedules();
-const automationScheduleTimer = setInterval(runAutomationSchedules, 1000);
+// 所有定时（interval/daily/weekly/monthly）最小粒度都是 1 分钟，原 1s 轮询仍会触发
+// 每秒的 readCurrentAutomations 深拷贝。10s 兜底循环仍能在当前分钟内触发（调度器只
+// 对命中的时间槽调度，不重放）；创建/修改任务的手动运行不依赖此计时器。
+const AUTOMATION_SCHEDULE_TICK_MS = 10000;
+const automationScheduleTimer = setInterval(runAutomationSchedules, AUTOMATION_SCHEDULE_TICK_MS);
 automationScheduleTimer.unref && automationScheduleTimer.unref();
 // 自动更新：启动时检查一次（延迟 8s 等网络就绪），之后每 6 小时一次
 if (!IS_PORTABLE_WIN) {

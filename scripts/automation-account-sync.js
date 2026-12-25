@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { readAutomations, writeAutomations } = require('./automation.js');
+const { readAutomations, readAutomationsSnapshot, writeAutomations } = require('./automation.js');
 
 const SETTINGS_FILE = 'automation-sync.json';
 const ACCOUNT_SCOPE_KEY = 'x-keepwork-account-uids';
@@ -69,6 +69,12 @@ function readAccountAutomations(dataDir, uid) {
   return readAutomations(dataDir).filter((task) => taskVisibleToAccount(task, uid));
 }
 
+// Read-only view for diagnostic/polling/ticker paths. Results must not be
+// modified or passed to writers; readAccountAutomations remains the clone API.
+function readAccountAutomationsSnapshot(dataDir, uid) {
+  return readAutomationsSnapshot(dataDir).filter((task) => taskVisibleToAccount(task, uid));
+}
+
 function syncAutomationsToAccount(dataDir, sourceUid, targetUid) {
   const source = cleanUid(sourceUid);
   const target = cleanUid(targetUid);
@@ -108,5 +114,6 @@ module.exports = {
   readAutomationSyncSettings,
   writeAutomationSyncSettings,
   readAccountAutomations,
+  readAccountAutomationsSnapshot,
   syncAutomationsToAccount,
 };

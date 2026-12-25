@@ -100,27 +100,39 @@ function safeId(value) {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id) ? id : '';
 }
 
-// 读取结果缓存：daemon 的 1s 调度与前端 2.5s 轮询都会读同一份 automations.json，
+// 读取结果缓存：daemon 的调度与前端 2.5s 轮询都会读同一份 automations.json，
 // 无缓存时每秒读盘解析约 1.4 次。按 (mtimeMs, size) 判定文件是否变化。
 // 注意：缓存结果必须深拷贝后返回 —— daemon.js 里有 `allTasks[index] = ...` 与
-// `task.enabled = ...` 这类原地修改，直接返回同一引用会污染缓存。
+// `task.enabled = ...` 这类原地修改，直接返回同一引用会污染缓存。用一个可复用的
+// 克隆函数代替每轮 JSON.stringify→parse（调度器每 10s 也读这份文件）。
 const readCache = new Map(); // file -> { mtimeMs, size, tasks }
+function cloneCachedValue(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(cloneCachedValue);
+  const copy = {};
+  for (const key of Object.keys(value)) copy[key] = cloneCachedValue(value[key]);
+  return copy;
+}
 
-function readAutomations(dataDir) {
+// 只读快照：仅供不修改任务的纯判定（定时 ticker / 悬浮停止按钮的可运行性查询）
+// 使用；默认 readAutomations 仍按原不变量返回深拷贝，编辑器/CRUD 不得改用此入口。
+function readAutomationsSnapshot(dataDir) {
   const file = storePath(dataDir);
   let stat = null;
   try { stat = fs.statSync(file); } catch (_) { readCache.delete(file); return []; }
   const cached = readCache.get(file);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-    return clone(cached.tasks);
-  }
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.tasks;
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.items) ? raw.items : [];
     const tasks = list.filter(Boolean).map((item) => isSupportedTaskSchema(item) ? normalizeTask(item) : clone(item));
     readCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, tasks });
-    return clone(tasks);
+    return tasks;
   } catch (_) { readCache.delete(file); return []; }
+}
+
+function readAutomations(dataDir) {
+  return cloneCachedValue(readAutomationsSnapshot(dataDir));
 }
 
 function writeAutomations(dataDir, items) {
@@ -134,9 +146,29 @@ function writeAutomations(dataDir, items) {
 }
 
 let automationRuntime = {};
-function configureAutomationRuntime(runtime) { automationRuntime = {...runtime}; }
+function configureAutomationRuntime(runtime) {
+  automationRuntime = {...runtime};
+  // 兼容性取决于运行能力（配置运行时即失效），旧调用不传该钩子时保持原语义。
+  compatibilityCache.clear();
+}
+const compatibilityCache = new Map();
+function taskCompatibilityFingerprint(task) {
+  // validateTask/assessRequirements 最终只看任务内容与运行能力。按完整序列化签名
+  // 命中缓存，避免只改 task 某字段（例如 requires 被变形）时沿用旧结果。
+  try { return JSON.stringify(task); } catch (_) { return ''; }
+}
 function isTaskCompatible(task) {
-  try { validateTask(task); return !task.requires || assessRequirements(task.requires, {...automationRuntime,capabilities:CAPABILITIES.filter(c=>c.available!==false).map(c=>c.id)}).length === 0; } catch (_) { return false; }
+  let fingerprint = '';
+  try { fingerprint = taskCompatibilityFingerprint(task); } catch (_) {}
+  const cached = fingerprint ? compatibilityCache.get(fingerprint) : undefined;
+  if (cached !== undefined) return cached;
+  let result = false;
+  try { validateTask(task); result = !task.requires || assessRequirements(task.requires, {...automationRuntime,capabilities:CAPABILITIES.filter(c=>c.available!==false).map(c=>c.id)}).length === 0; } catch (_) { result = false; }
+  if (fingerprint) {
+    if (compatibilityCache.size >= 500) compatibilityCache.delete(compatibilityCache.keys().next().value);
+    compatibilityCache.set(fingerprint, result);
+  }
+  return result;
 }
 
 function isSupportedTaskSchema(task) { return !!task && (task.schemaVersion == null || SUPPORTED_SCHEMA_VERSIONS.has(task.schemaVersion)); }
@@ -180,7 +212,11 @@ function normalizeTrigger(input) {
 
 // Legacy single triggers remain valid; a types array explicitly selects multiple events.
 function canManuallyRunTask(task) {
-  if (!isTaskCompatible(task)) return false;
+  // 仅手动任务才进入悬浮停止按钮候选；已验证的兼容性一并缓存，避免每个
+  // 任务每轮调用两次 isTaskCompatible（validateTask + assessRequirements）。
+  let compatible = false;
+  try { compatible = isTaskCompatible(task) === true; } catch (_) { compatible = false; }
+  if (!compatible) return false;
   const trigger = task.trigger || {};
   const types = Array.isArray(trigger.types) ? trigger.types : [trigger.type || 'manual'];
   return !types.some((type) => type && type !== 'manual') && !(task.schedule && task.schedule.type !== 'manual');
@@ -1100,6 +1136,7 @@ module.exports = {
   importAgentInbox,
   storePath,
   readAutomations,
+  readAutomationsSnapshot,
   writeAutomations,
   normalizeTask,
   validateTask,

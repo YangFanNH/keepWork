@@ -431,17 +431,16 @@ function createCreditUsageStore(options = {}) {
     const timestamp = Number(now === undefined ? Date.now() : now);
     if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new Error('限流查询时间无效');
     const placeholders = accountUids.map(() => '?').join(',');
-    await db.run(
-      `DELETE FROM model_rate_limit_records
-       WHERE profile_id = ? AND reset_at IS NOT NULL AND reset_at <= ? AND uid IN (${placeholders})`,
-      [profileId, timestamp, ...accountUids]
-    );
+    // 读路径不 DELETE/不拿写锁；只返回未过期（解封时间为空或仍晚于当前）记录。
+    // 过期行留在表里避免读查询引发锁竞争；写入路径会在同一账号+模型上 UPSERT 新行，
+    // clearModelRateLimit 有 before 保护。行数远小于用量明细，且 list 返回语义不变。
     const rows = await db.all(
       `SELECT uid, model_id, model_name, reset_at, observed_at, source, reason_code
        FROM model_rate_limit_records
        WHERE profile_id = ? AND uid IN (${placeholders})
+         AND (reset_at IS NULL OR reset_at > ?)
        ORDER BY uid ASC, observed_at DESC, model_id ASC`,
-      [profileId, ...accountUids]
+      [profileId, ...accountUids, timestamp]
     );
     const result = {};
     for (const row of rows) {

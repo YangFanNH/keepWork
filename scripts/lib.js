@@ -2112,10 +2112,11 @@ function backupAuthFile(dataDir, file, log = () => {}) {
   // 这样不会在 keepWork 目录制造明文 token 副本，也能保留旧版明文 auth 文件。
   fs.copyFileSync(file, tmp);
   fs.chmodSync(tmp, 0o600);
+  // tmp 与 dest 同目录同卷，rename 保留 tmp 的 ACL；只在这里收紧一次，
+  // 不在 rename 后再同步冷启一次 icacls。
   hardenCredentialFile(tmp);
   fs.renameSync(tmp, dest);
   fs.chmodSync(dest, 0o600);
-  hardenCredentialFile(dest);
   updateMeta(dataDir, info, { preserveBinding: true });
   log(`[sync] 已备份账号 ${info.nickname || info.uid} (${info.uid}) -> ${dest}`);
   return info;
