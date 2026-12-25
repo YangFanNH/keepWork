@@ -1183,6 +1183,38 @@ const RULES = [
     title: '连续登录跨账号重载后恢复追踪并强制刷新连续登录状态',
     why: '切号重载会销毁旧页面轮询，导致前端丢失发送进度、无结果提示且不刷新连续登录圆环',
   },
+  {
+    id: 'shared-sessions-engine',
+    file: 'shared-sessions.js',
+    needle: 'function projectSwitch(',
+    min: 1,
+    title: '共享单份会话引擎提供切号 ID 投影与 WAL 自愈',
+    why: '缺少投影逻辑会导致多账号共享会话退回双份复制或触发云端 edge-sync 403',
+  },
+  {
+    id: 'shared-sessions-daemon-hook',
+    file: 'daemon.js',
+    needle: 'sharedSessions.projectSwitch({',
+    min: 1,
+    title: '切号链路在写入凭据前执行共享会话单份投影',
+    why: '不在 switchTo 前投影会造成当前账号与本地 DB/磁盘会话 ID 错位',
+  },
+  {
+    id: 'shared-sessions-daemon-routes',
+    file: 'daemon.js',
+    needle: "'/api/sessions/shared/enable'",
+    min: 1,
+    title: '守护进程暴露共享会话设置/预演/开启/关闭 API',
+    why: '缺少接口会让会话页无法预览和切换共享模式',
+  },
+  {
+    id: 'shared-sessions-inject-ui',
+    file: 'inject.js',
+    needle: 'id="wbs-sess-shared-bar"',
+    min: 1,
+    title: '会话页提供共享会话模式状态条与确认弹窗入口',
+    why: '缺少面板入口用户无法在界面开启或退出共享会话模式',
+  },
 ];
 
 function readSource(file) {

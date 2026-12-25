@@ -31,6 +31,7 @@ const { accountIdentity, createSessionAccountResolver } = require('./account-ide
 const { sanitizeSessionCopyError } = require('./session-copy-error');
 const net = require('net');
 const { inspectPersona, copyPersona, readPersonaSettings, listPersonaSources, configurePersona, dismissPersonaNotice, syncSharedPersonaForSwitch } = require('./persona.js');
+const sharedSessions = require('./shared-sessions.js');
 let sessionSync = require('./session-sync.js');
 const { createSessionPinSync, readPinsInRenderer, applyPinsInRenderer } = require('./session-pin-sync');
 const { planSpaceMerge, registerCreatedSpace, createSpaceMergeStore, normalizeSpace, matchSpaces, spaceForCwd } = require('./session-space-sync');
@@ -2044,23 +2045,57 @@ function syncCodeBuddyAuth() {
 }
 async function switchAccountForProfile(uid) {
   const previousUid = String((currentAccount() || {}).uid || '').trim();
-  // 硬闸门放在任何写入之前：真分叉未处理时切换会覆盖一侧内容，
-  // 必须先由用户在面板里选定保留方式，处理完才继续下一步。
-  await assertNoAccountSwitchConflict(String((currentAccount() || {}).uid || '').trim(), uid);
-  await captureSessionPins();
-  // 切号前把两侧分组做一次三向合并（并集补建 + 时间线删除 + 会话重新绑定），
-  // 保证切换后「分组」与「最近」的归属和源账号一致。
-  try { await syncAccountSpaces(String((currentAccount() || {}).uid || '').trim(), uid, 'switch'); }
-  catch (error) { log('[spaces-sync] 切号前合并失败: ' + error.message); }
+  const sharedSettings = PROFILE.kind === 'workbuddy' ? sharedSessions.readSharedSessionSettings(DATA_DIR) : null;
+  const useSharedProjection = !codeBuddyNative && PROFILE.kind === 'workbuddy' &&
+    sharedSettings && sharedSettings.mode === 'shared' &&
+    sharedSessions.isMemberAccount(sharedSettings, uid) &&
+    (sharedSessions.isMemberAccount(sharedSettings, previousUid) || sharedSessions.isMemberAccount(sharedSettings, sharedSettings.activeUid));
+  if (!useSharedProjection) {
+    // 硬闸门放在任何写入之前：真分叉未处理时切换会覆盖一侧内容，
+    // 必须先由用户在面板里选定保留方式，处理完才继续下一步。
+    await assertNoAccountSwitchConflict(String((currentAccount() || {}).uid || '').trim(), uid);
+    await captureSessionPins();
+    // 切号前把两侧分组做一次三向合并（并集补建 + 时间线删除 + 会话重新绑定），
+    // 保证切换后「分组」与「最近」的归属和源账号一致。
+    try { await syncAccountSpaces(String((currentAccount() || {}).uid || '').trim(), uid, 'switch'); }
+    catch (error) { log('[spaces-sync] 切号前合并失败: ' + error.message); }
+  }
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
       backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid: String((currentAccount() || {}).uid || ''), targetUid: String(uid) }) : null;
+    let sharedProjection = null;
+    if (useSharedProjection) {
+      try {
+        sharedProjection = sharedSessions.projectSwitch({
+          dataRoot: PROFILE.dataRoot,
+          backupRoot: DATA_DIR,
+          fromUid: previousUid || sharedSettings.activeUid,
+          toUid: String(uid),
+          accounts: listAccounts(DATA_DIR),
+          log,
+        });
+      } catch (error) {
+        if (sharing && sharing.rollback) sharing.rollback();
+        throw error;
+      }
+    }
     try {
       const result = await switchTo(DATA_DIR, uid, log);
-      scheduleSessionReconcile(previousUid, uid);
+      if (sharedProjection && sharedProjection.changed) {
+        result.sharedSessionMode = true;
+        result.sharedSessionMap = Object.fromEntries(sharedProjection.sessionIdMap);
+      } else {
+        scheduleSessionReconcile(previousUid, uid);
+      }
       return result;
     }
-    catch (error) { if (sharing && sharing.rollback) sharing.rollback(); throw error; }
+    catch (error) {
+      if (sharedProjection && sharedProjection.rollback) {
+        try { sharedProjection.rollback(); } catch (rbErr) { log('[shared-sessions] 回滚失败: ' + rbErr.message); }
+      }
+      if (sharing && sharing.rollback) sharing.rollback();
+      throw error;
+    }
   }
   await syncCodeBuddyAuth();
   if (fs.existsSync(AUTH_FILE)) backupCurrent(DATA_DIR, log);
@@ -2081,6 +2116,20 @@ async function switchAccountForProfile(uid) {
   return {uid:String(uid),nickname:wdCompatText(current.account.nickname),nativeSwitched:true};
 }
 
+function isSharedSessionsActive() {
+  return PROFILE.kind === 'workbuddy' && sharedSessions.isSharedSessionsMode(DATA_DIR);
+}
+
+function readMetaAutoCopyForShared() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'meta.json'), 'utf8'));
+    return raw && raw.autoCopy ? raw.autoCopy : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+let sharedAutoReprojectRunning = false;
 function scheduleBackup(reason) {
   if (backupTimer) clearTimeout(backupTimer);
   backupTimer = setTimeout(async () => {
@@ -2090,6 +2139,38 @@ function scheduleBackup(reason) {
       backupCurrent(DATA_DIR, log);
     } catch (e) {
       log(`[sync] ${reason} 触发备份失败: ${e.message}`);
+    }
+    // 官方界面手动换号兜底：共享模式下检测到登录文件切到了另一成员号时自动补一次投影
+    if (isSharedSessionsActive() && !accountSwitchInProgress && !sharedAutoReprojectRunning) {
+      try {
+        const cur = currentAccount();
+        const curUid = String(cur && cur.uid || '').trim();
+        const settings = sharedSessions.readSharedSessionSettings(DATA_DIR);
+        if (curUid && settings.activeUid && curUid !== settings.activeUid &&
+            sharedSessions.isMemberAccount(settings, curUid) && sharedSessions.isMemberAccount(settings, settings.activeUid)) {
+          sharedAutoReprojectRunning = true;
+          try {
+            const running = await listRunningSessions(settings.activeUid);
+            if (running && running.running && running.running.length) {
+              log(`[shared-sessions] 检测到官方界面换号 ${settings.activeUid.slice(0, 8)} -> ${curUid.slice(0, 8)}，但仍有 ${running.running.length} 个会话在运行，暂缓投影`);
+            } else {
+              sharedSessions.projectSwitch({
+                dataRoot: PROFILE.dataRoot,
+                backupRoot: DATA_DIR,
+                fromUid: settings.activeUid,
+                toUid: curUid,
+                accounts: listAccounts(DATA_DIR),
+                log,
+              });
+              log(`[shared-sessions] 已自动补投影官方界面换号 ${settings.activeUid.slice(0, 8)} -> ${curUid.slice(0, 8)}（请刷新 WorkBuddy 窗口生效）`);
+            }
+          } finally {
+            sharedAutoReprojectRunning = false;
+          }
+        }
+      } catch (e) {
+        log(`[shared-sessions] 官方换号自动投影失败: ${e.message}`);
+      }
     }
   }, BACKUP_DEBOUNCE);
 }
@@ -4259,7 +4340,7 @@ function automationSwitchAccount(account, options = {}) {
       }
       const rules = sourceUid ? getAutoCopyRules(DATA_DIR, sourceUid) : {};
       let job = null;
-      if (rules.allSessions || (rules.sessionIds || []).length || (rules.workspaces || []).length) {
+      if (!acct.sharedSessionMode && (rules.allSessions || (rules.sessionIds || []).length || (rules.workspaces || []).length)) {
         job = startAutoCopyJob(sourceUid, uid, [], { sourceName: active.nickname, targetName: acct.nickname });
       }
       // Sync yields to reload priority: release it before awaiting the job.
@@ -12035,6 +12116,7 @@ async function reconcileSessionSets(sourceUid, targetUid, { apply = false } = {}
 // 切号完成后（等切换真正落定）双向补齐会话，保证两侧列表集合一致。
 // 正在运行的会话会被复制流程拒绝，留到下次它结束后再补。
 function scheduleSessionReconcile(previousUid, targetUid) {
+  if (isSharedSessionsActive()) return;
   const a = String(previousUid || '').trim();
   const b = String(targetUid || '').trim();
   if (PROFILE.kind !== 'workbuddy' || !a || !b || a === b) return;
@@ -13829,11 +13911,133 @@ function handleApi(req, res) {
     }).catch((error) => json(res, 400, { ok: false, error: error.message }));
   }
 
+  // ======================== 共享单份会话 API（仅 WorkBuddy） ========================
+  if (req.method === 'GET' && p === '/api/sessions/shared/settings') {
+    try {
+      if (PROFILE.kind !== 'workbuddy') return json(res, 200, { ok: true, supported: false, mode: 'independent' });
+      const current = currentAccount();
+      const accounts = listAccounts(DATA_DIR);
+      if (current && !accounts.some(a => String(a.uid) === String(current.uid))) accounts.push(current);
+      const settings = sharedSessions.readSharedSessionSettings(DATA_DIR);
+      return json(res, 200, {
+        ok: true,
+        supported: true,
+        mode: settings.mode,
+        activeUid: settings.activeUid,
+        memberUids: settings.memberUids,
+        eligibleCount: sharedSessions.eligibleMemberUids(accounts, current && current.uid).length,
+        logicalSessionsCount: Object.keys(settings.sessions || {}).length,
+        logicalSpacesCount: Object.keys(settings.spaces || {}).length,
+        lastMigration: settings.lastMigration,
+        currentUid: String(current && current.uid || ''),
+      });
+    } catch (error) {
+      return json(res, 400, { ok: false, error: error.message });
+    }
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/shared/preview') {
+    try {
+      if (PROFILE.kind !== 'workbuddy') return json(res, 400, { ok: false, error: '当前客户端不支持共享会话模式' });
+      const current = currentAccount();
+      if (!current || !current.uid) throw new Error('请先登录账号');
+      const accounts = listAccounts(DATA_DIR);
+      if (!accounts.some(a => String(a.uid) === String(current.uid))) accounts.push(current);
+      const preview = sharedSessions.previewEnableSharedMode({
+        dataRoot: PROFILE.dataRoot,
+        backupRoot: DATA_DIR,
+        currentUid: String(current.uid),
+        accounts,
+        metaAutoCopy: readMetaAutoCopyForShared(),
+      });
+      return json(res, 200, {
+        ...preview,
+        memberAccounts: preview.memberUids.map((uid) => {
+          const hit = accounts.find((a) => String(a.uid) === uid);
+          return { uid, nickname: hit && hit.nickname ? String(hit.nickname) : uid.slice(0, 8) };
+        }),
+      });
+    } catch (error) {
+      return json(res, 400, { ok: false, error: error.message });
+    }
+  }
+
+  if (req.method === 'POST' && p === '/api/sessions/shared/enable') {
+    return readBody(req).then(async (body) => {
+      let release = null;
+      try {
+        if (PROFILE.kind !== 'workbuddy') throw new Error('当前客户端不支持共享会话模式');
+        if (!body || body.confirmed !== true) throw new Error('请先确认开启共享会话模式并合并历史副本');
+        release = await assertAccountSwitchIdle();
+        const current = currentAccount();
+        if (!current || !current.uid) throw new Error('请先登录账号');
+        const running = await listRunningSessions(String(current.uid));
+        if (running.running.length) {
+          return json(res, 409, {
+            ok: false,
+            code: 'session-busy',
+            error: `当前仍有 ${running.running.length} 个会话正在运行，请先停止后再开启共享会话`,
+            running: running.running.slice(0, 20),
+          });
+        }
+        const accounts = listAccounts(DATA_DIR);
+        if (!accounts.some(a => String(a.uid) === String(current.uid))) accounts.push(current);
+        const result = sharedSessions.enableSharedMode({
+          dataRoot: PROFILE.dataRoot,
+          backupRoot: DATA_DIR,
+          currentUid: String(current.uid),
+          accounts,
+          metaAutoCopy: readMetaAutoCopyForShared(),
+          confirmed: true,
+          log,
+        });
+        let reloaded = false;
+        try { await reloadWorkBuddyPage({ waitForInjection: false, account: current }); reloaded = true; } catch (_) {}
+        return json(res, 200, {
+          ok: true,
+          mode: result.state.mode,
+          activeUid: result.state.activeUid,
+          memberUids: result.state.memberUids,
+          migration: result.migration,
+          reloaded,
+        });
+      } catch (error) {
+        return json(res, 400, { ok: false, error: error.message });
+      } finally {
+        if (release) release();
+      }
+    });
+  }
+
+  if (req.method === 'POST' && p === '/api/sessions/shared/disable') {
+    return readBody(req).then(async () => {
+      let release = null;
+      try {
+        if (PROFILE.kind !== 'workbuddy') throw new Error('当前客户端不支持共享会话模式');
+        release = await assertAccountSwitchIdle();
+        const result = sharedSessions.disableSharedMode({
+          dataRoot: PROFILE.dataRoot,
+          backupRoot: DATA_DIR,
+          log,
+        });
+        return json(res, 200, { ok: true, mode: result.state.mode });
+      } catch (error) {
+        return json(res, 400, { ok: false, error: error.message });
+      } finally {
+        if (release) release();
+      }
+    });
+  }
+
   // 会话列表：GET /api/sessions?uid=<账号uid>&range=today|7d|30d|all（uid 缺省=当前账号；uid=空=全部账号）
   if (req.method === 'GET' && p === '/api/sessions') {
     normalizeAutoCopyLineages(DATA_DIR);
+    const sharedCfg = PROFILE.kind === 'workbuddy' ? sharedSessions.readSharedSessionSettings(DATA_DIR) : null;
+    const sharedActive = !!(sharedCfg && sharedCfg.mode === 'shared');
     const uidParam = url.searchParams.get('uid');
-    const uid = uidParam === null ? (((currentAccount() || {}).uid || '').trim()) : uidParam.trim();
+    const uid = sharedActive
+      ? (sharedCfg.activeUid || String((currentAccount() || {}).uid || '').trim())
+      : (uidParam === null ? (((currentAccount() || {}).uid || '').trim()) : uidParam.trim());
     const range = url.searchParams.get('range') || '7d';
     const rangeMs = sessionRangeMs(range);
     const clauses = ["deleted_at IS NULL", "COALESCE(is_background_automation, 0) = 0"];
@@ -13880,6 +14084,12 @@ function handleApi(req, res) {
           range,
           autoCopyAll,
           autoCopy: currentRules ? { sessionIds: Array.from(currentRules.sessions), workspaces: Array.from(currentRules.workspaces) } : null,
+          sharedMode: {
+            enabled: sharedActive,
+            activeUid: sharedActive ? sharedCfg.activeUid : null,
+            memberUids: sharedActive ? sharedCfg.memberUids : [],
+            logicalCount: sharedActive ? Object.keys(sharedCfg.sessions || {}).length : 0,
+          },
         });
       })
       .catch((e) => json(res, 500, { ok: false, error: e.message }));
@@ -14632,6 +14842,9 @@ function handleApi(req, res) {
         // Keep the family graph until DB deletion succeeds so a failed bulk
         // delete can be previewed and retried with the same linked members.
         recordSessionDeletion(DATA_DIR, matchedRows);
+        if (isSharedSessionsActive()) {
+          sharedSessions.removeDeletedSessions(DATA_DIR, PROFILE.dataRoot, matchedIds);
+        }
         log(`[sessions-delete] 已真实删除 ${matchedIds.length} 个会话（DB + ${filesRemoved} 项文件，级联副本 ${cascaded}）`);
         return json(res, 200, { ok: true, deleted: matchedIds.length, requested: ids.length, cascaded, filesRemoved, rulesRemoved });
       } catch (e) {
@@ -15270,7 +15483,10 @@ function handleApi(req, res) {
         // open conversation into copying. Use the planner's exact selection rule.
         const autoCopyOpenSessionId = currentConversationRow && isAutoCopySessionSelected(sourceRules, currentConversationRow)
           ? currentConversationId : '';
-        const autoCopyJob = shouldStartAutoCopyJob(sourceRules, hasPendingAutoCopyTo(sourceUid))
+        const sharedSwitched = !!acct.sharedSessionMode;
+        const remappedConversationId = sharedSwitched && currentConversationId && acct.sharedSessionMap
+          ? (acct.sharedSessionMap[currentConversationId] || '') : '';
+        const autoCopyJob = !sharedSwitched && shouldStartAutoCopyJob(sourceRules, hasPendingAutoCopyTo(sourceUid))
           ? startAutoCopyJob(sourceUid, uid, [], {
             sourceName: sourceAccount.nickname || '',
             targetName: acct.nickname || '',
@@ -15282,10 +15498,12 @@ function handleApi(req, res) {
           uid: acct.uid,
           nickname: acct.nickname,
           reloaded,
+          sharedSessionMode: sharedSwitched,
+          remappedConversationId,
           autoCopy: autoCopyJob ? { jobId: autoCopyJob.id, total: autoCopyJob.total, openSessionId: autoCopyJob.openSessionId || '' } : { total: 0 },
           automationSync,
           officialAutomationSync,
-          hint: reloaded ? '已切换并触发窗口刷新' : hint,
+          hint: reloaded ? (sharedSwitched ? '已切换账号并完成共享会话投影' : '已切换并触发窗口刷新') : hint,
         });
       } catch (e) {
         // 会话分叉闸门：切换没有执行，前端据此弹出必须先处理的冲突面板。
@@ -15603,9 +15821,13 @@ function ensureDeleteBackupNotice() {
   }
 }
 ensureDeleteBackupNotice();
+if (PROFILE.kind === 'workbuddy') {
+  try { sharedSessions.recoverInterruptedSwitch({ dataRoot: PROFILE.dataRoot, backupRoot: DATA_DIR, log }); }
+  catch (error) { log('[shared-sessions] 启动恢复检查失败: ' + error.message); }
+}
 // 每 15 分钟巡检一次会话集合：运行中的会话结束后会被这里补到另一侧，无需等到下次切号。
 const sessionReconcileSweep = setInterval(async () => {
-  if (PROFILE.kind !== 'workbuddy' || accountSwitchInProgress) return;
+  if (PROFILE.kind !== 'workbuddy' || accountSwitchInProgress || isSharedSessionsActive()) return;
   try {
     const uids = Array.from(new Set(listAccounts(DATA_DIR).map(account => String(account && account.uid || '').trim()).filter(Boolean)));
     for (let left = 0; left < uids.length; left += 1) {

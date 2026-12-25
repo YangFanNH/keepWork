@@ -11388,6 +11388,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       sessionsPane.dataset.built = '1';
       sessionsPane.innerHTML =
         '<div class="wbs-pcard">' +
+        '<div class="wbs-sess-shared-bar" id="wbs-sess-shared-bar" hidden>' +
+        '<div class="wbs-sess-shared-copy"><strong id="wbs-sess-shared-title">共享会话模式</strong><span id="wbs-sess-shared-desc">多账号共用同一份会话（省空间、免切号同步、零分叉，双号手机端无感）</span></div>' +
+        '<button class="wbs-sess-bbtn wbs-sess-shared-btn" type="button" id="wbs-sess-shared-btn">开启共享会话…</button>' +
+        '</div>' +
         // 搜索框放在最显眼处：95+ 条会话没有搜索只能肉眼翻，这是「不方便」的首要来源。
         '<div class="wbs-sess-searchbar">' +
         '<svg class="wbs-sess-search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
@@ -11487,9 +11491,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-sess-modal-ok">确定</button>' +
         '</div>' +
         '</div>' +
+        '</div>' +
+        '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-shared-modal" style="display:none">' +
+        '<div class="wbs-modal wbs-shared-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-shared-modal-title">' +
+        '<div class="wbs-modal-title" id="wbs-shared-modal-title">开启共享会话模式</div>' +
+        '<div class="wbs-modal-body" id="wbs-shared-modal-body"></div>' +
+        '<div class="wbs-modal-actions">' +
+        '<button class="wbs-modal-btn" type="button" id="wbs-shared-modal-cancel">取消</button>' +
+        '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-shared-modal-ok">确认开启并合并</button>' +
+        '</div>' +
+        '</div>' +
         '</div>';
       wireSessionsPane();
       loadSessionAccounts();
+      loadSharedSessionsSetting();
       loadSessions();
       setBuildInterval(refreshSessionsSilently, 5000);
       loadAutomationSyncSetting();
@@ -11643,6 +11658,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         sessionsState.totalBytes = d && d.totalBytes;
         sessionsState.autoCopy = nextAutoCopy;
         sessionsState.autoCopyAll = !!(d && d.autoCopyAll);
+        if (d && d.sharedMode) {
+          sessionsState.sharedMode = d.sharedMode;
+          if (typeof applySharedSessionsUi === 'function') applySharedSessionsUi();
+        }
         if (!silent) {
           sessionsState.selected = {};
           sessionsState.wsExpanded = {};
@@ -11763,10 +11782,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         updateSessionSummary(countEl);
         return;
       }
-      function canEditAutoCopy(uid) { return sessionsState.uid !== '' && !!uid; }
+      function canEditAutoCopy(uid) {
+        if (sessionsState.sharedMode && sessionsState.sharedMode.enabled) return false;
+        return sessionsState.uid !== '' && !!uid;
+      }
       // [会话单条同步] 行内即时同步按钮：无需进批量模式，点击直接打开目标账号弹窗。
       // SVG 内联保持自包含（测试 VM 按 renderSessions 源码切片执行，闭包外变量不可见）。
       function sessSyncButton(s) {
+        if (sessionsState.sharedMode && sessionsState.sharedMode.enabled) return '';
         return '<button class="wbs-sess-sync" type="button" data-id="' + escAttr(s.id) + '" title="同步到其他账号" aria-label="同步到其他账号">' +
           '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"/><path d="M20 7H8"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h12"/></svg></button>';
       }
@@ -11891,6 +11914,124 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       countEl.innerHTML = '<span class="wbs-sess-summary-tag">共 <strong>' + sessionCopyCountText(filteredSessions().length) + '</strong> 个会话</span>' +
         '<span class="wbs-sess-summary-tag wbs-sess-summary-auto">自动同步 <strong>' + sessionCopyCountText(activeAutoCopyCount()) + '</strong></span>' +
         '<span class="wbs-sess-summary-tag wbs-sess-summary-size" title="所选账号全部会话的大小，不受时间和大小筛选影响">总大小 <strong>' + sessionCopySizeText(sessionsState.totalBytes) + '</strong></span>';
+    }
+    function applySharedSessionsUi() {
+      if (!sessionsPane) return;
+      var bar = sessionsPane.querySelector('#wbs-sess-shared-bar');
+      var titleEl = sessionsPane.querySelector('#wbs-sess-shared-title');
+      var descEl = sessionsPane.querySelector('#wbs-sess-shared-desc');
+      var btn = sessionsPane.querySelector('#wbs-sess-shared-btn');
+      var info = sessionsState.sharedMode || {};
+      var supported = sessionsState.sharedSupported !== false && info.supported !== false;
+      if (bar) bar.hidden = !supported;
+      var enabled = !!(info.enabled || info.mode === 'shared');
+      if (bar) bar.classList.toggle('is-shared', enabled);
+      if (titleEl) titleEl.textContent = enabled ? '共享会话已开启' : '共享会话模式';
+      if (descEl) {
+        descEl.textContent = enabled
+          ? ((info.memberUids ? info.memberUids.length : 0) + ' 个账号共用同一份会话（切号自动投影，双号手机端无感）')
+          : '多账号共用同一份会话（省空间、免切号同步、零分叉，双号手机端无感）';
+      }
+      if (btn) btn.textContent = enabled ? '切换回独立' : '开启共享会话…';
+      var autoAll = sessionsPane.querySelector('#wbs-sess-auto-all');
+      if (autoAll) autoAll.style.display = enabled ? 'none' : '';
+      var divBtn = sessionsPane.querySelector('#wbs-sess-diverged');
+      if (divBtn && enabled) divBtn.style.display = 'none';
+      var acctFilter = sessionsPane.querySelector('.wbs-sess-account-filter');
+      if (acctFilter) acctFilter.style.display = enabled ? 'none' : '';
+    }
+    function loadSharedSessionsSetting() {
+      return api('/api/sessions/shared/settings').then(function (info) {
+        if (!alive || !info) return;
+        sessionsState.sharedSupported = info.supported !== false;
+        sessionsState.sharedMode = {
+          supported: info.supported !== false,
+          enabled: info.mode === 'shared',
+          mode: info.mode || 'independent',
+          activeUid: info.activeUid || null,
+          memberUids: info.memberUids || [],
+          logicalCount: info.logicalSessionsCount || 0,
+        };
+        applySharedSessionsUi();
+      }).catch(function () {});
+    }
+    function openSharedSessionsModal() {
+      var mask = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal');
+      var titleEl = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-title');
+      var bodyEl = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-body');
+      var okBtn = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-ok');
+      var cancelBtn = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-cancel');
+      if (!mask || !bodyEl || !okBtn) return;
+      var enabled = !!(sessionsState.sharedMode && sessionsState.sharedMode.enabled);
+      var close = function () { mask.style.display = 'none'; };
+      cancelBtn.onclick = close;
+      mask.onclick = function (e) { if (e.target === mask) close(); };
+      if (enabled) {
+        titleEl.textContent = '切换回独立模式';
+        bodyEl.innerHTML = '<div class="wbs-shared-copy">切换回独立模式后，现有唯一一份会话会保留在当前登录账号下，后续切号不再自动投影（历史 ID 映射会保留，方便随时重新开启）。</div>';
+        okBtn.textContent = '确认切换回独立';
+        okBtn.disabled = false;
+        okBtn.onclick = function () {
+          okBtn.disabled = true;
+          api('/api/sessions/shared/disable', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+            .then(function () {
+              toast('已切换回独立会话模式', false, root);
+              close();
+              return loadSharedSessionsSetting().then(function () { return loadSessions(); });
+            })
+            .catch(function (e) { toast('操作失败: ' + (e.message || e), true, root); okBtn.disabled = false; });
+        };
+        mask.style.display = 'flex';
+        return;
+      }
+      titleEl.textContent = '开启共享会话模式';
+      okBtn.textContent = '确认开启并合并';
+      okBtn.disabled = true;
+      bodyEl.innerHTML = '<div class="wbs-shared-copy">正在计算收敛预演…</div>';
+      mask.style.display = 'flex';
+      api('/api/sessions/shared/preview').then(function (pv) {
+        if (!alive || mask.style.display === 'none') return;
+        var names = (pv.memberAccounts || []).map(function (a) { return esc(a.nickname || a.uid); }).join('、');
+        var mb = ((pv.estimatedSavedBytes || 0) / 1048576).toFixed(1);
+        var excl = (pv.excludedAccounts || []).length
+          ? '<div class="wbs-shared-note">已排除企业账号（不参与共享）：' + pv.excludedAccounts.map(function (a) { return esc(a.nickname || a.uid); }).join('、') + '</div>'
+          : '';
+        bodyEl.innerHTML =
+          '<div class="wbs-shared-copy">将让以下个人账号共用同一份本地会话（切号时 O(1) 改名并映射专属 ID，双账号手机端控制无感）：<strong>' + names + '</strong></div>' +
+          '<div class="wbs-shared-stats">' +
+          '<div><span>合并双份会话</span><strong>' + Number(pv.paired || 0) + ' 对</strong></div>' +
+          '<div><span>保留独有会话</span><strong>' + Number(pv.unique || 0) + ' 条</strong></div>' +
+          '<div><span>真分叉（两条都留）</span><strong>' + Number(pv.conflictsKeptBoth || 0) + ' 条</strong></div>' +
+          '<div><span>合并分组</span><strong>' + Number(pv.spacesMerged || 0) + ' 组</strong></div>' +
+          '<div><span>预计释放重复空间</span><strong>' + mb + ' MB</strong></div>' +
+          '</div>' +
+          '<div class="wbs-shared-note">执行前会自动热备份 <code>workbuddy.db</code>、<code>meta.json</code> 和 <code>edge-sync-mapping-v4.db</code>；被去重的冗余副本只移入备份目录保留，不直接硬删。云端会话与官方定时任务不受影响。</div>' +
+          excl;
+        okBtn.disabled = false;
+        okBtn.onclick = function () {
+          okBtn.disabled = true;
+          okBtn.textContent = '正在备份并合并…';
+          api('/api/sessions/shared/enable', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ confirmed: true }),
+          }).then(function (res) {
+            var m = res && res.migration;
+            var msg = m
+              ? ('共享会话已开启：保留 ' + m.kept + ' 条（释放 ' + ((m.freedBytes || 0) / 1048576).toFixed(1) + ' MB）')
+              : '共享会话已开启';
+            toast(msg, false, root);
+            close();
+            return loadSharedSessionsSetting().then(function () { return loadSessions(); });
+          }).catch(function (e) {
+            toast('开启失败: ' + (e.message || e), true, root);
+            okBtn.disabled = false;
+            okBtn.textContent = '确认开启并合并';
+          });
+        };
+      }).catch(function (e) {
+        bodyEl.innerHTML = '<div class="wbs-shared-note">无法开启：' + esc(e.message || e) + '</div>';
+      });
     }
     function updateAutoCopyAllButton() {
       if (!sessionsPane) return;
@@ -12688,6 +12829,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function wireSessionsPane() {
+      var sharedBtn = sessionsPane.querySelector('#wbs-sess-shared-btn');
+      if (sharedBtn) sharedBtn.addEventListener('click', openSharedSessionsModal);
       var exportCard = sessionsPane.querySelector('#wbs-sess-export-progress');
       if (exportCard) {
         sessionsState.exportModal = exportCard;
@@ -22933,6 +23076,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-body{max-height:none}',
     // 账号页填满面板剩余空间：少量账号时登录按钮靠底部，长列表仍在列表内滚动。
     '.wbs-body:has(>[data-pane="account"].active){max-height:none;overflow:hidden}',
+    '.wbs-sess-shared-bar:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:8px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;background:var(--wb-bg-secondary,#f7f8fa);-webkit-app-region:no-drag;app-region:no-drag}',
+    '.wbs-sess-shared-bar.is-shared{border-color:color-mix(in srgb,#1f8a4c 35%,transparent);background:color-mix(in srgb,#1f8a4c 8%,var(--wb-bg-popover,#fff))}',
+    '.wbs-sess-shared-copy{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:11.5px;color:var(--wb-icon-secondary,#666);line-height:1.45}',
+    '.wbs-sess-shared-copy strong{font-size:12.5px;color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-sess-shared-btn{flex-shrink:0;white-space:nowrap}',
+    '.wbs-shared-dialog{width:460px;max-width:calc(100vw - 40px);-webkit-app-region:no-drag;app-region:no-drag}',
+    '.wbs-shared-copy{font-size:12.5px;line-height:1.6;color:var(--wb-color-text-primary,#1f1f1f);margin-bottom:10px}',
+    '.wbs-shared-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;padding:10px 12px;margin-bottom:10px;border-radius:8px;background:var(--wb-bg-secondary,#f5f6f8);font-size:12px}',
+    '.wbs-shared-stats>div{display:flex;justify-content:space-between;gap:8px}',
+    '.wbs-shared-stats span{color:var(--wb-icon-secondary,#666)}',
+    '.wbs-shared-note{font-size:11.5px;line-height:1.55;color:var(--wb-icon-secondary,#666)}',
   ].join('');
   (document.head || document.documentElement).appendChild(css);
 
