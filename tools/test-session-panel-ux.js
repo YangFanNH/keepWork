@@ -91,6 +91,26 @@ console.log('场景 8：布局不出现横向滚动与截断');
     /'\.wbs-sess-account-filter\{flex:1 1 190px;min-width:170px\}'/.test(inject));
 }
 
+console.log('场景 9：单条会话行内直接操作（导出 + 删除）');
+{
+  check('渲染函数包含内联自包含行内操作按钮',
+    /function sessRowActionsHtml\(s\)/.test(inject)
+    && /wbs-sess-row-export/.test(inject)
+    && /wbs-sess-row-del/.test(inject));
+  check('行内删除按钮走 openDeleteModal 且阻止冒泡不触发打开会话',
+    /closest\('\.wbs-sess-row-del'\)[\s\S]{0,200}?e\.stopPropagation\(\);[\s\S]{0,160}?openDeleteModal\(\[delId\]\)/.test(inject));
+  check('行内导出按钮走 openSessionExportModal 且阻止冒泡',
+    /closest\('\.wbs-sess-row-export'\)[\s\S]{0,200}?e\.stopPropagation\(\);[\s\S]{0,160}?openSessionExportModal\(\[expId\]\)/.test(inject));
+}
+
+console.log('场景 10：共享会话开启后提示沉底弱化与汇总精简');
+{
+  check('已开启共享状态条使用 order:99 沉底弱化',
+    /'\.wbs-sess-shared-bar\.is-shared\{order:99;/.test(inject));
+  check('共享会话模式下汇总栏隐藏无意义的「自动同步 N」',
+    /function updateSessionSummary\(countEl\)[\s\S]{0,300}?sharedOn \? '' : '<span class="wbs-sess-summary-tag wbs-sess-summary-auto">/.test(inject));
+}
+
 console.log('');
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);

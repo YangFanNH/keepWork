@@ -1271,6 +1271,22 @@ const RULES = [
     title: '面板内二级弹窗提升挂载并隔离滚轮/触摸事件穿透',
     why: '弹窗嵌套在 backdrop-filter 卡片内且未隔离滚轮会导致展示不全与双滚动冲突',
   },
+  {
+    id: 'inject-session-row-actions',
+    file: 'inject.js',
+    needle: 'wbs-sess-row-del',
+    min: 3,
+    title: '会话行内提供直接导出与彻底删除按钮',
+    why: '缺少行内操作按钮时每次删单个会话都要先进入批量模式再勾选',
+  },
+  {
+    id: 'inject-shared-bar-footer',
+    file: 'inject.js',
+    needle: "'.wbs-sess-shared-bar.is-shared{order:99;",
+    min: 1,
+    title: '共享会话开启后状态条沉底弱化到角落',
+    why: '顶部大绿条长期占用首屏高度，挤压搜索框与会话列表空间',
+  },
 ];
 
 function readSource(file) {

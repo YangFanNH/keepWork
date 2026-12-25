@@ -11838,6 +11838,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return '<button class="wbs-sess-sync" type="button" data-id="' + escAttr(s.id) + '" title="同步到其他账号" aria-label="同步到其他账号">' +
           '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"/><path d="M20 7H8"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h12"/></svg></button>';
       }
+      // 行内直接操作按钮（导出 + 彻底删除）：SVG 内联自包含，兼容按函数切片执行的单测。
+      function sessRowActionsHtml(s) {
+        var sid = escAttr(s.id);
+        return '<span class="wbs-sess-row-acts">' +
+          '<button class="wbs-sess-row-act wbs-sess-row-export" type="button" data-id="' + sid + '" title="导出此会话" aria-label="导出此会话">' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></button>' +
+          '<button class="wbs-sess-row-act wbs-sess-row-del" type="button" data-id="' + sid + '" title="彻底删除此会话" aria-label="彻底删除此会话">' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
+          '</span>';
+      }
       function autoCopyButton(kind, key, uid, enabled, inherited) {
         if (sessionsState.autoCopyAll || !canEditAutoCopy(uid)) return '';
         var title = inherited ? '随空间自动同步' : (enabled ? '取消自动同步' : '切换账号时自动同步');
@@ -11900,6 +11910,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           '</span></span>' +
           (batch ? '' : sessSyncButton(s) + autoCopyButton('session', s.id, s.user_id, marked, inherited)) +
           '<span class="wbs-sess-size" title="会话大小（消息和附件）">' + sessionCopySizeText(s.totalBytes) + '</span>' +
+          (batch ? '' : sessRowActionsHtml(s)) +
           '</div>';
       };
       var html = '';
@@ -11956,8 +11967,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function updateSessionSummary(countEl) {
       if (!countEl) return;
+      var sharedOn = !!(sessionsState.sharedMode && sessionsState.sharedMode.enabled);
       countEl.innerHTML = '<span class="wbs-sess-summary-tag">共 <strong>' + sessionCopyCountText(filteredSessions().length) + '</strong> 个会话</span>' +
-        '<span class="wbs-sess-summary-tag wbs-sess-summary-auto">自动同步 <strong>' + sessionCopyCountText(activeAutoCopyCount()) + '</strong></span>' +
+        (sharedOn ? '' : '<span class="wbs-sess-summary-tag wbs-sess-summary-auto">自动同步 <strong>' + sessionCopyCountText(activeAutoCopyCount()) + '</strong></span>') +
         '<span class="wbs-sess-summary-tag wbs-sess-summary-size" title="所选账号全部会话的大小，不受时间和大小筛选影响">总大小 <strong>' + sessionCopySizeText(sessionsState.totalBytes) + '</strong></span>';
     }
     function applySharedSessionsUi() {
@@ -11974,7 +11986,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (titleEl) titleEl.textContent = enabled ? '共享会话已开启' : '共享会话模式';
       if (descEl) {
         descEl.textContent = enabled
-          ? ((info.memberUids ? info.memberUids.length : 0) + ' 个账号共用同一份会话（切号自动投影，双号手机端无感）')
+          ? ('· ' + (info.memberUids ? info.memberUids.length : 0) + ' 个账号共用同一份会话')
           : '多账号共用同一份会话（省空间、免切号同步、零分叉，双号手机端无感）';
       }
       if (btn) btn.textContent = enabled ? '切换回独立' : '开启共享会话…';
@@ -11984,6 +11996,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (divBtn && enabled) divBtn.style.display = 'none';
       var acctFilter = sessionsPane.querySelector('.wbs-sess-account-filter');
       if (acctFilter) acctFilter.style.display = enabled ? 'none' : '';
+      if (sessionsPane.dataset.built) {
+        updateSessionSummary(sessionsPane.querySelector('#wbs-sess-count'));
+      }
     }
     function loadSharedSessionsSetting() {
       return api('/api/sessions/shared/settings').then(function (info) {
@@ -12189,6 +12204,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function bindSessEvents(listEl) {
       listEl.onclick = function (e) {
         var t = e.target;
+        var delRowBtn = t.closest ? t.closest('.wbs-sess-row-del') : null;
+        if (delRowBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          var delId = String(delRowBtn.getAttribute('data-id') || '').trim();
+          if (delId) openDeleteModal([delId]);
+          return;
+        }
+        var expRowBtn = t.closest ? t.closest('.wbs-sess-row-export') : null;
+        if (expRowBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          var expId = String(expRowBtn.getAttribute('data-id') || '').trim();
+          if (expId) openSessionExportModal([expId]);
+          return;
+        }
         // [会话单条同步] 行内同步按钮：打开单条目标账号弹窗
         var syncBtn = t.closest ? t.closest('.wbs-sess-sync') : null;
         if (syncBtn) {
@@ -12904,7 +12935,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         backupState.busyDir = '';
         backupState.busyAction = '';
         renderBackups();
-        toast('删除备份失败：' + ((error && error.message) || '未知错误'), true, root);
+        var rawMsg = String((error && error.message) || '未知错误');
+        var msg = /not found|404/i.test(rawMsg)
+          ? '后台旧版守护进程尚未重启加载新接口，请完全退出并重启 keepWork（或先结束旧 daemon 后重启）'
+          : rawMsg;
+        toast('删除备份失败：' + msg, true, root);
       });
     }
 
@@ -12934,7 +12969,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }).catch(function (error) {
         backupState.clearing = false;
         renderBackups();
-        toast('清空备份失败：' + ((error && error.message) || '未知错误'), true, root);
+        var rawMsg = String((error && error.message) || '未知错误');
+        var msg = /not found|404/i.test(rawMsg)
+          ? '后台旧版守护进程尚未重启加载新接口，请完全退出并重启 keepWork（或先结束旧 daemon 后重启）'
+          : rawMsg;
+        toast('清空备份失败：' + msg, true, root);
       });
     }
 
@@ -13124,23 +13163,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       var exportBtn = sessionsPane.querySelector('#wbs-sess-export');
       if (exportBtn) exportBtn.addEventListener('click', function () {
-        var ids = selectedSessIds();
-        if (!ids.length) { toast('请先勾选要导出的会话', true, root); return; }
-        openSecureTransferModal({
-          title: '导出会话',
-          requirePassword: true,
-          confirmText: '导出',
-          hint: '导出会话会在后台完成，文件保存到下载目录。',
-          onConfirm: function (password) { return api('/api/sessions/export', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ ids: ids, password: password, background: true }),
-          }).then(function (result) {
-            sessionsState.exportReadSerial = (sessionsState.exportReadSerial || 0) + 1;
-            renderSessionExport(result.job);
-            pollSessionExport(result.job.id);
-          }); },
-        });
+        openSessionExportModal(selectedSessIds());
       });
       var importBtn = sessionsPane.querySelector('#wbs-sess-import');
       var importFile = sessionsPane.querySelector('#wbs-sess-import-file');
@@ -13376,6 +13399,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }
         });
       }
+    }
+    function openSessionExportModal(ids) {
+      if (!Array.isArray(ids) || !ids.length) { toast('请先勾选要导出的会话', true, root); return; }
+      openSecureTransferModal({
+        title: ids.length === 1 ? '导出会话' : '导出 ' + ids.length + ' 个会话',
+        requirePassword: true,
+        confirmText: '导出',
+        hint: '导出会话会在后台完成，文件保存到下载目录。',
+        onConfirm: function (password) { return api('/api/sessions/export', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ids: ids, password: password, background: true }),
+        }).then(function (result) {
+          sessionsState.exportReadSerial = (sessionsState.exportReadSerial || 0) + 1;
+          renderSessionExport(result.job);
+          pollSessionExport(result.job.id);
+        }); },
+      });
     }
     // 迁移弹窗：选目标账号
     // 复制弹窗：选目标账号（复制，非迁移——原会话保留）
@@ -22907,6 +22948,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-sync{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:26px;height:26px;margin-top:-2px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--wb-icon-tertiary,#999);cursor:pointer;padding:0;transition:background .15s,color .15s;font:inherit}',
     '.wbs-sess-sync:hover{background:var(--wb-bg-hover,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-sync:focus-visible{outline:2px solid color-mix(in srgb,var(--wb-color-text-primary,#1f1f1f) 50%,transparent);outline-offset:1px}',
+    '.wbs-sess-row-acts{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;margin-top:-2px;opacity:.45;transition:opacity .15s}',
+    '.wbs-sess-row:hover .wbs-sess-row-acts,.wbs-sess-row:focus-within .wbs-sess-row-acts{opacity:1}',
+    '.wbs-sess-row-act{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--wb-icon-tertiary,#888);cursor:pointer;transition:background .15s,color .15s,border-color .15s}',
+    '.wbs-sess-row-act:hover{background:var(--wb-bg-hover,#f0f0f0);color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-sess-row-del:hover{color:#c62828;background:color-mix(in srgb,#c62828 10%,transparent);border-color:color-mix(in srgb,#c62828 28%,transparent)}',
+    'html.cb-dark .wbs-sess-row-del:hover,html[data-theme="dark"] .wbs-sess-row-del:hover{color:#f87171;background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.32)}',
+    '.wbs-sess-row-act:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:1px}',
     '.wbs-sess-auto-switch{position:relative;display:inline-flex;align-items:center;width:24px;height:14px;flex:0 0 24px;border-radius:999px;background:var(--wb-bg-tertiary,#dedede);transition:background .15s}',
     '.wbs-sess-auto-switch span{width:10px;height:10px;margin-left:2px;border-radius:50%;background:var(--wb-bg-popover,#fff);box-shadow:0 1px 2px rgba(0,0,0,.18);transition:transform .15s}',
     '.wbs-sess-auto-switch.on{background:var(--wb-button-primary-bg,#1f1f1f)}',
@@ -23269,7 +23317,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 账号页填满面板剩余空间：少量账号时登录按钮靠底部，长列表仍在列表内滚动。
     '.wbs-body:has(>[data-pane="account"].active){max-height:none;overflow:hidden}',
     '.wbs-sess-shared-bar:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:8px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;background:var(--wb-bg-secondary,#f7f8fa);-webkit-app-region:no-drag;app-region:no-drag}',
-    '.wbs-sess-shared-bar.is-shared{border-color:color-mix(in srgb,#1f8a4c 35%,transparent);background:color-mix(in srgb,#1f8a4c 8%,var(--wb-bg-popover,#fff))}',
+    '.wbs-sess-shared-bar.is-shared{order:99;flex-shrink:0;margin:4px 0 0;padding:4px 2px 1px;border:none;border-top:1px solid color-mix(in srgb,var(--wb-border-subtle,#e5e5e5) 65%,transparent);border-radius:0;background:transparent;opacity:.6;transition:opacity .15s}',
+    '.wbs-sess-shared-bar.is-shared:hover,.wbs-sess-shared-bar.is-shared:focus-within{opacity:1}',
+    '.wbs-sess-shared-bar.is-shared .wbs-sess-shared-copy{flex-direction:row;align-items:center;gap:5px;font-size:10.5px;color:var(--wb-icon-tertiary,#999);overflow:hidden}',
+    '.wbs-sess-shared-bar.is-shared .wbs-sess-shared-copy strong{font-size:10.5px;font-weight:500;color:var(--wb-icon-secondary,#666);white-space:nowrap}',
+    '.wbs-sess-shared-bar.is-shared .wbs-sess-shared-copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-sess-shared-bar.is-shared .wbs-sess-shared-btn{height:auto;padding:2px 5px;border:none;border-radius:5px;background:transparent;color:var(--wb-icon-tertiary,#999);font-size:10.5px;text-decoration:underline;text-underline-offset:2px}',
+    '.wbs-sess-shared-bar.is-shared .wbs-sess-shared-btn:hover{background:var(--wb-bg-hover,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-shared-copy{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:11.5px;color:var(--wb-icon-secondary,#666);line-height:1.45}',
     '.wbs-sess-shared-copy strong{font-size:12.5px;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-shared-btn{flex-shrink:0;white-space:nowrap}',
