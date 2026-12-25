@@ -1041,10 +1041,10 @@ function createFabQuietMode(options) {
   var enabled = false;
   try { enabled = options.storage.getItem(options.settingKey) === '1'; } catch (_) {}
 
-  // 用未变换的尺寸计算，避免旋转/过渡中的包围盒让靠近区域来回跳动。
+  // 悬浮球已改为原生 36px 无 scale 布局：offsetWidth/Height 即未变换的视觉尺寸。
   function geometry() {
-    var width = fab.offsetWidth * 0.5;
-    var height = fab.offsetHeight * 0.5;
+    var width = fab.offsetWidth || 36;
+    var height = fab.offsetHeight || 36;
     var right = parseFloat(fab.style.right) || 22;
     var bottom = parseFloat(fab.style.bottom) || 22;
     var edge = options.rightEdge ? options.rightEdge() : win.innerWidth;
@@ -1065,11 +1065,12 @@ function createFabQuietMode(options) {
       timer = null;
       if (!alive || near || (fab.classList.contains('hidden') || fab.classList.contains('is-area-hidden')) || options.isDragging() || fab.contains(doc.activeElement)) return;
       var box = geometry();
-      // 左转后头顶朝左：头部只露 4px；停靠时 CSS 隐藏天线。
+      // 纯 translateX 平移（不含 scale）：平移距离就是视口 CSS px，让图标内侧只露约 4px。
       fab.style.setProperty('--wbs-fab-quiet-shift', (box.right + box.width / 2 + box.height / 2 - 4) + 'px');
       // A chat edge inside the window cannot rely on viewport clipping.
-      // Convert the overflow back to the robot's unscaled coordinates.
-      fab.style.setProperty('--wbs-fab-quiet-clip', Math.max(0, box.width + box.height - 8) + 'px');
+      // 无 scale 后本地坐标与视口 CSS px 1:1：右侧裁掉 (width + height) / 2 - 4，
+      // 恰好把可见右边界收在 edge 上（旧方案还要乘 0.5 把本地坐标折算成视口像素）。
+      fab.style.setProperty('--wbs-fab-quiet-clip', Math.max(0, (box.width + box.height) / 2 - 4) + 'px');
       fab.classList.add('is-quiet');
     }, IDLE_MS);
   }
@@ -1102,6 +1103,245 @@ function createFabQuietMode(options) {
       wake();
     },
     destroy: function () { alive = false; cancel(); fab.classList.remove('is-quiet'); },
+  };
+}
+
+// 悬浮球防放大常驻守护（替代旧的「72px × scale(0.5) + 一次性 revealWhenStyled」）：
+// 旧方案三个漏洞在启动/切号时都会漏出一帧大图标：
+//   1) 尺寸靠 72px 乘 scale(0.5)，transform 一旦未生效、被覆盖或正在过渡就会翻倍成 72px；
+//   2) 解锁判据 transform !== 'none' 在 none → scale(0.5) 过渡第一帧就成立（此刻缩放≈1），
+//      提前撤掉 visibility:hidden，把「从大缩到小」的过渡直接播给用户；
+//   3) 只守首次挂载，之后永久放行；切号/主题切换重建 <head> 样式表或 preserveNativePanelMount
+//      把 root 挂回新 body 时没有任何保护。
+// 新方案（换架构，不再补丁式轮询 transform）：
+//   A. 原生 36×36 布局，根本不使用 scale：就算 transform 整个丢失，视觉尺寸依然是 36×36；
+//   B. 关键几何写内联 !important，fab 的 transform 只允许 none 或纯 translateX（吸边），
+//      logo/button 额外禁掉 scale/rotate/translate 独立变换属性与 transition/animation
+//      （CSS 过渡/动画在运行期优先级高于 !important，必须从源头关掉）；
+//   C. ResizeObserver（布局后、paint 前回调）+ MutationObserver（微任务、paint 前回调）+
+//      1s 兜底间隔直接检查 logo.getBoundingClientRect() 实测包围盒：偏离 36 就在当帧先藏住、
+//      重写内联几何并强制同步重排复测，实测回到 36×36 才显示——异常尺寸走不到 paint。
+function createFabSizeGuard(options) {
+  var fab = options.fab;
+  var logo = options.logo || (fab && fab.querySelector('.wbs-fab-logo'));
+  var root = options.root || null;
+  var panel = options.panel || (root && root.querySelector('.wbs-panel'));
+  var doc = options.document;
+  var win = options.window;
+  var size = options.size || 36;
+  var tolerance = options.tolerance != null ? options.tolerance : 0.5;
+  var styleRef = options.styleNode || null;
+  var getStyleNode = options.getStyleNode || function () {
+    return doc.getElementById('wbs-style') || styleRef;
+  };
+  var alive = true;
+  var rootRevealed = !root;
+  var frameId = null;
+  var raf = options.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+  var caf = options.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
+  var attrObserver = null;
+  var headObserver = null;
+  var resizeObserver = null;
+  var observedHead = null;
+
+  function setImportant(node, prop, value) {
+    if (!node || !node.style) return;
+    // 幂等写入：值与优先级都一致就不碰 style，避免自写 style 触发 MutationObserver 空转。
+    if (node.style.getPropertyValue(prop) === value && node.style.getPropertyPriority(prop) === 'important') return;
+    node.style.setProperty(prop, value, 'important');
+  }
+
+  function clearInlineProp(node, prop) {
+    if (!node || !node.style) return;
+    if (node.style.getPropertyValue(prop) === '') return;
+    node.style.removeProperty(prop);
+  }
+
+  // root 初始隐藏只在首次挂载到样式就绪之间使用；一旦解除，后续永不再动 root 的 visibility，
+  // 避免误伤已打开的面板。悬浮球的可见性完全由 fab 自己的 visibility 控制。
+  if (root) root.style.setProperty('visibility', 'hidden', 'important');
+
+  function currentStyleNode() {
+    if (styleRef && styleRef.isConnected) return styleRef;
+    var found = null;
+    try { found = doc.getElementById('wbs-style'); } catch (_) {}
+    return found || styleRef;
+  }
+
+  function quietTransform() {
+    if (!fab || !fab.classList || !fab.classList.contains('is-quiet')) return 'none';
+    var shift = '';
+    try { shift = String(win.getComputedStyle(fab).getPropertyValue('--wbs-fab-quiet-shift') || '').trim(); } catch (_) {}
+    // 只接受纯平移距离，绝不拼 scale。
+    if (!/^-?\d+(\.\d+)?px$/.test(shift)) shift = '32px';
+    return 'translateX(' + shift + ')';
+  }
+
+  function applyCriticalStyles() {
+    if (!fab || !logo) return;
+    var boxPin = [
+      ['width', size + 'px'], ['height', size + 'px'],
+      ['min-width', size + 'px'], ['max-width', size + 'px'],
+      ['min-height', size + 'px'], ['max-height', size + 'px'],
+      ['box-sizing', 'border-box'], ['padding', '0px'], ['margin', '0px'], ['border-width', '0px'],
+    ];
+    var noExtraTransform = [
+      ['scale', 'none'], ['rotate', 'none'], ['translate', 'none'],
+    ];
+    var i;
+    setImportant(fab, 'position', 'fixed');
+    for (i = 0; i < boxPin.length; i++) setImportant(fab, boxPin[i][0], boxPin[i][1]);
+    setImportant(fab, 'transform', quietTransform());
+    for (i = 0; i < noExtraTransform.length; i++) setImportant(fab, noExtraTransform[i][0], noExtraTransform[i][1]);
+    setImportant(fab, 'animation', 'none');
+    // 只放行纯 transform（吸边平移）过渡，width/height 等几何属性永不参与过渡。
+    setImportant(fab, 'transition-property', 'transform');
+    setImportant(fab, 'touch-action', 'none');
+
+    var button = fab.querySelector ? fab.querySelector('button') : null;
+    if (button) {
+      setImportant(button, 'position', 'relative');
+      setImportant(button, 'left', '0px');
+      setImportant(button, 'top', '0px');
+      setImportant(button, 'display', 'flex');
+      for (i = 0; i < boxPin.length; i++) setImportant(button, boxPin[i][0], boxPin[i][1]);
+      setImportant(button, 'transform', 'none');
+      for (i = 0; i < noExtraTransform.length; i++) setImportant(button, noExtraTransform[i][0], noExtraTransform[i][1]);
+      setImportant(button, 'transition', 'none');
+      setImportant(button, 'animation', 'none');
+      setImportant(button, 'overflow', 'visible');
+    }
+
+    setImportant(logo, 'position', 'static');
+    setImportant(logo, 'display', 'block');
+    for (i = 0; i < boxPin.length; i++) setImportant(logo, boxPin[i][0], boxPin[i][1]);
+    setImportant(logo, 'transform', 'none');
+    for (i = 0; i < noExtraTransform.length; i++) setImportant(logo, noExtraTransform[i][0], noExtraTransform[i][1]);
+    setImportant(logo, 'transition', 'none');
+    setImportant(logo, 'animation', 'none');
+    setImportant(logo, 'object-fit', 'cover');
+    if (logo.getAttribute && logo.getAttribute('width') !== String(size)) logo.setAttribute('width', String(size));
+    if (logo.getAttribute && logo.getAttribute('height') !== String(size)) logo.setAttribute('height', String(size));
+  }
+
+  function setFabHidden(hidden) {
+    if (hidden) setImportant(fab, 'visibility', 'hidden');
+    else clearInlineProp(fab, 'visibility');
+  }
+
+  function revealRootIfReady(force) {
+    if (rootRevealed || !root) return;
+    var ready = !!force;
+    if (!ready) {
+      var styleNode = currentStyleNode();
+      var panelFixed = false;
+      if (styleNode && styleNode.isConnected && panel) {
+        try { panelFixed = win.getComputedStyle(panel).position === 'fixed'; } catch (_) {}
+      }
+      ready = !!(styleNode && styleNode.isConnected && panelFixed);
+    }
+    if (!ready) return;
+    rootRevealed = true;
+    clearInlineProp(root, 'visibility');
+  }
+
+  function measureOk() {
+    if (!fab || !logo || !fab.isConnected || !logo.isConnected) return false;
+    if (fab.classList && (fab.classList.contains('hidden') || fab.classList.contains('is-area-hidden'))) return false;
+    var cs;
+    try { cs = win.getComputedStyle(fab); } catch (_) { return false; }
+    if (!cs || cs.display === 'none' || cs.position !== 'fixed') return false;
+    // getBoundingClientRect 已包含祖先链上所有 transform/scale/rotate 的合成结果，直接代表用户看到的像素框。
+    var rect = logo.getBoundingClientRect();
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+    return Math.abs(rect.width - size) <= tolerance && Math.abs(rect.height - size) <= tolerance;
+  }
+
+  function drainSelfRecords() {
+    try { if (attrObserver) attrObserver.takeRecords(); } catch (_) {}
+    try { if (headObserver) headObserver.takeRecords(); } catch (_) {}
+  }
+
+  function check() {
+    if (!alive) return;
+    applyCriticalStyles();
+    revealRootIfReady(false);
+    setFabHidden(!measureOk());
+    drainSelfRecords();
+  }
+
+  function scheduleCheck() {
+    if (!alive || frameId !== null) return;
+    if (!raf) { check(); return; }
+    frameId = raf(function () { frameId = null; check(); });
+  }
+
+  var Observer = options.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+  var RO = options.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+
+  // 同步首检：在 build() 的同一 JS 任务内完成内联几何与初始隐藏设置，首次 paint 前就位。
+  check();
+
+  if (Observer) {
+    attrObserver = new Observer(function () { if (alive) check(); });
+    try { attrObserver.observe(fab, { attributes: true, attributeFilter: ['style', 'class'] }); } catch (_) {}
+    if (logo) { try { attrObserver.observe(logo, { attributes: true, attributeFilter: ['style', 'width', 'height'] }); } catch (_) {} }
+    drainSelfRecords();
+
+    headObserver = new Observer(function () {
+      if (!alive) return;
+      // 宿主切主题/切号若整体换掉 <head>，改盯新 head；#wbs-style 被摘下时补回文档。
+      if (doc.head && doc.head !== observedHead) {
+        observedHead = doc.head;
+        try { headObserver.disconnect(); } catch (_) {}
+        try { headObserver.observe(doc.head, { childList: true }); } catch (_) {}
+        try { if (doc.documentElement) headObserver.observe(doc.documentElement, { childList: true }); } catch (_) {}
+      }
+      var styleNode = currentStyleNode();
+      if (styleNode && !styleNode.isConnected && (doc.head || doc.documentElement)) {
+        try { (doc.head || doc.documentElement).appendChild(styleNode); } catch (_) {}
+      }
+      // 在微任务里同步修复：赶在浏览器下一次 paint 之前，不延迟到下一帧。
+      check();
+    });
+    try { if (doc.head) { observedHead = doc.head; headObserver.observe(doc.head, { childList: true }); } } catch (_) {}
+    try { if (doc.documentElement) headObserver.observe(doc.documentElement, { childList: true }); } catch (_) {}
+  }
+
+  if (RO) {
+    // ResizeObserver 在布局后、paint 前执行；这里同步改回内联尺寸并隐藏异常态，
+    // 浏览器会在同一帧渲染循环里重新布局后再 paint，异常帧不会上屏。
+    resizeObserver = new RO(function () { if (alive) check(); });
+    try { resizeObserver.observe(logo); resizeObserver.observe(fab); } catch (_) {}
+  }
+
+  var setIntervalFn = options.setInterval || (typeof setInterval === 'function' ? setInterval : null);
+  var clearIntervalFn = options.clearInterval || (typeof clearInterval === 'function' ? clearInterval : null);
+  var intervalId = setIntervalFn ? setIntervalFn(function () { if (alive) check(); }, 1000) : null;
+
+  var setTimeoutFn = options.setTimeout || (typeof setTimeout === 'function' ? setTimeout : null);
+  var clearTimeoutFn = options.clearTimeout || (typeof clearTimeout === 'function' ? clearTimeout : null);
+  var revealTimer = setTimeoutFn ? setTimeoutFn(function () {
+    if (!alive) return;
+    // 2.5s 绝对兜底只放开 root（保证面板功能可用）；fab 的 36×36 实测守护继续常驻，不放水尺寸。
+    revealRootIfReady(true);
+    check();
+  }, 2500) : null;
+
+  return {
+    check: check,
+    checkSoon: scheduleCheck,
+    destroy: function () {
+      alive = false;
+      if (attrObserver) { try { attrObserver.disconnect(); } catch (_) {} attrObserver = null; }
+      if (headObserver) { try { headObserver.disconnect(); } catch (_) {} headObserver = null; }
+      if (resizeObserver) { try { resizeObserver.disconnect(); } catch (_) {} resizeObserver = null; }
+      if (intervalId !== null && clearIntervalFn) clearIntervalFn(intervalId);
+      if (revealTimer !== null && clearTimeoutFn) clearTimeoutFn(revealTimer);
+      if (frameId !== null && caf) caf(frameId);
+      frameId = null;
+      if (root && !rootRevealed) clearInlineProp(root, 'visibility');
+    },
   };
 }
 
@@ -5179,11 +5419,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
 
     var root = el('div', 'wbs-root');
-    // 样式就绪前先不绘制（内联属性，不依赖样式表）：启动阶段宿主会重建根节点／整体替换
-    // 样式表，中间只要有一次绘制，`.wbs-fab` 就会按「样式缺失」渲染一帧——图标按固有尺寸
-    // 画、不吃 scale(0.5)、也不贴右下角，这正是用户可见的「图标闪一下」。解锁在插入后用
-    // revealWhenStyled 轮询计算样式，确认吃到面板规则（fixed + scale）才放开。
-    root.style.visibility = 'hidden';
+    // root 初始内联隐藏：在面板 CSS 就绪前，未加载样式的 .wbs-panel 默认 display:block 会整块画出。
+    // 首次就绪后由 createFabSizeGuard 解除且不再改动 root；此后悬浮球由 fab 级守护独立接管。
+    root.style.setProperty('visibility', 'hidden', 'important');
     root.setAttribute('data-wbs-profile', PROFILE_ID);
     if (CAPS.panelAppearance === 'light') root.classList.add('wbs-panel-light');
     if (!CAPS.theme) root.classList.add('wbs-no-theme');
@@ -5194,11 +5432,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '<span class="wbs-fab-health-dot" title="会话状态" style="display:none"></span>',
       '<div class="click">',
       '<button class="button up" type="button" aria-label="' + WBS_BRAND + '，点击打开面板，可拖动">',
-      // width/height 是固有尺寸兜底：图源 SVG 自身是 1024×1024，尺寸全靠 CSS 那条
-      // .wbs-fab .wbs-fab-logo{width:72px;height:72px}。启动阶段宿主重建根节点／样式表
-      // 被整体替换的那一帧，CSS 会短暂与元素失配，缺固有尺寸就会按 1024px 画一帧
-      // （用户可见的「大图标闪一下」）。属性兜底后最坏也只有 72px，再被 scale(0.5) 缩到 36px。
-      '<img class="wbs-fab-logo" src="' + WBS_LOGO + '" width="72" height="72" alt="" draggable="false">',
+      // 原生 36×36 固有尺寸（不再画 72 再靠 scale(0.5) 缩小）：属性 + 内联 !important 双兜底，
+      // 即使样式表短暂失配也不会按 SVG 固有 1024px 或旧 72px 画出一帧大图标。
+      '<img class="wbs-fab-logo" src="' + WBS_LOGO + '" width="36" height="36" alt="" draggable="false">',
       '</button>',
       '</div>',
       '</div>',
@@ -5234,37 +5470,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '</div>',
     ].join('');
     document.body.appendChild(root);
-    // 等计算样式真正生效再解除 root 的 visibility:hidden（配合上面创建时的内联隐藏）。
-    // 判据是「fab 已 fixed 且 transform 不是 none」——只有面板 CSS 整块吃到才成立；
-    // 主机若在这之后又替换样式表，MutationObserver 会把 root 挪回 body（样式仍在），
-    // 所以只需盯住首次就绪。120 帧（约 2s）与 2.5s 定时器都是绝对兜底：
-    // 样式一直不生效也必须让面板可用，不能因为一次 UI 加固把功能锁死。
-    (function revealWhenStyled() {
-      var fabNode = root.querySelector('.wbs-fab');
-      var tries = 0;
-      var revealed = false;
-      function reveal() {
-        if (revealed) return;
-        revealed = true;
-        try { root.style.visibility = ''; } catch (_) {}
-      }
-      function styled() {
-        if (!fabNode || !root.isConnected) return false;
-        try {
-          var cs = window.getComputedStyle(fabNode);
-          return cs.position === 'fixed' && cs.transform !== 'none';
-        } catch (_) { return false; }
-      }
-      function tick() {
-        if (revealed) return;
-        if (styled() || ++tries > 120) { reveal(); return; }
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
-        else setTimeout(tick, 16);
-      }
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
-      else setTimeout(tick, 16);
-      setTimeout(reveal, 2500);
-    })();
+    // 悬浮球防放大新方案（替换旧 revealWhenStyled）：原生 36px 无 scale + 内联 !important 几何 +
+    // 常驻实测包围盒守护。RO/MO 均在绘制前同步介入，root 重挂、<head> 样式表替换、宿主后到 CSS
+    // 覆盖、切号提前注入等场景全生命周期受保护；2.5s 兜底只放开 root，不放水 fab 尺寸。
+    var fabSizeGuard = createFabSizeGuard({
+      root: root,
+      fab: root.querySelector('.wbs-fab'),
+      panel: root.querySelector('.wbs-panel'),
+      styleNode: css,
+      document: document,
+      window: window,
+    });
+    registerDisposer(function () { fabSizeGuard.destroy(); });
     if (CAPS.apiTransport === 'cdp') {
       nativePanelMount = preserveNativePanelMount(document, root, MutationObserver);
       registerDisposer(nativePanelMount);
@@ -7397,8 +7614,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function applyFabPosition(fab, right, bottom) {
       if (!fab) return;
       var rect = fab.getBoundingClientRect();
-      var nextRight = clampFabRight(right, rect.width || 52);
-      var nextBottom = clampFabBottom(bottom, rect.height || 32);
+      var nextRight = clampFabRight(right, rect.width || 36);
+      var nextBottom = clampFabBottom(bottom, rect.height || 36);
       fab.style.position = 'fixed';
       fab.style.left = 'auto';
       fab.style.top = 'auto';
@@ -15942,8 +16159,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (e && e.stopPropagation) e.stopPropagation();
         var rect = fab.getBoundingClientRect();
         // 停在用户放下的位置，不再吸回右边缘。
-        var right = clampFabRight(window.innerWidth - rect.right, rect.width || 52);
-        var bottom = clampFabBottom(window.innerHeight - rect.bottom, rect.height || 32);
+        var right = clampFabRight(window.innerWidth - rect.right, rect.width || 36);
+        var bottom = clampFabBottom(window.innerHeight - rect.bottom, rect.height || 36);
         if (fabSnapTimer !== null) {
           clearTimeout(fabSnapTimer);
           fabSnapTimer = null;
@@ -21569,8 +21786,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var bottom = parseFloat(fab.style.bottom);
         if (!Number.isFinite(right)) right = 22;
         if (!Number.isFinite(bottom)) bottom = 22;
-        var fabWidth = (fab.offsetWidth || 82) * 0.5;
-        var fabHeight = (fab.offsetHeight || 64) * 0.5;
+        var fabWidth = fab.offsetWidth || 36;
+        var fabHeight = fab.offsetHeight || 36;
         var anchorRight = window.innerWidth - right;
         var anchorTop = window.innerHeight - bottom - fabHeight;
         var left = Math.max(12, Math.min(window.innerWidth - width - 12, anchorRight - width));
@@ -22694,8 +22911,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fab[data-wbs-robot-style="white"]{--wbs-robot-shell:#fff;--wbs-robot-eye:#111;--wbs-robot-rim:rgba(0,0,0,.14)}',
     '.wbs-root[data-wbs-robot-style="black"] .wbs-automation-stop{--wbs-robot-shell:#111;--wbs-robot-eye:#fff;--wbs-robot-rim:rgba(255,255,255,.14)}.wbs-root[data-wbs-robot-style="glass"] .wbs-automation-stop{--wbs-robot-shell:color-mix(in srgb,var(--wb-bg-popover,#fff) 42%,transparent);--wbs-robot-eye:var(--wb-color-text-primary,#222);--wbs-robot-rim:color-mix(in srgb,var(--wb-color-text-primary,#222) 18%,transparent)}.wbs-root[data-wbs-robot-style="white"] .wbs-automation-stop{--wbs-robot-shell:#fff;--wbs-robot-eye:#111;--wbs-robot-rim:rgba(0,0,0,.12)}',
     '.wbs-automation-stop{position:fixed;z-index:2147483647;box-sizing:border-box;min-width:94px;height:32px;padding:0 11px;border:1px solid var(--wbs-robot-rim,rgba(255,255,255,.14));border-radius:8px;background:var(--wbs-robot-shell,#111);color:var(--wbs-robot-eye,#fff);box-shadow:0 3px 10px rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;font:inherit;font-size:12px;line-height:1;letter-spacing:0;white-space:nowrap;transition:opacity .15s,box-shadow .15s}.wbs-automation-stop[hidden]{display:none}.wbs-automation-stop:hover{box-shadow:0 4px 12px rgba(0,0,0,.24);opacity:.88}.wbs-automation-stop:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:3px}.wbs-automation-stop:disabled{cursor:default;opacity:.68}.wbs-automation-stop svg{flex:0 0 auto}.wbs-automation-stop-label{display:block}.wbs-automation-stop.is-stopping svg{opacity:.7}@keyframes wbs-auto-stopping{to{transform:rotate(360deg)}}',
-    '.wbs-fab{--wbs-robot-shell:#111;--wbs-robot-eye:#fff;--wbs-robot-blur:none;--wbs-robot-rim:rgba(255,255,255,.55);position:fixed;right:22px;bottom:22px;z-index:2147483647;transform:scale(0.5);transform-origin:bottom right;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;will-change:transform;transition:transform .22s cubic-bezier(.22,1,.36,1)}',
-    '.wbs-fab-health-dot{position:absolute;top:-5px;left:-5px;width:14px;height:14px;border-radius:50%;background:#8b8f98;border:2px solid #141416;box-shadow:0 1px 3px rgba(0,0,0,.5);z-index:3}',
+    '.wbs-fab{--wbs-robot-shell:#111;--wbs-robot-eye:#fff;--wbs-robot-blur:none;--wbs-robot-rim:rgba(255,255,255,.55);position:fixed;right:22px;bottom:22px;width:36px;height:36px;z-index:2147483647;transform:none;transform-origin:bottom right;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;transition:transform .22s cubic-bezier(.22,1,.36,1)}',
+    '.wbs-fab-health-dot{position:absolute;top:-2px;left:-2px;width:8px;height:8px;box-sizing:border-box;border-radius:50%;background:#8b8f98;border:1px solid #141416;box-shadow:0 1px 2px rgba(0,0,0,.5);z-index:3}',
     '.wbs-fab-health-dot.running{background:#4da3ff}.wbs-fab-health-dot.blocked{background:#ffb03a}.wbs-fab-health-dot.error{background:#ef6262}.wbs-fab-health-dot.suspected{background:#f08a3c}.wbs-fab-health-dot.stopped{background:#9ca3af}',
     '.wbs-health-status{display:none;align-items:center;min-height:18px;padding:2px 7px;border-radius:999px;font-size:10px;line-height:14px;white-space:nowrap;color:var(--wb-color-text-secondary,#666);background:var(--wb-bg-tertiary,#f2f2f2)}',
     '.wbs-host-compat{display:none;align-items:center;gap:4px;max-width:126px;min-height:18px;padding:2px 7px;border-radius:999px;border:1px solid rgba(245,158,11,.55);background:rgba(255,176,32,.16);color:var(--wb-color-text-primary,#1f1f1f);font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;font-family:inherit}',
@@ -22711,7 +22928,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '@keyframes wbs-sleep-pulse{0%,100%{box-shadow:0 0 5px 1px rgba(46,229,157,.6)}50%{box-shadow:0 0 13px 4px rgba(46,229,157,.95)}}',
     '@keyframes wbs-sleep-pulse-amber{0%,100%{box-shadow:0 0 5px 1px rgba(255,176,58,.6)}50%{box-shadow:0 0 13px 4px rgba(255,176,58,.95)}}',
     '.wbs-fab.hidden,.wbs-fab.is-area-hidden{display:none}',
-    '.wbs-fab .click{position:relative;transition:transform .22s cubic-bezier(.22,1,.36,1)}',
+    '.wbs-fab .click{position:relative;width:36px;height:36px;transform:none;transition:none}',
     '.wbs-fab .click > span:not(.wbs-fab-antenna){display:none}',
     '.wbs-fab .button.shadow{display:none}',
     '.wbs-fab .button{position:relative;left:0;top:0;transform:none;cursor:pointer;border:0;background:var(--wbs-robot-shell);box-shadow:inset 0 2px 0 var(--wbs-robot-rim),0 8px 10px rgba(0,0,0,.12);backdrop-filter:var(--wbs-robot-blur);-webkit-backdrop-filter:var(--wbs-robot-blur);border-radius:22px;display:flex;align-items:center;justify-content:center;width:82px;height:64px;box-sizing:content-box;padding:0;margin:0;outline:none;transition:box-shadow .2s}',
@@ -22736,11 +22953,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fab .speak{position:relative;z-index:2;font-size:15px}',
     '.wbs-fab .wrap{display:flex;align-items:center;justify-content:center;gap:14px;height:18px}',
     '.wbs-fab .eye{display:block;width:12px;height:18px;border-radius:6px;background:var(--wbs-robot-eye);scale:1;animation:wbs-robot-blink 7s infinite;transition:scale .18s ease}',
-    /* 悬浮球改为品牌图标：旧机器人 CSS 保留为增量注入兼容，但不再参与渲染。 */
-    '.wbs-fab .button{background:transparent;box-shadow:none;border-radius:18px;overflow:visible;backdrop-filter:none;-webkit-backdrop-filter:none}',
+    /* 悬浮球改为品牌图标：旧机器人 CSS 保留为增量注入兼容，但不再参与渲染。
+       原生 36×36 1:1 渲染（border-radius/阴影直接按原 0.5 缩放后的视觉值写），彻底去掉 scale(0.5)。 */
+    '.wbs-fab .button{background:transparent;box-shadow:none;border-radius:10px;overflow:visible;backdrop-filter:none;-webkit-backdrop-filter:none;width:36px;height:36px;min-width:36px;max-width:36px;min-height:36px;max-height:36px;padding:0;margin:0;border:0;box-sizing:border-box;transform:none;transition:none}',
     '.wbs-fab .button:before,.wbs-fab .button:after{display:none!important}',
     '.wbs-fab .wbs-fab-antenna{display:none!important}',
-    '.wbs-fab .wbs-fab-logo{display:block;width:72px;height:72px;border-radius:17px;object-fit:cover;box-shadow:0 10px 22px rgba(18,38,86,.28);pointer-events:none;user-select:none;-webkit-user-drag:none}',
+    '.wbs-fab .wbs-fab-logo{display:block;width:36px;height:36px;min-width:36px;max-width:36px;min-height:36px;max-height:36px;box-sizing:border-box;border-radius:8.5px;object-fit:cover;box-shadow:0 5px 11px rgba(18,38,86,.28);transform:none;transition:none;pointer-events:none;user-select:none;-webkit-user-drag:none}',
     '.wbs-fab .wbs-fab-antenna-dot{left:auto;right:0;top:-2px;transform:none;width:14px;height:14px;background:#c7cbd4;border:2px solid var(--wb-bg-primary,#fff);box-shadow:0 1px 4px rgba(0,0,0,.18)}',
     '.wbs-fab .eye,.wbs-fab .speak{display:none!important}',
     '@keyframes wbs-robot-blink{0%,43%,47%,100%{transform:scaleY(1)}45%{transform:scaleY(.15)}}',
@@ -22751,9 +22969,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
 
 
-    '.wbs-fab:hover{transform:scale(0.5)}.wbs-fab:hover .eye{scale:1.18}',
-    '.wbs-fab:active{transform:scale(0.5) translate(2px,2px)}',
-    '.wbs-fab.is-quiet{transform:translateX(var(--wbs-fab-quiet-shift,59px)) scale(0.5);clip-path:inset(-100px var(--wbs-fab-quiet-clip,0px) -100px -100px)}',
+    '.wbs-fab:hover{transform:none}',
+    '.wbs-fab:active{transform:none}',
+    '.wbs-fab.is-quiet{transform:translateX(var(--wbs-fab-quiet-shift,32px));clip-path:inset(-100px var(--wbs-fab-quiet-clip,0px) -100px -100px)}',
     '.wbs-fab.is-quiet .click{transform:none}',
     '.wbs-fab.is-quiet .wbs-fab-health-dot{visibility:hidden}',
     '.wbs-fab.is-quiet .wbs-fab-antenna,.wbs-fab.is-quiet .wbs-fab-antenna-dot{visibility:hidden}',

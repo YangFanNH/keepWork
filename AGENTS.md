@@ -18,14 +18,14 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 162 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
-   `node tools/run-tests.js`（38 套回归）。
+   `node tools/verify-sources.js`（当前 175 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（40 套回归）。
 
 ## 常用命令
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
-npm test           # 35 套回归（秒级）
+npm test           # 40 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 pull-and-build.bat # 拉取 main + npm run ci + 打包 workbuddy-cn 便携包（不推送）
@@ -91,7 +91,7 @@ zip —— 改完代码重编这一份、重启即可。
 
 **本地改动做完后的收尾（照做，不要让用户去跑安装程序）：**
 
-1. `npm run ci` —— 源码不变量与 35 套回归必须全过（项数以 `node tools/verify-sources.js` 实际输出为准）
+1. `npm run ci` —— 源码不变量与 40 套回归必须全过（项数以 `node tools/verify-sources.js` 实际输出为准）
 2. 改动关键/量大时**先问用户是否升版本**；同意后 `node tools/bump-version.js x.y.z`，
    并手工补 `CHANGELOG.md` 条目（bump 只写「（待补充…）」占位符）
 3. `pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe`
@@ -119,6 +119,7 @@ zip —— 改完代码重编这一份、重启即可。
 | 共享单份会话（WorkBuddy 专用） | `scripts/shared-sessions.js` + `daemon.js`（`/api/sessions/shared/*`）+ `inject.js` | **单份物理文件 + 按账号固定 `idA ↔ idB` 映射 + 切号 O(1) 原子改名**（`.jsonl` 字节零修改，仅重写小 JSON sidecar 的 ID 字段），解决云端 `edge-sync` 锁死创建者 `session_id` 导致另一账号手机端 403 的问题；开启前自动热备份并归档冗余副本（真分叉双留、排除企业号）；写出 `~/.workbuddy/.keepwork-shared-aliases.json` 供 ShareContext 识别等价 ID；配 WAL 日志 `shared-sessions-journal.json` 支持崩溃自愈。改完跑 `test-shared-sessions` |
 | 宿主启动 / 重启 | `win-launcher.js` + `windows-native/main.go` + `windows-process-boundary.js` | **5.13+ 真实进程是 `versions/<ver>/WorkBuddy-app.exe`，`WorkBuddy.exe` 只是 stub**；两边必须都按安装根识别，改完跑 `test-versioned-workbuddy-process`。**启动器请求 `--stop-lifecycle` 必须带 `--caller-pid`**：helper 会结束安装目录里的 `keepWork.exe`，那是启动器的父进程，父进程一死 stdout 管道就 EPIPE（改完跑 `test-native-startup-recovery`） |
 | 品牌图标 | `tools/make-ico.js` | 唯一真源；`node tools/make-ico.js --all` 生成 ICO/ICNS/前景 PNG。关于页与悬浮球都走 `WBS_LOGO`，**别再硬编码 base64 / CSS 机器人** |
+| 悬浮球尺寸防放大 | `scripts/inject.js`（`createFabSizeGuard` / `createFabQuietMode` / `.wbs-fab` CSS） | **原生 36×36 1:1 布局，禁止改回 `72px + scale(0.5)`**（transform 丢失/过渡中会翻倍）；关键几何全部写内联 `!important`，`fab` 的 `transform` 只允许 `none` 或纯 `translateX`（吸边），logo/button 额外禁 `scale/rotate/translate` 与 `transition/animation`；守护在 ResizeObserver/MutationObserver 绘制前回调里核对 `logo.getBoundingClientRect()`（容差 0.5px），偏离先藏再修、实测回 36×36 才显示；root 初始隐藏只在首次样式就绪后解除一次，之后只动 fab 的 `visibility` 以免误伤已开面板；2.5s 兜底只放开 root 不放水 fab 尺寸；内联样式幂等写入防自触发死循环。改完跑 `test-fab-size-guard`，现场记录见 `docs/悬浮球防放大重构-20261225.md` |
 | 右侧对话栏 | `inject.js` 的 `fallbackVisible` + `restartFallbackClock` | **没有开关**：默认先隐藏，4.5s 宽限期确认原生栏不出现才补位；原生一挂载 MutationObserver 立即收起；keepWork 栏用品牌蓝区分；改完跑 `test-native-history-nav` |
 | HTTP API | `scripts/daemon.js` 里的 `req.url` 分发 | API 契约在 `inject.js` 与 `tools/test-*.js` 里都有断言 |
 | 会话内容同步 | `session-sync.js` + `session-sync-cache.js` | 指纹比较的语义见 `test-artifact-index-semantics` |

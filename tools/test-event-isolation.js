@@ -56,9 +56,9 @@ console.log('场景 2：悬浮球不吸附边缘');
     && /停在用户放下的位置，不再吸回右边缘/.test(inject));
   check('结束时不再强制使用锚点 right',
     !/applyFabPosition\(fab, fabAnchorOffsets\(\)\.right, bottom\)/.test(inject));
-  check('结束时同时夹紧 right 与 bottom',
-    /var right = clampFabRight\(window\.innerWidth - rect\.right, rect\.width \|\| 52\)/.test(inject)
-    && /var bottom = clampFabBottom\(window\.innerHeight - rect\.bottom, rect\.height \|\| 32\)/.test(inject));
+  check('结束时同时夹紧 right 与 bottom（兜底尺寸随 36×36 原生布局）',
+    /var right = clampFabRight\(window\.innerWidth - rect\.right, rect\.width \|\| 36\)/.test(inject)
+    && /var bottom = clampFabBottom\(window\.innerHeight - rect\.bottom, rect\.height \|\| 36\)/.test(inject));
   check('结束时写入双坐标', /writeFabPosition\(right, bottom\)/.test(inject));
   check('不再添加吸附动画类', !/fab\.classList\.add\('is-snapping'\)/.test(inject));
   check('拖拽态被清理（防止 pointer-events 残留）', /fab\.classList\.remove\('is-dragging', 'is-snapping'\)/.test(inject));
