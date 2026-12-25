@@ -18,8 +18,8 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 146 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
-   `node tools/run-tests.js`（36 套回归）。
+   `node tools/verify-sources.js`（当前 162 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（38 套回归）。
 
 ## 常用命令
 
@@ -124,6 +124,7 @@ zip —— 改完代码重编这一份、重启即可。
 | 会话内容同步 | `session-sync.js` + `session-sync-cache.js` | 指纹比较的语义见 `test-artifact-index-semantics` |
 | 分组 | `session-space-sync.js` | 三向合并，缺 base 时的规则要守住 |
 | 删除/归档/未读 | `session-lifecycle-sync.js` + `session-delete-backup.js` + `daemon.js` | 真删除前必须备份（跨账号生命周期同步）；`deleteSessionFiles` 已覆盖 WorkBuddy 5.13.x 全部 12 类按会话 ID 落盘路径（含 `*.meta.json`、`plans`、`changes-detail`、`changes-index`、`user-display`、`assistant-display`、`space-history/conversations`、`file-tree-manifests`），并同步清理 `session_usage` / `session_turn_interruptions` / `session_model_switch_events` 与 `edge-sync-mapping-v4.db`；删除备份支持 30 天自动清理及 `POST /api/sessions/delete-backups/delete` 主动单条删除/清空全部（`removeDeleteBackup` / `clearDeleteBackups`，含防越界与防符号链接校验） |
+| 冗余/无标题会话清理 | `session-cleanup.js` + `daemon.js`（`GET /api/sessions/cleanup/scan`）+ `inject.js` | 常驻工具栏按钮 `#wbs-sess-cleanup` 与弹窗 `#wbs-cleanup-modal`（独立提升挂载至 `.wbs-panel` 并绑定滚轮隔离）；纯检测四分类（无标题空会话含 `wbHomeTaskPrewarm` 预热空壳 / 有标题空内容 / SHA-256 完全重复副本 / 含内容无标题待核对），保护运行中、未知体积、刚新建与真分叉；复用 `POST /api/sessions/delete` 两阶段 `previewToken` 并在删除后调用 `refreshWorkBuddySessionList` 刷新宿主栏；纯 0 B 空壳秒清，含内容/重复项二次确认。改完跑 `test-session-cleanup` |
 | 分叉 | `session-divergence.js` + `daemon.js` 的抑制表 | 处理完必须落抑制，否则「处理完还显示冲突」 |
 | 额度/积分 | `credit-*.js` + `credit-usage-store.js` | 账本按天全量结算，别改成增量叠加 |
 | 生成速率（TPS） | `inject.js` 的 `pollTokenRate` + `.wbs-token-rate` | 唯一数据源是 `messageStore` 里 assistant 消息的 `usage.outputTokens` 与 `content` 字数；**`outputTokens` 只在分段边界跳变（5~10s），做瞬时值必须用字符增量**，别改成直接差分；均速分母用 `extra.executorStartedAt`；字/token 系数由已完成消息自动校准；改完跑 `test-token-rate`，实测探针 `tools/probe-token-fields.js` |

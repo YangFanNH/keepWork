@@ -38,6 +38,7 @@ const { planSpaceMerge, registerCreatedSpace, createSpaceMergeStore, normalizeSp
 const { planLifecycleMerge, normalizeLifecycle, createLifecycleStore } = require('./session-lifecycle-sync');
 const { planTaskFlagAlign, createSessionAttrStore } = require('./session-attr-sync');
 const { createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups, removeDeleteBackup, clearDeleteBackups } = require('./session-delete-backup');
+const { classifyRedundantSessions, hashSessionTranscript } = require('./session-cleanup.js');
 const {createCodeBuddyFiles} = require('./codebuddy-files.js');
 const { createAccountCreditCache } = require('./account-credit-cache.js');
 const { spawn, spawnSync, execFile } = require('child_process');
@@ -112,6 +113,7 @@ const {
   wdCompatAuthToken, // [wd-compat] 仅返回可直接发送的明文 token
   normalizeAccountImportJson, // [wd-compat] 明文/信封账号导入归一化
   backupPath,
+  metaFile,
   updateMeta,
   canonicalWorkspace,
   getAutoCopyRules,
@@ -14163,6 +14165,90 @@ function handleApi(req, res) {
       })
       .catch((e) => json(res, 500, { ok: false, error: e.message }));
   }
+  // 冗余与无标题会话检测：GET /api/sessions/cleanup/scan?uid=<账号uid>（只读扫描，不修改任何数据）
+  if (req.method === 'GET' && p === '/api/sessions/cleanup/scan') {
+    normalizeAutoCopyLineages(DATA_DIR);
+    const sharedCfg = PROFILE.kind === 'workbuddy' ? sharedSessions.readSharedSessionSettings(DATA_DIR) : null;
+    const sharedActive = !!(sharedCfg && sharedCfg.mode === 'shared');
+    const uidParam = url.searchParams.get('uid');
+    const uid = sharedActive
+      ? (sharedCfg.activeUid || String((currentAccount() || {}).uid || '').trim())
+      : (uidParam === null ? (((currentAccount() || {}).uid || '').trim()) : uidParam.trim());
+    const clauses = ["deleted_at IS NULL", "COALESCE(is_background_automation, 0) = 0"];
+    const params = [];
+    if (uid) { clauses.push('user_id = ?'); params.push(uid); }
+    const whereSql = clauses.join(' AND ');
+    return sqliteQuery("SELECT id, cwd, user_id, title, custom_title, status, created_at, updated_at, last_activity_at, is_playground, project_id FROM sessions WHERE " + whereSql + " ORDER BY COALESCE(last_activity_at, updated_at, created_at) DESC, created_at DESC;", params)
+      .then(async (rows) => {
+        const rulesByUid = {};
+        rows.forEach((row) => {
+          const owner = String(row.user_id || '').trim();
+          if (!owner || rulesByUid[owner]) return;
+          const rules = getAutoCopyRules(DATA_DIR, owner);
+          rulesByUid[owner] = { lineages: rules.allLineages, branches: new Set(rules.branchSessionIds || []) };
+        });
+        const lineagesByUid = {}, branchesByUid = {};
+        Object.keys(rulesByUid).forEach((owner) => {
+          lineagesByUid[owner] = rulesByUid[owner].lineages;
+          branchesByUid[owner] = rulesByUid[owner].branches;
+        });
+        // 与 GET /api/sessions 保持同一可见集合，避免弹窗里出现主列表不可见的隐藏项。
+        let allSessions = dedupeAutoCopySessionRows(rows, lineagesByUid, branchesByUid).map((row) => Object.assign({}, row));
+        // 仅 WorkBuddy 表含 session_settings 列；独立查询失败时静默降级，保证跨客户端兼容。
+        if (PROFILE.kind === 'workbuddy' && allSessions.length) {
+          const settingsRows = await sqliteQuery("SELECT id, session_settings FROM sessions WHERE " + whereSql + ";", params).catch(() => []);
+          if (Array.isArray(settingsRows) && settingsRows.length) {
+            const settingsById = new Map(settingsRows.map((item) => [String(item.id), item.session_settings]));
+            allSessions = allSessions.map((row) => (
+              settingsById.has(String(row.id))
+                ? Object.assign({}, row, { session_settings: settingsById.get(String(row.id)) })
+                : row
+            ));
+          }
+        }
+        // 从 meta.json 提取活跃 lineage 重复组成员（排除 superseded），供精确重复检测使用。
+        const lineageGroups = [];
+        try {
+          const metaRaw = JSON.parse(fs.readFileSync(metaFile(DATA_DIR), 'utf8'));
+          const autoSessions = (metaRaw && metaRaw.autoCopy && metaRaw.autoCopy.sessions) || {};
+          for (const [lineageId, entry] of Object.entries(autoSessions)) {
+            const byUid = new Map();
+            for (const mem of (entry && Array.isArray(entry.members) ? entry.members : [])) {
+              if (!mem || mem.superseded === true) continue;
+              const memUid = String(mem.uid || '').trim();
+              const memId = String(mem.id || '').trim();
+              if (!memUid || !memId) continue;
+              if (!byUid.has(memUid)) byUid.set(memUid, []);
+              byUid.get(memUid).push(memId);
+            }
+            for (const [memUid, memberIds] of byUid.entries()) {
+              if (memberIds.length >= 2) lineageGroups.push({ lineageId, uid: memUid, memberIds });
+            }
+          }
+        } catch (_) { /* 读取元信息失败时安全降级，仅按字节与哈希检测 */ }
+        const sizes = await sessionSync.readSessionSizes(PROFILE.dataRoot, allSessions.map((row) => String(row.id)));
+        const scanResult = classifyRedundantSessions({
+          rows: allSessions,
+          sizes,
+          hasTranscript: PROFILE.kind === 'workbuddy'
+            ? (id) => sessionSync.hasSessionTranscript(PROFILE.dataRoot, id)
+            : (id) => {
+              const bytes = sizes.get(id);
+              return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0;
+            },
+          readTranscriptHash: PROFILE.kind === 'workbuddy'
+            ? (id) => hashSessionTranscript(PROFILE.dataRoot, id)
+            : null,
+          lineageGroups,
+        });
+        return json(res, 200, Object.assign({
+          ok: true,
+          uid,
+          sharedMode: { enabled: sharedActive },
+        }, scanResult));
+      })
+      .catch((e) => json(res, 500, { ok: false, error: e.message }));
+  }
   // Lightweight sidebar index: no session payload or filesystem size scans.
   if (req.method === 'GET' && p === '/api/sidebar-groups/maps') {
     if (PROFILE.kind !== 'workbuddy') return json(res, 400, { ok: false, error: '当前客户端不支持侧边栏分组' });
@@ -14942,6 +15028,13 @@ function handleApi(req, res) {
         if (!codeBuddyFiles) deleteEdgeSyncMappings(wbHome, edgeIds);
         if (sharedActive) {
           sharedSessions.removeDeletedSessions(DATA_DIR, PROFILE.dataRoot, matchedIds);
+        }
+        if (PROFILE.kind === 'workbuddy') {
+          const currentUid = String((currentAccount() || {}).uid || '').trim();
+          const affectedCurrent = currentUid && matchedRows.some((row) => String(row.user_id || '').trim() === currentUid);
+          if (affectedCurrent) {
+            await refreshWorkBuddySessionList(currentUid, 'sessions-delete').catch(() => false);
+          }
         }
         log(`[sessions-delete] 已真实删除 ${matchedIds.length} 个会话（DB + ${filesRemoved} 项文件，级联副本 ${cascaded}）`);
         return json(res, 200, { ok: true, deleted: matchedIds.length, requested: ids.length, cascaded, filesRemoved, rulesRemoved });

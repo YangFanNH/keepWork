@@ -2760,6 +2760,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '删除后会直接修改官方 models.json，已备份到「备选模型」的配置不会受影响。': 'Deleting directly modifies the official models.json; configs backed up under “Backup models” remain unaffected.',
     '当前模型已删除': 'Current model deleted', '删除模型备份？': 'Delete model backup?',
     '删除后无法恢复，但不会影响官方 models.json。': 'Cannot be restored after deletion, but the official models.json is unaffected.',
+    '清理冗余': 'Clean up', '检测并清理冗余会话': 'Detect & clean redundant sessions', '一键清除所选': 'Clear selected',
+    '无标题空会话': 'Untitled empty sessions', '空内容会话': 'Empty titled sessions', '完全重复副本': 'Exact duplicates',
+    '无标题（含内容，请核对）': 'Untitled (has content, review)', '仅选建议项': 'Recommended', '重新检测': 'Rescan',
+    '没有发现无标题或冗余会话': 'No untitled or redundant sessions found', '预热空壳': 'Prewarm shell',
+    '刚刚新建': 'Just created', '无标题 · 0 B': 'Untitled · 0 B', '无消息文件 · 0 B': 'No transcript · 0 B',
+    '内容完全重复': 'Exact duplicate', '含内容 · 请核对': 'Has content · Review',
     '删除模型备份失败：': 'Failed to delete model backup:', '头像预览': 'Avatar preview', '自定义头像': 'Custom avatar', '自定义': 'Custom', '无效的头像图片': 'Invalid avatar image', '添加头像': 'Add avatar', '删除头像': 'Delete avatar', '头像图片读取失败': 'Could not read avatar image', '头像保存失败，请清理存储空间后重试': 'Could not save avatar; free storage space and retry', '点击恢复官方头像': 'Click to restore the official avatar',
     '未找到该账号已记录的登录文件名，拒绝猜测写入目标': 'No recorded login filename for this account; refusing to guess a write target',
     '「': '“', '」': '”',
@@ -11471,6 +11477,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-batch">批量操作</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-import" title="从加密文件导入会话">' + IMPORT_ICON + '<span>导入</span></button>' +
         '<button class="wbs-sess-bbtn wbs-sess-trash" type="button" id="wbs-sess-backups" title="已删除会话的备份，30 天内可恢复">' + TRASH_SVG + '<span>删除备份</span><b id="wbs-sess-backups-count">0</b></button>' +
+        '<button class="wbs-sess-bbtn wbs-sess-cleanup is-empty" type="button" id="wbs-sess-cleanup" title="检测并一键清除无标题、空内容或完全重复的冗余会话"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M19 16l.8 2 .2.2 2 .8-2 .8-.2.2-.8 2-.8-2-.2-.2-2-.8 2-.8.2-.2.8-2z"/></svg><span>清理冗余</span><b id="wbs-sess-cleanup-count">0</b></button>' +
         '<button class="wbs-sess-bbtn wbs-sess-diverged" type="button" id="wbs-sess-diverged" style="display:none" title="两个账号对同一会话各自继续过，需要选择保留方式">' + '<span>分叉待处理</span><b id="wbs-sess-diverged-count">0</b></button>' +
         '<span class="wbs-sess-count" id="wbs-sess-count"></span>' +
         '<div class="wbs-sess-batchbar" id="wbs-sess-batchbar" style="display:none">' +
@@ -11518,6 +11525,28 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-actions wbs-bk-foot">' +
         '<button type="button" class="wbs-modal-btn wbs-modal-danger-ghost" id="wbs-bk-clear-all" hidden>清空全部备份</button>' +
         '<button type="button" class="wbs-modal-btn" id="wbs-bk-close">关闭</button>' +
+        '</div>' +
+        '</div></div>' +
+        '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-cleanup-modal" style="display:none">' +
+        '<div class="wbs-modal wbs-cleanup-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-cleanup-title">' +
+        '<div class="wbs-modal-title" id="wbs-cleanup-title">检测并清理冗余会话</div>' +
+        '<div class="wbs-cleanup-hint">自动排除正在运行的会话；默认勾选已确认的空壳与完全重复项，含内容的无标题会话默认不勾选，请按需核对。清除将彻底删除本地记录与文件，无法撤销。</div>' +
+        '<div class="wbs-cleanup-toolbar">' +
+        '<div class="wbs-cleanup-toolbar-acts">' +
+        '<button type="button" class="wbs-sess-bbtn" id="wbs-cleanup-sel-rec">仅选建议项</button>' +
+        '<button type="button" class="wbs-sess-bbtn" id="wbs-cleanup-sel-all">全选</button>' +
+        '<button type="button" class="wbs-sess-bbtn" id="wbs-cleanup-sel-none">取消全选</button>' +
+        '<button type="button" class="wbs-sess-bbtn" id="wbs-cleanup-rescan">重新检测</button>' +
+        '</div>' +
+        '<span class="wbs-cleanup-summary" id="wbs-cleanup-summary"></span>' +
+        '</div>' +
+        '<div class="wbs-modal-body wbs-cleanup-body" id="wbs-cleanup-body"></div>' +
+        '<div class="wbs-modal-actions wbs-cleanup-foot">' +
+        '<span class="wbs-cleanup-foot-note" id="wbs-cleanup-foot-note"></span>' +
+        '<div class="wbs-cleanup-foot-btns">' +
+        '<button type="button" class="wbs-modal-btn" id="wbs-cleanup-close">关闭</button>' +
+        '<button type="button" class="wbs-modal-btn wbs-modal-danger" id="wbs-cleanup-apply" disabled>一键清除所选 (0)</button>' +
+        '</div>' +
         '</div>' +
         '</div></div>' +
         '<div class="wbs-sess-alert" id="wbs-sess-alert" hidden>' +
@@ -11722,6 +11751,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           setSessBatchBar(false);
         }
         updateSessCount();
+        if (typeof refreshCleanupBadge === 'function') refreshCleanupBadge();
       }).catch(function (e) {
         if (!silent && alive && serial === sessionsState.readSerial) {
           listEl.innerHTML = '<div class="wbs-empty">会话加载失败: ' + esc(e.message || e) + '</div>';
@@ -12392,7 +12422,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 批量模式保留顶部筛选和工具栏，禁用控件并在下方显示批量操作。
     function setSessBatchBar(on) {
       var bar = sessionsPane.querySelector('#wbs-sess-batchbar');
-      sessionsPane.querySelectorAll('.wbs-sess-filters button,.wbs-sess-filters select,#wbs-sess-batch,#wbs-sess-import').forEach(function (control) {
+      sessionsPane.querySelectorAll('.wbs-sess-filters button,.wbs-sess-filters select,#wbs-sess-batch,#wbs-sess-import,#wbs-sess-cleanup').forEach(function (control) {
         control.disabled = !!on;
       });
       updateAutoCopyAllButton();
@@ -12977,6 +13007,247 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
 
+    // ===== 无标题与冗余会话检测及一键清除 =====
+    // 扫描接口：GET /api/sessions/cleanup/scan；删除复用 POST /api/sessions/delete（两阶段 previewToken）。
+    var cleanupState = { items: [], scanned: 0, selected: {}, loading: false, deleting: false, error: '', sharedEnabled: false };
+    var CLEANUP_CATEGORY_ORDER = ['empty-untitled', 'empty-titled', 'duplicate', 'untitled-content'];
+    var CLEANUP_CATEGORY_META = {
+      'empty-untitled': { title: '无标题空会话', desc: '无标题且无消息内容（0 B，含首页预热空壳）' },
+      'empty-titled': { title: '空内容会话', desc: '有标题但消息文件缺失（0 B）' },
+      'duplicate': { title: '完全重复副本', desc: '同账号同空间内容完全一致，已自动保留最新的一份' },
+      'untitled-content': { title: '无标题（含内容，请核对）', desc: '有消息或附件但未生成标题，默认不勾选' },
+    };
+
+    function cleanupScanUrl() {
+      var url = '/api/sessions/cleanup/scan';
+      if (sessionsState.uid !== undefined) url += '?uid=' + encodeURIComponent(sessionsState.uid);
+      return url;
+    }
+
+    function cleanupBadgeUpdate(recommendedCount, totalCount) {
+      var button = sessionsPane && sessionsPane.querySelector('#wbs-sess-cleanup');
+      var count = sessionsPane && sessionsPane.querySelector('#wbs-sess-cleanup-count');
+      var rec = Math.max(0, Number(recommendedCount) || 0);
+      var total = Math.max(0, Number(totalCount) || 0);
+      if (count) count.textContent = String(rec);
+      if (button) {
+        button.classList.toggle('is-empty', rec === 0);
+        if (total > rec) {
+          button.setAttribute('title', '检测到 ' + rec + ' 个可清理冗余会话，另有 ' + (total - rec) + ' 个待核对项（含内容无标题或刚新建）');
+        } else if (rec > 0) {
+          button.setAttribute('title', '检测到 ' + rec + ' 个无标题或冗余会话，点击查看并一键清除');
+        } else {
+          button.setAttribute('title', '检测并一键清除无标题、空内容或完全重复的冗余会话');
+        }
+      }
+    }
+
+    function refreshCleanupBadge() {
+      if (!sessionsPane || !sessionsPane.dataset.built) return Promise.resolve(null);
+      return api(cleanupScanUrl()).then(function (result) {
+        var rec = Number(result && result.recommendedCount) || 0;
+        var total = Array.isArray(result && result.items) ? result.items.length : 0;
+        cleanupBadgeUpdate(rec, total);
+        return result;
+      }).catch(function () { return null; });
+    }
+
+    function cleanupPickedItems() {
+      return cleanupState.items.filter(function (item) { return !!cleanupState.selected[item.id]; });
+    }
+
+    function cleanupTagClass(item) {
+      if (item.category === 'duplicate') return 'is-dup';
+      if (item.category === 'untitled-content' || item.reasonCode === 'recent-empty' || item.reasonCode === 'recent-empty-titled') return 'is-warn';
+      return 'is-safe';
+    }
+
+    function cleanupErrorText(error) {
+      var rawMsg = String((error && error.message) || '未知错误');
+      return /not found|404/i.test(rawMsg)
+        ? '后台旧版守护进程尚未重启加载新接口，请完全退出并重启 keepWork（或先结束旧 daemon 后重启）'
+        : rawMsg;
+    }
+
+    function renderCleanupModal() {
+      var body = sessOverlayEl('#wbs-cleanup-body');
+      var summary = sessOverlayEl('#wbs-cleanup-summary');
+      var footNote = sessOverlayEl('#wbs-cleanup-foot-note');
+      var applyBtn = sessOverlayEl('#wbs-cleanup-apply');
+      var selRecBtn = sessOverlayEl('#wbs-cleanup-sel-rec');
+      var selAllBtn = sessOverlayEl('#wbs-cleanup-sel-all');
+      var selNoneBtn = sessOverlayEl('#wbs-cleanup-sel-none');
+      var rescanBtn = sessOverlayEl('#wbs-cleanup-rescan');
+      var closeBtn = sessOverlayEl('#wbs-cleanup-close');
+      if (!body) return;
+      var items = cleanupState.items;
+      var picked = cleanupPickedItems();
+      var pickedBytes = picked.reduce(function (sum, item) { return sum + (Number(item.totalBytes) || 0); }, 0);
+      var anyBusy = !!(cleanupState.loading || cleanupState.deleting);
+      if (selRecBtn) selRecBtn.disabled = anyBusy || !items.length;
+      if (selAllBtn) selAllBtn.disabled = anyBusy || !items.length;
+      if (selNoneBtn) selNoneBtn.disabled = anyBusy || !picked.length;
+      if (rescanBtn) rescanBtn.disabled = anyBusy;
+      if (closeBtn) closeBtn.disabled = !!cleanupState.deleting;
+      if (applyBtn) {
+        applyBtn.disabled = anyBusy || !picked.length;
+        applyBtn.textContent = cleanupState.deleting
+          ? '正在清除…'
+          : ('一键清除所选 (' + picked.length + ')');
+      }
+      if (summary) {
+        summary.textContent = cleanupState.loading
+          ? '扫描中…'
+          : (items.length
+            ? ('已检测 ' + cleanupState.scanned + ' 个会话 · 发现 ' + items.length + ' 项')
+            : ('已检测 ' + cleanupState.scanned + ' 个会话'));
+      }
+      if (footNote) {
+        footNote.textContent = picked.length
+          ? ('已选 ' + picked.length + ' 项 · 预计释放 ' + sessionCopySizeText(pickedBytes))
+          : '未勾选任何会话';
+      }
+      if (cleanupState.loading) {
+        body.innerHTML = '<div class="wbs-cleanup-empty"><strong>正在扫描会话…</strong><span>检查标题、消息文件与重复副本，请稍候。</span></div>';
+        return;
+      }
+      if (cleanupState.error) {
+        body.innerHTML = '<div class="wbs-cleanup-empty"><strong>检测失败</strong><span>' + esc(cleanupState.error) + '</span></div>';
+        return;
+      }
+      if (!items.length) {
+        body.innerHTML = '<div class="wbs-cleanup-empty"><strong>没有发现无标题或冗余会话</strong><span>已检测 ' + Number(cleanupState.scanned || 0) + ' 个会话，列表非常干净。</span></div>';
+        return;
+      }
+      var html = '';
+      CLEANUP_CATEGORY_ORDER.forEach(function (cat) {
+        var groupItems = items.filter(function (item) { return item.category === cat; });
+        if (!groupItems.length) return;
+        var meta = CLEANUP_CATEGORY_META[cat] || { title: cat, desc: '' };
+        var allChecked = groupItems.every(function (item) { return !!cleanupState.selected[item.id]; });
+        html += '<div class="wbs-cleanup-group">' +
+          '<div class="wbs-cleanup-group-head">' +
+          '<label class="wbs-cleanup-group-check">' +
+          '<input type="checkbox" data-cleanup-group="' + escAttr(cat) + '"' + (allChecked ? ' checked' : '') + (anyBusy ? ' disabled' : '') + '>' +
+          '<span class="wbs-cleanup-group-title">' + esc(meta.title) + '</span>' +
+          '</label>' +
+          '<span class="wbs-cleanup-group-desc">' + esc(meta.desc) + '</span>' +
+          '<span class="wbs-cleanup-group-count">' + groupItems.length + '</span>' +
+          '</div>';
+        groupItems.forEach(function (item) {
+          var checked = !!cleanupState.selected[item.id];
+          var displayTitle = item.title || '(无标题)';
+          var cwdText = item.cwd ? shortWs(item.cwd) : '(未指定空间)';
+          html += '<label class="wbs-cleanup-item' + (checked ? ' is-selected' : '') + '">' +
+            '<input type="checkbox" data-cleanup-id="' + escAttr(String(item.id || '')) + '"' + (checked ? ' checked' : '') + (anyBusy ? ' disabled' : '') + '>' +
+            accountDotHtml(item.user_id) +
+            '<span class="wbs-cleanup-item-main">' +
+            '<span class="wbs-cleanup-item-top">' +
+            '<span class="wbs-cleanup-item-title" title="' + escAttr(displayTitle) + '">' + esc(displayTitle) + '</span>' +
+            '<span class="wbs-cleanup-tag ' + cleanupTagClass(item) + '">' + esc(item.reasonLabel || '') + '</span>' +
+            '</span>' +
+            '<span class="wbs-cleanup-item-meta">' +
+            '<span title="' + escAttr(String(item.cwd || '')) + '">' + esc(cwdText) + '</span>' +
+            '<span>' + esc(fmtHumanTime(item.lastActivityAt)) + '</span>' +
+            '</span>' +
+            '</span>' +
+            '<span class="wbs-cleanup-item-size">' + esc(sessionCopySizeText(Number(item.totalBytes) || 0)) + '</span>' +
+            '</label>';
+        });
+        html += '</div>';
+      });
+      body.innerHTML = html;
+    }
+
+    function loadCleanupScan(options) {
+      var autoCloseIfEmpty = !!(options && options.autoCloseIfEmpty);
+      cleanupState.loading = true;
+      cleanupState.error = '';
+      renderCleanupModal();
+      return api(cleanupScanUrl()).then(function (result) {
+        cleanupState.loading = false;
+        cleanupState.items = Array.isArray(result && result.items) ? result.items : [];
+        cleanupState.scanned = Number(result && result.scanned) || 0;
+        cleanupState.sharedEnabled = !!(result && result.sharedMode && result.sharedMode.enabled);
+        cleanupState.selected = {};
+        cleanupState.items.forEach(function (item) {
+          if (item.defaultSelected) cleanupState.selected[item.id] = true;
+        });
+        cleanupBadgeUpdate(Number(result && result.recommendedCount) || 0, cleanupState.items.length);
+        renderCleanupModal();
+        if (autoCloseIfEmpty && !cleanupState.items.length) closeCleanupModal();
+        return result;
+      }).catch(function (error) {
+        cleanupState.loading = false;
+        cleanupState.items = [];
+        cleanupState.selected = {};
+        cleanupState.error = cleanupErrorText(error);
+        renderCleanupModal();
+        return null;
+      });
+    }
+
+    function openCleanupModal() {
+      var mask = sessOverlayEl('#wbs-cleanup-modal');
+      if (!mask) return;
+      mask.style.display = '';
+      loadCleanupScan();
+    }
+
+    function closeCleanupModal() {
+      var mask = sessOverlayEl('#wbs-cleanup-modal');
+      if (mask) mask.style.display = 'none';
+    }
+
+    function applyCleanupSelected() {
+      if (cleanupState.loading || cleanupState.deleting) return;
+      var picked = cleanupPickedItems();
+      if (!picked.length) return;
+      var ids = picked.map(function (item) { return String(item.id || ''); }).filter(Boolean);
+      var totalBytes = picked.reduce(function (sum, item) { return sum + (Number(item.totalBytes) || 0); }, 0);
+      var hasContent = picked.some(function (item) {
+        return (Number(item.totalBytes) || 0) > 0 || item.category === 'untitled-content' || item.category === 'duplicate';
+      });
+      var hasUntitledContent = picked.some(function (item) { return item.category === 'untitled-content'; });
+      if (hasContent) {
+        var msgLines = [
+          '确定彻底清除所选 ' + ids.length + ' 个冗余会话？（预计释放 ' + sessionCopySizeText(totalBytes) + '）',
+          '',
+        ];
+        if (hasUntitledContent) {
+          msgLines.push('注意：所选项包含「无标题但含内容」的会话，请确认已核对无需保留。');
+        }
+        msgLines.push('清除后将彻底删除本地记录与文件，无法撤销。');
+        if (!window.confirm(msgLines.join('\n'))) return;
+      }
+      cleanupState.deleting = true;
+      renderCleanupModal();
+      api('/api/sessions/delete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ids: ids, scope: 'selected', preview: true }),
+      }).then(function (preview) {
+        var token = preview && preview.previewToken;
+        if (!token) throw new Error('未能获取删除确认令牌');
+        return api('/api/sessions/delete', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ids: ids, scope: 'selected', previewToken: token }),
+        });
+      }).then(function (res) {
+        cleanupState.deleting = false;
+        var deleted = (res && typeof res.deleted === 'number') ? res.deleted : ids.length;
+        var freedText = totalBytes > 0 ? ('，释放 ' + sessionCopySizeText(totalBytes)) : '';
+        toast('已清除 ' + deleted + ' 个冗余会话' + freedText, false, root);
+        if (typeof loadSessions === 'function') { try { loadSessions(); } catch (_) {} }
+        return loadCleanupScan({ autoCloseIfEmpty: true });
+      }).catch(function (error) {
+        cleanupState.deleting = false;
+        renderCleanupModal();
+        toast('清除失败：' + cleanupErrorText(error), true, root);
+      });
+    }
+
     function resolveDivergence(lineageId, strategy, keepUid, button) {
       if (!lineageId || !strategy) return;
       if (button) button.disabled = true;
@@ -13181,6 +13452,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         registerDisposer(function () { m.remove(); });
         bindModalScrollIsolation(m);
       });
+      // 独立提升清理冗余弹窗，避免改动上一行已有弹窗数组的单测特征串。
+      var cleanupModalEl = sessionsPane.querySelector('#wbs-cleanup-modal');
+      if (cleanupModalEl) {
+        if (modalPanel) {
+          var staleCleanup = modalPanel.querySelector(':scope > #wbs-cleanup-modal');
+          if (staleCleanup && staleCleanup !== cleanupModalEl) staleCleanup.remove();
+          modalPanel.appendChild(cleanupModalEl);
+        }
+        registerDisposer(function () { cleanupModalEl.remove(); });
+        bindModalScrollIsolation(cleanupModalEl);
+      }
       var divergedBtn = sessionsPane.querySelector('#wbs-sess-diverged');
       if (divergedBtn) divergedBtn.addEventListener('click', openDivergedModal);
       var divergedMask = sessOverlayEl('#wbs-div-modal');
@@ -13290,6 +13572,71 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       }
       refreshBackupsBadge();
+      // 无标题与冗余会话清理入口：扫描 / 分类勾选 / 一键清除
+      var cleanupBtn = sessionsPane.querySelector('#wbs-sess-cleanup');
+      if (cleanupBtn) cleanupBtn.addEventListener('click', openCleanupModal);
+      var cleanupMask = sessOverlayEl('#wbs-cleanup-modal');
+      if (cleanupMask) {
+        cleanupMask.addEventListener('click', function (e) {
+          if (e.target === cleanupMask && !cleanupState.deleting) closeCleanupModal();
+        });
+        cleanupMask.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && !cleanupState.deleting) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeCleanupModal();
+          }
+        });
+      }
+      var cleanupClose = sessOverlayEl('#wbs-cleanup-close');
+      if (cleanupClose) cleanupClose.addEventListener('click', closeCleanupModal);
+      var cleanupApply = sessOverlayEl('#wbs-cleanup-apply');
+      if (cleanupApply) cleanupApply.addEventListener('click', applyCleanupSelected);
+      var cleanupSelRec = sessOverlayEl('#wbs-cleanup-sel-rec');
+      if (cleanupSelRec) cleanupSelRec.addEventListener('click', function () {
+        cleanupState.selected = {};
+        cleanupState.items.forEach(function (item) { if (item.defaultSelected) cleanupState.selected[item.id] = true; });
+        renderCleanupModal();
+      });
+      var cleanupSelAll = sessOverlayEl('#wbs-cleanup-sel-all');
+      if (cleanupSelAll) cleanupSelAll.addEventListener('click', function () {
+        cleanupState.selected = {};
+        cleanupState.items.forEach(function (item) { cleanupState.selected[item.id] = true; });
+        renderCleanupModal();
+      });
+      var cleanupSelNone = sessOverlayEl('#wbs-cleanup-sel-none');
+      if (cleanupSelNone) cleanupSelNone.addEventListener('click', function () {
+        cleanupState.selected = {};
+        renderCleanupModal();
+      });
+      var cleanupRescan = sessOverlayEl('#wbs-cleanup-rescan');
+      if (cleanupRescan) cleanupRescan.addEventListener('click', function () { loadCleanupScan(); });
+      var cleanupBody = sessOverlayEl('#wbs-cleanup-body');
+      if (cleanupBody) {
+        cleanupBody.addEventListener('change', function (event) {
+          var target = event.target;
+          if (!target) return;
+          var groupCat = target.getAttribute && target.getAttribute('data-cleanup-group');
+          if (groupCat) {
+            var checked = !!target.checked;
+            cleanupState.items.forEach(function (item) {
+              if (item.category === groupCat) {
+                if (checked) cleanupState.selected[item.id] = true;
+                else delete cleanupState.selected[item.id];
+              }
+            });
+            renderCleanupModal();
+            return;
+          }
+          var sid = target.getAttribute && target.getAttribute('data-cleanup-id');
+          if (sid) {
+            if (target.checked) cleanupState.selected[sid] = true;
+            else delete cleanupState.selected[sid];
+            renderCleanupModal();
+          }
+        });
+      }
+      refreshCleanupBadge();
       if (importBtn && importFile) {
         importBtn.addEventListener('click', function () { importFile.click(); });
         importFile.addEventListener('change', function (event) {
@@ -22678,7 +23025,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-account-filter .wbs-sess-select{width:100%;max-width:none;min-width:130px}',
     '.wbs-sess-batchbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:0;padding:0;border:none;background:transparent}',
     '#wbs-sess-batchbar{flex-basis:100%}',
-    '.wbs-sess-filters button:disabled,.wbs-sess-filters select:disabled,#wbs-sess-batch:disabled,#wbs-sess-import:disabled{opacity:.45;cursor:not-allowed;pointer-events:none}',
+    '.wbs-sess-filters button:disabled,.wbs-sess-filters select:disabled,#wbs-sess-batch:disabled,#wbs-sess-import:disabled,#wbs-sess-cleanup:disabled{opacity:.45;cursor:not-allowed;pointer-events:none}',
     '.wbs-sess-done{margin-left:auto;color:var(--wb-button-primary-fg,#fff);background:var(--wb-button-primary-bg,#141416);border-color:var(--wb-button-primary-bg,#141416)}',
     '.wbs-sess-done:hover{background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#2a2a2e));color:var(--wb-button-primary-fg,#fff)}',
     /* 删除按钮：图标按钮，尺寸与兄弟一致；点击后变警告色（armed） */
@@ -22882,7 +23229,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-bk-summary{flex:0 0 auto;font-size:11px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
     // 特异性要压过 .wbs-modal-body 的 max-height:280px（定义在后面），否则列表区被压成 280px。
     '.wbs-modal .wbs-bk-body{overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;min-height:0;max-height:none;padding:6px 16px 12px}',
-    ':is(.wbs-bk-dialog,.wbs-div-dialog,.wbs-wiz-dialog,.wbs-shared-dialog,.wbs-streak-send-modal,#wbs-sess-modal>.wbs-modal)>.wbs-modal-title,:is(.wbs-bk-dialog,.wbs-div-dialog,.wbs-wiz-dialog,.wbs-shared-dialog,.wbs-streak-send-modal,#wbs-sess-modal>.wbs-modal)>.wbs-modal-actions,.wbs-bk-hint,.wbs-bk-toolbar,.wbs-wiz-hint{flex-shrink:0}',
+    ':is(.wbs-bk-dialog,.wbs-cleanup-dialog,.wbs-div-dialog,.wbs-wiz-dialog,.wbs-shared-dialog,.wbs-streak-send-modal,#wbs-sess-modal>.wbs-modal)>.wbs-modal-title,:is(.wbs-bk-dialog,.wbs-cleanup-dialog,.wbs-div-dialog,.wbs-wiz-dialog,.wbs-shared-dialog,.wbs-streak-send-modal,#wbs-sess-modal>.wbs-modal)>.wbs-modal-actions,.wbs-bk-hint,.wbs-bk-toolbar,.wbs-cleanup-hint,.wbs-cleanup-toolbar,.wbs-wiz-hint{flex-shrink:0}',
     '#wbs-sess-modal>.wbs-modal{display:flex;flex-direction:column;overflow:hidden;max-width:100%;max-height:100%}',
     ':is(#wbs-sess-modal,#wbs-shared-modal,#wbs-streak-send-modal) .wbs-modal-body{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain}',
     '.wbs-bk-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}',
@@ -22906,6 +23253,45 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-bk-side{display:flex;align-items:center;gap:10px;flex:0 0 auto}',
     '.wbs-bk-left{font-size:11px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
     '.wbs-bk-left.is-urgent{color:var(--wb-color-danger-text,#b91c1c);font-weight:600}',
+    // 清理冗余弹窗：入口常驻工具栏，四分类勾选 + 空壳一键清除。
+    '.wbs-sess-cleanup b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:color-mix(in srgb,#d97706 16%,transparent);color:#b45309;font-size:11px;line-height:16px;text-align:center}',
+    '.wbs-sess-cleanup.is-empty b{background:var(--wb-bg-tertiary,#f0f0f0);color:var(--wb-icon-secondary,#555);opacity:.6}',
+    'html.cb-dark .wbs-sess-cleanup b,html[data-theme="dark"] .wbs-sess-cleanup b{background:rgba(245,158,11,.22);color:#fbbf24}',
+    'html.cb-dark .wbs-sess-cleanup.is-empty b,html[data-theme="dark"] .wbs-sess-cleanup.is-empty b{background:rgba(255,255,255,.1);color:#aaa}',
+    '.wbs-cleanup-dialog{width:min(780px,100%);height:min(100%,760px);max-height:100%;display:flex;flex-direction:column;overflow:hidden}',
+    '.wbs-cleanup-hint{padding:8px 16px 0;font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#666)}',
+    '.wbs-cleanup-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 16px 6px}',
+    '.wbs-cleanup-toolbar-acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px}',
+    '.wbs-cleanup-summary{font-size:11px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
+    '.wbs-modal .wbs-cleanup-body{overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;min-height:0;max-height:none;padding:6px 16px 12px}',
+    '.wbs-cleanup-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}',
+    '.wbs-cleanup-foot-note{font-size:11.5px;color:var(--wb-color-text-secondary,#666)}',
+    '.wbs-cleanup-foot-btns{display:flex;align-items:center;gap:8px;margin-left:auto}',
+    '.wbs-cleanup-empty{display:flex;flex-direction:column;gap:6px;padding:28px 12px;text-align:center;font-size:12px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-cleanup-empty strong{font-size:13px;color:var(--wb-color-text-secondary,#555);font-weight:650}',
+    '.wbs-cleanup-group{border:1px solid var(--wb-border-subtle,rgba(127,127,127,.24));border-radius:10px;padding:8px 10px;margin-bottom:10px}',
+    '.wbs-cleanup-group-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 2px 6px;border-bottom:1px dashed var(--wb-border-subtle,rgba(127,127,127,.24));margin-bottom:6px}',
+    '.wbs-cleanup-group-check{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-cleanup-group-check input,.wbs-cleanup-item input{margin:0;accent-color:var(--wb-button-primary-bg,#1f1f1f);flex:0 0 auto}',
+    '.wbs-cleanup-group-desc{flex:1 1 auto;min-width:140px;font-size:11px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-cleanup-group-count{flex:0 0 auto;font-size:10px;color:var(--wb-icon-secondary,#555);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
+    '.wbs-cleanup-item{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s}',
+    '.wbs-cleanup-item:hover{background:var(--wb-bg-hover,#f5f5f5)}',
+    '.wbs-cleanup-item.is-selected{background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 5%,transparent)}',
+    '.wbs-cleanup-item-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}',
+    '.wbs-cleanup-item-top{display:flex;align-items:center;gap:6px;min-width:0}',
+    '.wbs-cleanup-item-title{min-width:0;font-size:12px;font-weight:600;color:var(--wb-color-text-primary,#1f1f1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-cleanup-item-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:var(--wb-icon-tertiary,#999)}',
+    '.wbs-cleanup-item-size{flex:0 0 auto;min-width:52px;text-align:right;font-size:11px;font-variant-numeric:tabular-nums;color:var(--wb-color-text-secondary,#667085)}',
+    '.wbs-cleanup-tag{flex:0 0 auto;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;line-height:1.4;white-space:nowrap}',
+    '.wbs-cleanup-tag.is-safe{background:color-mix(in srgb,#64748b 14%,transparent);color:#475569}',
+    '.wbs-cleanup-tag.is-dup{background:color-mix(in srgb,#2563eb 12%,transparent);color:#1d4ed8}',
+    '.wbs-cleanup-tag.is-warn{background:color-mix(in srgb,#d97706 16%,transparent);color:#b45309}',
+    'html.cb-dark .wbs-cleanup-item-title,html[data-theme="dark"] .wbs-cleanup-item-title,html.cb-dark .wbs-cleanup-group-check,html[data-theme="dark"] .wbs-cleanup-group-check{color:#f2f3f5}',
+    'html.cb-dark .wbs-cleanup-group-count,html[data-theme="dark"] .wbs-cleanup-group-count{background:rgba(255,255,255,.1);color:#d4d4d8}',
+    'html.cb-dark .wbs-cleanup-tag.is-safe,html[data-theme="dark"] .wbs-cleanup-tag.is-safe{background:rgba(148,163,184,.18);color:#cbd5e1}',
+    'html.cb-dark .wbs-cleanup-tag.is-dup,html[data-theme="dark"] .wbs-cleanup-tag.is-dup{background:rgba(59,130,246,.22);color:#93c5fd}',
+    'html.cb-dark .wbs-cleanup-tag.is-warn,html[data-theme="dark"] .wbs-cleanup-tag.is-warn{background:rgba(245,158,11,.22);color:#fbbf24}',
     '.wbs-div-item{border:1px solid var(--wb-border-subtle,rgba(127,127,127,.28));border-radius:10px;padding:10px;margin-bottom:10px}',
     '.wbs-div-head{font-size:12px;color:var(--wb-color-text-secondary,inherit);margin-bottom:6px}',
     '.wbs-div-cols{display:flex;gap:10px;align-items:stretch}',

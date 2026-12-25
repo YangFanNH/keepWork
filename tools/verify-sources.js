@@ -1287,6 +1287,30 @@ const RULES = [
     title: '共享会话开启后状态条沉底弱化到角落',
     why: '顶部大绿条长期占用首屏高度，挤压搜索框与会话列表空间',
   },
+  {
+    id: 'session-cleanup-module',
+    file: 'session-cleanup.js',
+    needle: 'function classifyRedundantSessions(',
+    min: 1,
+    title: '冗余与无标题会话纯检测模块（四分类与防误删保护期）',
+    why: '缺失检测模块后清理接口无法识别空壳、重复副本与待核对无标题会话',
+  },
+  {
+    id: 'daemon-session-cleanup-api',
+    file: 'daemon.js',
+    needle: "'/api/sessions/cleanup/scan'",
+    min: 1,
+    title: '守护进程暴露冗余与无标题会话只读扫描接口',
+    why: '面板「清理冗余」按钮与徽章无法加载检测结果',
+  },
+  {
+    id: 'inject-session-cleanup-ui',
+    file: 'inject.js',
+    needle: 'id="wbs-sess-cleanup"',
+    min: 1,
+    title: '会话工具栏常驻「清理冗余」入口与检测弹窗',
+    why: '缺少入口后用户无法一键检测并清除无标题或冗余会话',
+  },
 ];
 
 function readSource(file) {
