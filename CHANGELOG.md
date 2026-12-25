@@ -7,6 +7,15 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.7.2] - 2026-12-25
+
+### 性能优化
+
+- **后台与前端热路径降载**：daemon 存活探针改主进程异步 `execFile`，不再每 15s 冷启整份 Node 并跳过 CDP 已连接时的无效探测；会话体积按 `projects/` 单次索引与短缓存计算（清理扫描用 `fresh:true` 绕过）；调试面板隐藏时不做布局读取，全局滚动改 passive + rAF 合并并过滤 keepWork 浮层；悬浮停止按钮按状态签名跳过空写，并新增 `GET /api/automations/running` 轻量运行态（旧 daemon 404 自动回退）。隐藏/非活跃页签期间停掉用量、额度、活跃、侧栏等轮询；修正壁纸轮询把主题页 `style.display` 当显隐的永真条件。
+- **注入、统计与同步减负**：注入脚本按源文件/端口/令牌/profile 指纹缓存；TPS 改为倒序扫描并缓存校准系数，controller 按会话 ID + 30s 时间戳缓存；默认中文不挂 `i18nObserver`、不初始全扫，英文词典按首字符分桶并 `takeRecords()` 防自激。token-stats 复用文件身份缓存与最近聚合结果；`readSnapshot` 单遍校验 `hasMessage`，会话消息尾预览/计数合并一次读取。Token 统计页切换筛选不再反复解析多 MB 缓存。
+- **账号、任务与存储**：`currentAccount` 复用已解析的 auth 记录，备份凭据只收紧一次 ACL；`sqliteQuery` 解析器外提，SQLite 打开即设 `busy_timeout=3000`；模型限流读取不再写锁 DELETE，改按未过期条件过滤。自动化读缓存默认仍返回深拷贝，调度与轻量运行态查询走只读快照；收件箱/调度轮询降频到 10s，收件箱目录不存在时不创建；兼容性按任务内容缓存。DevTools 代理只在可能命中 `screencastVisibilityChanged` 的帧上 `JSON.parse`。
+- **验证**：`npm run ci` 通过（源码不变量 173 项、39 套回归）；新增 `tools/test-cache-snapshot.js` 守住只读快照与深拷贝隔离。完整审核与暂缓项见 `docs/性能优化落地-20261225.md`。
+
 ## [2.7.1] - 2026-12-25
 
 ### 新增
