@@ -7,6 +7,16 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.7.1] - 2026-12-25
+
+### 新增
+
+- **无标题与冗余会话检测及一键清除**：会话工具栏常驻「清理冗余」按钮与实时建议清理数徽章，新增纯检测模块 `scripts/session-cleanup.js` 与 `GET /api/sessions/cleanup/scan` 只读接口；支持四分类识别（无标题空会话含 WorkBuddy `wbHomeTaskPrewarm` 预热空壳、有标题空内容会话、同账号/同空间/同标题且 `.jsonl` SHA-256 完全一致的重复副本、以及默认不勾选的无标题含内容待核对会话），自动排除运行中、体积未知与刚新建保护期内会话；纯 `0 B` 空壳支持一键清除，含内容或重复项执行前二次确认，底层复用 `/api/sessions/delete` 两阶段 `previewToken` 协议（兼容独立模式、共享会话模式与 CodeBuddy）。
+
+### 修复
+
+- **删除当前账号会话后同步刷新宿主原生列表**：`POST /api/sessions/delete` 在 WorkBuddy 环境下真实删除当前账号会话后自动调用 `refreshWorkBuddySessionList`，避免宿主左侧会话栏残留已删除条目。
+
 ## [2.7.0] - 2026-12-25
 
 ### 新增
