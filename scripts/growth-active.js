@@ -115,8 +115,9 @@ async function activateGrowthAccount(accessToken, options = {}) {
     : GROWTH_SESSION_TIMEOUT_MS;
   if (!accessToken || typeof fetchImpl !== 'function') throw new Error('成长活跃发起参数不完整');
 
+  const promptLimit = (options.purpose === 'completion-report' || options.purpose === 'streak-send') ? 2000 : 100;
   const prompt = typeof options.prompt === 'string' && options.prompt.trim()
-    ? options.prompt.trim().slice(0, options.purpose === 'completion-report' ? 2000 : 100)
+    ? options.prompt.trim().slice(0, promptLimit)
     : DEFAULT_GROWTH_PROMPT;
   const model = typeof options.model === 'string' && options.model.trim()
     ? options.model.trim()

@@ -1152,12 +1152,12 @@ const RULES = [
     why: 'CDP 瞬态断连留下的 accountSyncFailures 否则永不过期，导致后续自动切号与恢复原账号全部被拦死',
   },
   {
-    id: 'daemon-streak-send-cross-account-gate',
+    id: 'daemon-streak-send-cloud-direct',
     file: 'daemon.js',
-    needle: '已暂停跨账号发送：当前账号仍有',
+    needle: 'function startStreakSendCloudRun(uid, token, config)',
     min: 1,
-    title: '连续登录跨账号发送前执行运行中会话与分叉冲突闸门',
-    why: '缺少闸门会在当前账号会话正在执行时强行切号刷新页面，打断正在运行的任务并留下僵尸 working 状态',
+    title: '连续登录手动发送走免切号云端直发（不切账号、不建本地冗余会话）',
+    why: '退回切号发本地会话会刷新窗口、打断当前账号任务，并在本地数据库生成冗余会话或受侧栏悬停遮挡影响',
   },
   {
     id: 'streak-send-free-model-credits',

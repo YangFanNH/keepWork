@@ -9378,13 +9378,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       registerDisposer(function () { hide(true); closeDailyProgressPopover = null; refreshDailyProgressPopover = null; });
     }
 
-    // ===== 连续登录手动发送：按钮、配置弹窗、执行 =====
+    // ===== 连续登录手动发送（免切号云端直发）：按钮、配置弹窗、执行 =====
     function streakSendAccount(uid) {
       return state.accounts.filter(function (item) { return String(item.uid) === String(uid); })[0] || null;
-    }
-
-    function streakSendNormPath(value) {
-      return String(value || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     }
 
     function streakSendMarkRunSeen(runId) {
@@ -9395,9 +9391,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       try { return window.sessionStorage.getItem('wbs-streak-seen:' + String(runId || '')) === '1'; } catch (_) { return false; }
     }
 
-    function streakSendRefreshAccountGrowth(uid, retryOnce) {
+    function streakSendRefreshAccountGrowth(uid, retryStage) {
       uid = String(uid || '');
       if (!alive || !uid || WBS_PROFILE_IS_AI) return;
+      var stage = typeof retryStage === 'number' ? retryStage : (retryStage === false ? 99 : 0);
       Promise.all([
         api('/api/growth/streak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: uid, force: true }) })
           .then(function (r) { return r && r.activityStreak; }).catch(function () { return null; }),
@@ -9423,8 +9420,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             });
           }
         }
-        if (retryOnce !== false && !(today && today.ok === true && today.is_active === true)) {
-          setBuildTimeout(function () { streakSendRefreshAccountGrowth(uid, false); }, 2500);
+        // 热力墙秒级点亮，服务端连续天数统计约延迟 30 秒：阶段 0 补查热力墙，阶段 1 延后 35 秒同步最新连续天数。
+        if (stage === 0 && !(today && today.ok === true && today.is_active === true)) {
+          setBuildTimeout(function () { streakSendRefreshAccountGrowth(uid, 1); }, 2500);
+        } else if (stage <= 1) {
+          setBuildTimeout(function () { streakSendRefreshAccountGrowth(uid, 2); }, 35000);
         }
       });
     }
@@ -9452,19 +9452,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var started = Date.now();
         function tick() {
           if (!alive) { resolve(null); return; }
-          api('/api/automations/run-status?id=' + encodeURIComponent(runId)).then(function (result) {
+          api('/api/growth/streak-send/status?id=' + encodeURIComponent(runId)).then(function (result) {
             var run = result && result.run;
-            if (!run) throw new Error('运行记录不存在');
+            if (!run) throw new Error('发送任务记录不存在');
             if (run.status === 'running') {
-              if (Date.now() - started > 300000) throw new Error('发送超时，请检查 WorkBuddy 会话');
+              if (Date.now() - started > 180000) throw new Error('发送超时，请稍后刷新查看连续登录状态');
               setBuildTimeout(tick, 1000);
               return;
             }
             streakSendMarkRunSeen(runId);
             streakSendSetBusy(uid, false);
             if (run.status === 'success') {
-              streakSendToast('已发送消息，连续登录任务已执行', false);
-              streakSendRefreshAccountGrowth(uid, true);
+              streakSendToast(run.activated ? '已免切号发送，今日连续登录已点亮' : '已免切号发送消息，正在同步连续登录状态', false);
+              streakSendRefreshAccountGrowth(uid, 0);
               if (typeof fetchActivityForAccounts === 'function') fetchActivityForAccounts();
               resolve(run);
             } else {
@@ -9497,23 +9497,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             streakSendMarkRunSeen(run.id);
             streakSendSetBusy(run.uid, false);
             if (run.status === 'success') {
-              streakSendToast('已发送消息，连续登录任务已执行', false);
-              streakSendRefreshAccountGrowth(run.uid, true);
+              streakSendToast(run.activated ? '已免切号发送，今日连续登录已点亮' : '已免切号发送消息，正在同步连续登录状态', false);
+              streakSendRefreshAccountGrowth(run.uid, 0);
             } else if (run.error) {
               streakSendToast(run.error, true);
             }
           }
         });
       }).catch(function () {});
-    }
-
-    function streakSendFormatError(error) {
-      var payload = error && error.payload;
-      if (payload && payload.code === 'session-busy' && Array.isArray(payload.running) && payload.running.length) {
-        var titles = payload.running.slice(0, 2).map(function (item) { return item && item.title ? '「' + item.title + '」' : ''; }).filter(Boolean);
-        return (payload.error || '当前账号仍有会话在运行') + (titles.length ? '：' + titles.join('、') : '');
-      }
-      return (error && error.message) || '发送失败';
     }
 
     function streakSendRun(uid) {
@@ -9526,21 +9517,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         body: JSON.stringify({ uid: uid }),
       }).then(function (result) {
         if (!result || !result.runId) throw new Error('未返回发送任务');
-        streakSendToast('已开始向该账号发送消息…', false);
+        streakSendToast('正在后台免切号发送消息…', false);
         return streakSendPollRun(uid, result.runId);
       }).catch(function (error) {
         streakSendSetBusy(uid, false);
-        streakSendToast(streakSendFormatError(error), true);
+        streakSendToast((error && error.message) || '发送失败', true);
       });
-    }
-
-    function streakSendConversationInGroup(conv, group) {
-      if (!group) return true;
-      if (group.id && conv.spaceId && String(conv.spaceId) === String(group.id)) return true;
-      var gp = streakSendNormPath(group.path);
-      var cwd = streakSendNormPath(conv.cwd);
-      if (!gp || !cwd) return false;
-      return cwd === gp || cwd.indexOf(gp + '/') === 0;
     }
 
     function closeStreakSendModal(mask) {
@@ -9554,16 +9536,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var existing = (panel || root).querySelector('#wbs-streak-send-modal');
       if (existing) closeStreakSendModal(existing);
       var config = options && options.config || {};
-      var groups = Array.isArray(options && options.groups) ? options.groups : [];
-      var conversations = Array.isArray(options && options.conversations) ? options.conversations : [];
       var models = Array.isArray(options && options.models) ? options.models : [];
       var account = streakSendAccount(uid) || { uid: uid };
-      var binding = config.bindings && config.bindings[uid] ? config.bindings[uid] : {};
-      var wantedPath = streakSendNormPath(config.groupPath);
-      var wantedName = String(config.groupName || '').trim();
-      var defaultGroup = (wantedPath && groups.filter(function (g) { return streakSendNormPath(g.path) === wantedPath; })[0]) ||
-        (wantedName && groups.filter(function (g) { return String(g.name || '').trim() === wantedName; })[0]) ||
-        groups[0] || null;
       var modelIds = models.map(function (model) { return model.id; });
       var configuredModel = config.updatedAt > 0 && config.model && (!modelIds.length || modelIds.indexOf(config.model) >= 0) ? config.model : '';
       var defaultModel = configuredModel || (options && options.defaultModel) || config.model || '';
@@ -9575,11 +9549,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-title" id="wbs-streak-send-title">连续登录消息配置</div>' +
         '<div class="wbs-modal-body">' +
         '<div class="wbs-streak-send-account">账号：' + esc(accountDisplayName(account, state.mask)) + '</div>' +
-        '<label class="wbs-streak-send-field"><span>分组</span><select id="wbs-streak-send-group"></select></label>' +
-        '<label class="wbs-streak-send-field"><span>会话</span><select id="wbs-streak-send-conversation"></select></label>' +
         '<label class="wbs-streak-send-field"><span>消息内容</span><textarea id="wbs-streak-send-message" rows="4" maxlength="2000" placeholder="输入要发送给该账号的消息"></textarea></label>' +
         '<label class="wbs-streak-send-field"><span>模型</span><select id="wbs-streak-send-model"></select></label>' +
-        '<div class="wbs-streak-send-hint">每次发送前会先把会话撤销到第一条消息之前，让上下文最少；没有绑定会话时会按分组新建会话。</div>' +
+        '<div class="wbs-streak-send-hint">免切换账号：直接使用该账号凭据在云端发送消息点亮今日连续登录，不会刷新窗口，也不会在本地创建冗余会话。</div>' +
         '<div class="wbs-streak-send-error" id="wbs-streak-send-error" role="alert"></div>' +
         '</div>' +
         '<div class="wbs-modal-actions">' +
@@ -9588,72 +9560,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-streak-send-save-run">保存并发送</button>' +
         '</div></div>';
       (panel || root).appendChild(mask);
-      var groupSelect = mask.querySelector('#wbs-streak-send-group');
-      var convSelect = mask.querySelector('#wbs-streak-send-conversation');
       var messageInput = mask.querySelector('#wbs-streak-send-message');
       var modelSelect = mask.querySelector('#wbs-streak-send-model');
       var errorEl = mask.querySelector('#wbs-streak-send-error');
       var saveBtn = mask.querySelector('#wbs-streak-send-save');
       var saveRunBtn = mask.querySelector('#wbs-streak-send-save-run');
-      function groupOptionHtml() {
-        var html = '<option value="">不指定分组（默认目录）</option>';
-        groups.forEach(function (group, index) {
-          html += '<option value="' + index + '">' + esc(group.name || group.path || '分组') + (group.path ? ' · ' + esc(group.path) : '') + '</option>';
-        });
-        return html;
-      }
-      function selectedGroup() {
-        var value = groupSelect.value;
-        if (value === '') return null;
-        return groups[Number(value)] || null;
-      }
-      function renderConversationOptions(preferredId, preferredTitle) {
-        var group = selectedGroup();
-        var list = conversations.filter(function (conv) { return streakSendConversationInGroup(conv, group); });
-        var html = '<option value="">新建会话' + (group && group.path ? '（' + esc(group.path) + '）' : '') + '</option>';
-        list.forEach(function (conv) {
-          html += '<option value="' + escAttr(conv.id) + '" data-title="' + escAttr(conv.title || '') + '">' + esc(conv.title || '(无标题)') + '</option>';
-        });
-        convSelect.innerHTML = html;
-        var targetId = String(preferredId || '');
-        if (targetId && list.some(function (conv) { return conv.id === targetId; })) {
-          convSelect.value = targetId;
-        } else if (preferredTitle) {
-          var byTitle = list.filter(function (conv) { return conv.title === preferredTitle; })[0];
-          convSelect.value = byTitle ? byTitle.id : '';
-        } else {
-          convSelect.value = '';
-        }
-      }
-      groupSelect.innerHTML = groupOptionHtml();
-      if (defaultGroup) groupSelect.value = String(groups.indexOf(defaultGroup));
-      else groupSelect.value = '';
-      renderConversationOptions(binding.conversationId || '', binding.conversationTitle || '');
       messageInput.value = String(config.message || '');
       var modelHtml = '';
       if (defaultModel && modelIds.indexOf(defaultModel) < 0) {
         modelHtml += '<option value="' + escAttr(defaultModel) + '">' + esc(defaultModel) + '</option>';
       }
       models.forEach(function (model) {
-        modelHtml += '<option value="' + escAttr(model.id) + '"' + (model.disabled ? ' disabled' : '') + '>' + esc(model.name || model.id) + (model.free ? '（免费）' : '') + '</option>';
+        var suffix = model.free ? '（免费）' : (model.credits ? '（' + model.credits + '）' : '');
+        modelHtml += '<option value="' + escAttr(model.id) + '"' + (model.disabled ? ' disabled' : '') + '>' + esc(model.name || model.id) + esc(suffix) + '</option>';
       });
       modelSelect.innerHTML = modelHtml || '<option value="' + escAttr(defaultModel || '') + '">' + esc(defaultModel || '') + '</option>';
       if (defaultModel) modelSelect.value = defaultModel;
-      groupSelect.addEventListener('change', function () {
-        renderConversationOptions('', '');
-      });
       function collectValues() {
-        var group = selectedGroup();
-        var convId = convSelect.value || '';
-        var convOption = convSelect.options[convSelect.selectedIndex];
-        var convTitle = convId && convOption ? (convOption.getAttribute('data-title') || '') : '';
         return {
-          groupPath: group ? String(group.path || '') : '',
-          groupName: group ? String(group.name || '') : '',
           message: String(messageInput.value || '').trim(),
           model: String(modelSelect.value || ''),
-          conversationId: convId,
-          conversationTitle: convTitle,
         };
       }
       function save() {
@@ -9661,23 +9587,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!values.message) { errorEl.textContent = '请输入要发送的消息内容'; messageInput.focus(); return Promise.reject(new Error('empty')); }
         if (!values.model) { errorEl.textContent = '请选择模型'; return Promise.reject(new Error('empty')); }
         errorEl.textContent = '';
-        var bindings = Object.assign({}, (config.bindings && typeof config.bindings === 'object') ? config.bindings : {});
-        if (values.conversationId || values.conversationTitle) {
-          bindings[uid] = { conversationId: values.conversationId, conversationTitle: values.conversationTitle };
-        } else {
-          delete bindings[uid];
-        }
         saveBtn.disabled = true;
         saveRunBtn.disabled = true;
         return api('/api/growth/streak-send/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ config: {
-            groupPath: values.groupPath,
-            groupName: values.groupName,
             message: values.message,
             model: values.model,
-            bindings: bindings,
           } }),
         }).then(function (result) {
           config = result && result.config || config;

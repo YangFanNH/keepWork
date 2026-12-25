@@ -4370,15 +4370,6 @@ function startAutomationRun(task, event = null) {
     const accountUid = (currentAccount() || {}).uid;
     if (!accountUid) throw new Error('没有可用账号');
     let modelId = detail.model === undefined ? null : normalizeAutomationModelId(detail.model);
-    // 连续登录手动发送：先打开绑定的会话（如果当前选中的不是它）。
-    if (op === 'session.send' && detail.open === true) {
-      const current = await readSession();
-      if (!current || current.conversationId !== detail.conversationId) {
-        if (isCancelled()) throw new Error('任务已停止');
-        await streakSendOpenConversation(detail.conversationId);
-        appendRunLog('session:opened');
-      }
-    }
     if (op === 'session.create') await withInput(() => ensureAutomationNewTask({ guard: () => {
       if (isCancelled() || (currentAccount() || {}).uid !== accountUid) throw new Error('发送前账号或运行状态已变化');
     }, cwd: detail.cwd, workspace: detail.workspace }));
@@ -4399,29 +4390,6 @@ function startAutomationRun(task, event = null) {
     if (op === 'session.send') {
       if (!detail.conversationId || !before || before.conversationId !== detail.conversationId) throw new Error('只能发送到已选中的指定会话');
       if (before.busy) throw new Error('目标会话正在运行');
-      // 连续登录手动发送：发送前把会话撤销到第一条消息之前，让上下文最少。
-      if (detail.rewind === true) {
-        const rewindResult = await streakSendRewindToFirst(detail.conversationId);
-        appendRunLog(rewindResult && rewindResult.skipped ? 'session:rewind:empty' : 'session:rewind:done');
-        // WorkBuddy 撤销首条消息后可能把旧消息自动回填到输入框；仅当撤销前为空时清理回填文本。
-        if (rewindResult && rewindResult.composerFilledAfterRewind === true) {
-          await withInput(async () => {
-            await cdpSend('Runtime.evaluate', {
-              expression: `(function(){var el=Array.from(document.querySelectorAll('.chat-container [contenteditable="true"],[contenteditable="true"],textarea')).find(function(n){if(!n||n.closest('.wbs-root'))return false;var r=n.getBoundingClientRect();return r.width>0&&r.height>0;});if(!el)return false;el.focus();if(el.tagName!=='TEXTAREA'){var s=window.getSelection();var rg=document.createRange();rg.selectNodeContents(el);s.removeAllRanges();s.addRange(rg);}return true;})()`,
-              returnByValue: true,
-            });
-            await cdpSend('Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: ['selectAll'] });
-            await cdpSend('Input.dispatchKeyEvent', { type: 'keyUp' });
-            await cdpSend('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-            await cdpSend('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-            await sleep(120);
-          });
-          appendRunLog('session:rewind:cleared-composer');
-        }
-        before = await readSession();
-        if (!before || before.conversationId !== detail.conversationId) throw new Error('撤销会话后目标会话已变化');
-        if (before.busy) throw new Error('撤销会话后目标会话仍在运行');
-      }
       // The common sender checks the exact editor immediately before typing.
       // New Task surface discovery cannot identify a conversation composer.
     }
@@ -8469,11 +8437,12 @@ async function restoreAutomationNewTaskPreference(selection) {
   return response && response.result && response.result.value || { restored: false };
 }
 
-// ---- 连续登录手动发送：renderer 侧辅助调用 ----
+// ---- 连续登录手动发送（免切号云端直发）：只读模型读取与后台发送任务管理 ----
 const STREAK_SEND_FALLBACK_MODELS = [
   { id: streakSend.DEFAULT_MODEL, name: 'Hy4.1 flash', credits: 'x0.00', free: true, disabled: false },
 ];
 let streakSendModelCache = { at: 0, options: [] };
+const streakSendRuns = new Map();
 
 function streakSendRendererError(response, label) {
   if (response && response.exceptionDetails) {
@@ -8482,32 +8451,6 @@ function streakSendRendererError(response, label) {
     return new Error(label + '：' + String(description).split('\n')[0].slice(0, 240));
   }
   return null;
-}
-
-async function streakSendOpenConversation(conversationId) {
-  if (!cdp.connected) throw new Error('WorkBuddy 未连接');
-  const response = await cdpSend('Runtime.evaluate', {
-    expression: '(' + streakSend.openConversationInRenderer.toString() + ')(' + JSON.stringify(String(conversationId || '')) + ')',
-    awaitPromise: true, returnByValue: true,
-  });
-  const error = streakSendRendererError(response, '打开会话失败');
-  if (error) throw error;
-  const value = response && response.result && response.result.value;
-  if (!value || value.ok !== true) throw new Error((value && value.error) || '目标会话未能打开');
-  return value;
-}
-
-async function streakSendRewindToFirst(conversationId) {
-  if (!cdp.connected) throw new Error('WorkBuddy 未连接');
-  const response = await cdpSend('Runtime.evaluate', {
-    expression: '(' + streakSend.rewindConversationToFirst.toString() + ')(' + JSON.stringify(String(conversationId || '')) + ')',
-    awaitPromise: true, returnByValue: true,
-  });
-  const error = streakSendRendererError(response, '撤销会话失败');
-  if (error) throw error;
-  const value = response && response.result && response.result.value;
-  if (!value || value.ok !== true) throw new Error((value && value.error) || '撤销会话到第一条失败');
-  return value;
 }
 
 async function streakSendReadModelOptions(force) {
@@ -8531,6 +8474,90 @@ async function streakSendReadModelOptions(force) {
     }
   } catch (_) {}
   return STREAK_SEND_FALLBACK_MODELS;
+}
+
+function publicStreakSendRun(run) {
+  if (!run) return null;
+  return {
+    id: run.id,
+    uid: run.uid,
+    status: run.status,
+    model: run.model,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    error: run.error || '',
+    conversationId: run.conversationId || '',
+    activated: run.activated === true,
+    streakDays: Number.isSafeInteger(run.streakDays) ? run.streakDays : null,
+  };
+}
+
+function pruneStreakSendRuns() {
+  if (streakSendRuns.size <= 100) return;
+  for (const [id, run] of streakSendRuns) {
+    if (run.status !== 'running') streakSendRuns.delete(id);
+    if (streakSendRuns.size <= 60) break;
+  }
+}
+
+// 使用目标账号备份的 accessToken 直接通过官方云端会话接口发消息，不切换当前登录账号、
+// 不刷新 WorkBuddy 窗口、也不在本地数据库建立冗余会话。
+function startStreakSendCloudRun(uid, token, config) {
+  pruneStreakSendRuns();
+  const id = 'streak_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex');
+  const run = {
+    id,
+    uid,
+    status: 'running',
+    model: config.model,
+    startedAt: Date.now(),
+    finishedAt: 0,
+    error: '',
+    conversationId: '',
+    activated: false,
+    streakDays: null,
+  };
+  streakSendRuns.set(id, run);
+  (async () => {
+    try {
+      const created = await activateGrowthAccount(token, {
+        apiHost: PROFILE.apiHost,
+        prompt: config.message,
+        model: config.model,
+        purpose: 'streak-send',
+        timeoutMs: 90000,
+      });
+      run.conversationId = String(created && created.conversationId || '');
+      let active = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try { active = await fetchGrowthTodayActive(token, { apiHost: PROFILE.apiHost }); } catch (_) {}
+        if (active && active.is_active === true) break;
+        if (attempt < 3) await sleep(1500);
+      }
+      run.activated = !!(active && active.is_active === true);
+      try {
+        const streak = await growthStreakCache.get(uid, { force: true });
+        if (streak && streak.status === 'ready' && Number.isSafeInteger(streak.days)) run.streakDays = streak.days;
+      } catch (_) {}
+      // 服务端连续登录天数比热力墙延迟约 30 秒刷新，后台补刷一次缓存确保面板尽快同步最新天数。
+      const delayedRefresh = setTimeout(() => {
+        growthStreakCache.get(uid, { force: true }).catch(() => {});
+      }, 35000);
+      delayedRefresh.unref && delayedRefresh.unref();
+      run.status = 'success';
+      run.finishedAt = Date.now();
+      log(`[streak-send] 账号 ${uid} 免切号云端发送完成（model=${config.model}, active=${run.activated}, conv=${run.conversationId || '-'}）`);
+    } catch (error) {
+      const rawMsg = String(error && error.message || error || '云端发送失败');
+      run.status = 'failed';
+      run.finishedAt = Date.now();
+      run.error = /HTTP\s*(401|403)|未授权|token|过期/i.test(rawMsg)
+        ? '该账号登录身份已过期，请先重新登录一次再发送'
+        : redactDiagnosticText(rawMsg, 220);
+      log(`[streak-send] 账号 ${uid} 免切号云端发送失败: ${redactDiagnosticText(rawMsg, 200)}`);
+    }
+  })();
+  return run;
 }
 
 function automationAgentSurfaceExpression(focusComposer) {
@@ -13292,7 +13319,7 @@ function handleApi(req, res) {
     });
   }
 
-  // 连续登录手动发送：读取配置与可选分组/会话/模型（只读，不发送）
+  // 连续登录手动发送（免切号云端直发）：读取配置与可选官方云端模型（只读，不发送）
   if (req.method === 'GET' && p === '/api/growth/streak-send/options') {
     const uid = String(url.searchParams.get('uid') || '').trim();
     if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
@@ -13300,50 +13327,11 @@ function handleApi(req, res) {
     return (async () => {
       try {
         const config = streakSend.readConfig(DATA_DIR);
-        let groups = [];
-        try {
-          const rows = await sqliteQuery(
-            'SELECT id, name, primary_folder_path, create_folder_path FROM spaces WHERE user_id = ? AND (deleted_at IS NULL OR deleted_at < 0) ORDER BY sort_order, name;',
-            [uid],
-          );
-          groups = streakSend.normalizeGroups(rows.map((row) => ({
-            id: row.id,
-            name: row.name,
-            path: row.primary_folder_path || row.create_folder_path || '',
-          })));
-        } catch (_) {}
-        let conversations = [];
-        try {
-          const rows = await sqliteQuery(
-            'SELECT id, title, custom_title, cwd, space_id, updated_at, last_activity_at FROM sessions WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 ORDER BY COALESCE(last_activity_at, updated_at, created_at) DESC LIMIT 500;',
-            [uid],
-          );
-          conversations = streakSend.normalizeConversations(rows.map((row) => ({
-            id: row.id,
-            title: row.custom_title || row.title || '',
-            cwd: row.cwd,
-            spaceId: row.space_id,
-            updatedAt: Number(row.last_activity_at || row.updated_at || 0) || 0,
-          })));
-        } catch (_) {}
-        if (!groups.length) {
-          const seen = new Set();
-          for (const conv of conversations) {
-            const cwd = String(conv.cwd || '').trim();
-            if (!cwd) continue;
-            const key = cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-            if (seen.has(key)) continue;
-            seen.add(key);
-            groups.push({ id: '', name: cwd.split(/[\\/]/).filter(Boolean).pop() || cwd, path: cwd });
-          }
-        }
         const models = await streakSendReadModelOptions(false);
         return json(res, 200, {
           ok: true,
           uid,
           config,
-          groups,
-          conversations,
           models,
           defaultModel: streakSend.pickDefaultModel(models),
         });
@@ -13353,7 +13341,7 @@ function handleApi(req, res) {
     })();
   }
 
-  // 连续登录手动发送：保存配置（分组、消息内容、模型、按账号绑定的会话）
+  // 连续登录手动发送：保存配置（消息内容、模型）
   if (req.method === 'POST' && p === '/api/growth/streak-send/config') {
     return readBody(req).then((body) => {
       try {
@@ -13366,122 +13354,51 @@ function handleApi(req, res) {
     });
   }
 
-  // 连续登录手动发送：查询进行中或最近刚完成的发送任务，供跨账号重载后前端恢复状态
+  // 连续登录手动发送：查询单条（?id=）或全部进行中/最近 90 秒内完成的免切号云端发送任务
   if (req.method === 'GET' && p === '/api/growth/streak-send/status') {
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (id) {
+      const run = streakSendRuns.get(id);
+      if (!run) return json(res, 404, { ok: false, error: '发送任务不存在' });
+      return json(res, 200, { ok: true, run: publicStreakSendRun(run) });
+    }
     const now = Date.now();
     const runs = [];
-    for (const run of automationRuns.values()) {
-      if (!run || !String(run.taskId || '').startsWith('streak-send-')) continue;
+    for (const run of streakSendRuns.values()) {
+      if (!run) continue;
       if (run.status === 'running' || (run.finishedAt && now - run.finishedAt < 90000)) {
-        const uid = String(run.taskId).slice('streak-send-'.length);
-        runs.push({ uid, ...automationPublicRun(run) });
+        runs.push(publicStreakSendRun(run));
       }
     }
     runs.sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0));
     return json(res, 200, { ok: true, runs });
   }
 
-  // 连续登录手动发送：针对指定账号发送一条配置好的消息（每次手动触发）
+  // 连续登录手动发送：用目标账号备份凭据在云端直发消息，不切换账号、不刷新窗口、不建本地会话
   if (req.method === 'POST' && p === '/api/growth/streak-send/run') {
     return readBody(req).then(async (body) => {
       const uid = String(body && body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
-      if (!fs.existsSync(accountBackupFile(uid))) return json(res, 404, { ok: false, error: '账号备份不存在' });
+      const file = accountBackupFile(uid);
+      if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
       const config = streakSend.readConfig(DATA_DIR);
       if (!config.message) return json(res, 400, { ok: false, error: '请先配置要发送的消息内容' });
       if (!config.model) return json(res, 400, { ok: false, error: '请先配置模型' });
-      const taskId = 'streak-send-' + uid;
-      const running = Array.from(automationRuns.values()).find((run) => run.taskId === taskId && run.status === 'running');
-      if (running) return json(res, 409, { ok: false, error: '该账号的连续登录消息正在发送', run: automationPublicRun(running) });
-      // 跨账号发送前执行与手动切换一致的安全闸门：有会话正在运行、正在同步或存在未处理分叉时拦截，
-      // 避免强行切走当前账号打断正在执行的任务或触发同步失败卡在错误账号。
-      const activeAccount = currentAccount() || {};
-      const sourceUid = String(activeAccount.uid || '').trim();
-      if (sourceUid && sourceUid !== uid) {
-        if (accountSwitchInProgress || autoCopyWorkerRunning || autoCopyQueue.length || sessionCopyLocks.size) {
-          return json(res, 409, { ok: false, code: 'switch-busy', error: '当前正在切换账号或同步会话，请稍后再发送' });
-        }
-        try {
-          const busy = await listRunningSessions(sourceUid);
-          if (busy.running.length) {
-            log(`[streak-send] 已暂停跨账号发送：当前账号仍有 ${busy.running.length} 个会话在运行（probed=${busy.probed}）`);
-            return json(res, 409, {
-              ok: false,
-              code: 'session-busy',
-              error: `当前账号还有 ${busy.running.length} 个会话仍在运行，请等待完成或停止后再跨账号发送`,
-              sourceUid,
-              sourceName: activeAccount.nickname || '',
-              running: busy.running.slice(0, 20),
-              probed: busy.probed,
-            });
-          }
-          await assertNoAccountSwitchConflict(sourceUid, uid);
-          assertAutoCopySucceeded(accountSyncFailures.get(sourceUid));
-          let latestJob = null;
-          for (const job of autoCopyJobs.values()) if (job.targetUid === sourceUid) latestJob = job;
-          assertAutoCopySucceeded(latestJob);
-        } catch (gateError) {
-          if (gateError && gateError.code === 'session-conflict') {
-            return json(res, 409, {
-              ok: false,
-              code: 'session-conflict',
-              error: gateError.message,
-              conflicts: Array.isArray(gateError.conflicts) ? gateError.conflicts : [],
-            });
-          }
-          return json(res, 409, { ok: false, code: 'sync-blocked', error: gateError && gateError.message || '当前账号状态暂不允许切换' });
-        }
-      }
+      const running = Array.from(streakSendRuns.values()).find((run) => run.uid === uid && run.status === 'running');
+      if (running) return json(res, 409, { ok: false, error: '该账号的连续登录消息正在后台发送中', run: publicStreakSendRun(running) });
+      let token = '';
       try {
-        let conversations = [];
-        try {
-          const rows = await sqliteQuery(
-            'SELECT id, title, custom_title, cwd, space_id, updated_at, last_activity_at FROM sessions WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 ORDER BY COALESCE(last_activity_at, updated_at, created_at) DESC LIMIT 500;',
-            [uid],
-          );
-          conversations = streakSend.normalizeConversations(rows.map((row) => ({
-            id: row.id,
-            title: row.custom_title || row.title || '',
-            cwd: row.cwd,
-            spaceId: row.space_id,
-            updatedAt: Number(row.last_activity_at || row.updated_at || 0) || 0,
-          })));
-        } catch (_) {}
-        const target = streakSend.resolveTarget(uid, config, conversations);
-        const task = streakSend.buildTask(uid, config, target);
-        const run = startAutomationRun(task);
-        run.completion.then(async () => {
-          if (run.status !== 'success') return;
-          const receipt = run.result && run.result.context && run.result.context.vars && run.result.context.vars.receipt;
-          if (!receipt || !receipt.conversationId) return;
-          let boundTitle = target.conversationTitle || '';
-          if (!boundTitle) {
-            try {
-              const titleRows = await sqliteQuery(
-                "SELECT COALESCE(NULLIF(custom_title, ''), title) AS title FROM sessions WHERE id = ? AND user_id = ? AND deleted_at IS NULL LIMIT 1;",
-                [receipt.conversationId, uid],
-              );
-              if (titleRows && titleRows[0] && titleRows[0].title) boundTitle = String(titleRows[0].title).trim();
-            } catch (_) {}
-          }
-          try {
-            const latest = streakSend.readConfig(DATA_DIR);
-            const next = streakSend.bindConversation(latest, uid, receipt.conversationId, boundTitle);
-            streakSend.writeConfig(DATA_DIR, next);
-          } catch (_) {}
-        }).catch(() => {});
-        log(`[streak-send] 账号 ${uid} 开始发送连续登录消息（${target.conversationId ? '复用会话 ' + target.conversationId : '新建会话'}）`);
-        return json(res, 202, {
-          ok: true,
-          uid,
-          runId: run.id,
-          target: { conversationId: target.conversationId, create: target.create, cwd: target.cwd },
-        });
+        const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
+        token = wdCompatAuthToken(j.auth);
       } catch (error) {
-        log(`[streak-send] 账号 ${uid} 启动失败: ${error && error.message || error}`);
-        return json(res, 500, { ok: false, error: error && error.message || '启动连续登录消息发送失败' });
+        log(`[streak-send] 读取 ${uid} 凭据备份失败: ${redactDiagnosticText(error && error.message || error, 120)}`);
+        return json(res, 500, { ok: false, error: '读取账号凭据备份失败' });
       }
+      if (!token) return json(res, 400, { ok: false, error: '该账号备份中缺少有效登录凭据，请先登录一次' });
+      const run = startStreakSendCloudRun(uid, token, config);
+      log(`[streak-send] 账号 ${uid} 开始免切号云端发送连续登录消息（model=${config.model}）`);
+      return json(res, 202, { ok: true, uid, runId: run.id, mode: 'cloud', model: config.model });
     });
   }
 
