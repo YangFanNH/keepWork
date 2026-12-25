@@ -165,4 +165,150 @@ function pruneDeleteBackups(root, { now = Date.now(), maxAgeMs = DEFAULT_RETENTI
   return { removed, kept, bytes };
 }
 
-module.exports = { createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups, DEFAULT_RETENTION_MS, MAX_BACKUP_FILES };
+// 校验并解析待删除的备份目录：必须严格位于 root 内、不含符号链接、且带有效 record.json 清单。
+function directorySizeBytes(dir, fs, path) {
+  let total = 0;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return 0; }
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) total += directorySizeBytes(full, fs, path);
+    else if (entry.isFile()) {
+      try { total += fs.lstatSync(full).size; } catch (_) {}
+    }
+  }
+  return total;
+}
+
+function resolveSafeBackupDir(root, dir, { fs = fsDefault, path = pathDefault } = {}) {
+  if (!root || !dir) {
+    const err = new Error('需要指定备份目录');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  let resolvedRoot;
+  try { resolvedRoot = fs.realpathSync(path.resolve(root)); }
+  catch (error) {
+    if (error && error.code === 'ENOENT') {
+      const err = new Error('备份根目录不存在');
+      err.code = 'INVALID_BACKUP_PATH';
+      throw err;
+    }
+    throw error;
+  }
+  const resolvedDir = path.resolve(dir);
+  if (!resolvedDir.startsWith(resolvedRoot + path.sep)) {
+    const err = new Error('备份路径无效');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  let stat;
+  try { stat = fs.lstatSync(resolvedDir); }
+  catch (error) {
+    if (error && error.code === 'ENOENT') {
+      const err = new Error('备份目录不存在或已被删除');
+      err.code = 'BACKUP_NOT_FOUND';
+      throw err;
+    }
+    throw error;
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    const err = new Error('备份路径无效（不是普通目录）');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  // 逐级检查 root 到目标目录之间不能包含符号链接
+  const rel = path.relative(resolvedRoot, resolvedDir);
+  let cursor = resolvedRoot;
+  for (const part of rel.split(path.sep).filter(Boolean)) {
+    cursor = path.join(cursor, part);
+    const partStat = fs.lstatSync(cursor);
+    if (partStat.isSymbolicLink() || !partStat.isDirectory()) {
+      const err = new Error('备份路径包含符号链接，已拒绝删除');
+      err.code = 'INVALID_BACKUP_PATH';
+      throw err;
+    }
+  }
+  const realDir = fs.realpathSync(resolvedDir);
+  if (!realDir.startsWith(resolvedRoot + path.sep)) {
+    const err = new Error('备份路径越界，已拒绝删除');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  const manifestFile = path.join(resolvedDir, 'record.json');
+  let manifestStat;
+  try { manifestStat = fs.lstatSync(manifestFile); }
+  catch (_) {
+    const err = new Error('不是有效的删除备份（缺少 record.json）');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+    const err = new Error('不是有效的删除备份（清单文件异常）');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(manifestFile, 'utf8')); }
+  catch (_) {
+    const err = new Error('不是有效的删除备份（清单解析失败）');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  if (!meta || meta.kind !== 'keepWork-session-delete-backup' || meta.version !== 1) {
+    const err = new Error('不是有效的删除备份');
+    err.code = 'INVALID_BACKUP_PATH';
+    throw err;
+  }
+  const bytes = Array.isArray(meta.files)
+    ? meta.files.reduce((sum, item) => sum + Number(item && item.size || 0), 0)
+    : directorySizeBytes(resolvedDir, fs, path);
+  return { resolvedRoot, resolvedDir, meta, bytes };
+}
+
+// 主动彻底删除单条备份（物理移除目录与文件，顺带清理空的日期父目录）。
+function removeDeleteBackup(root, dir, { fs = fsDefault, path = pathDefault } = {}) {
+  const { resolvedRoot, resolvedDir, meta, bytes } = resolveSafeBackupDir(root, dir, { fs, path });
+  fs.rmSync(resolvedDir, { recursive: true, force: true });
+  const dayDir = path.dirname(resolvedDir);
+  if (dayDir !== resolvedRoot && dayDir.startsWith(resolvedRoot + path.sep)) {
+    try {
+      if (!fs.readdirSync(dayDir).length) fs.rmdirSync(dayDir);
+    } catch (_) {}
+  }
+  return { removed: 1, bytes, id: String(meta.id || ''), uid: String(meta.uid || ''), dir: resolvedDir };
+}
+
+// 批量彻底删除指定备份，或清空全部删除备份（不传 dirs 时遍历全部有效备份目录）。
+function clearDeleteBackups(root, { dirs = null, fs = fsDefault, path = pathDefault } = {}) {
+  const targets = Array.isArray(dirs)
+    ? Array.from(new Set(dirs.map((item) => String(item || '').trim()).filter(Boolean)))
+    : listDeleteBackups(root, { fs, path, limit: Number.MAX_SAFE_INTEGER }).map((item) => item.dir);
+  let removed = 0;
+  let bytes = 0;
+  let failed = 0;
+  const errors = [];
+  for (const dir of targets) {
+    try {
+      const result = removeDeleteBackup(root, dir, { fs, path });
+      removed += result.removed;
+      bytes += result.bytes;
+    } catch (error) {
+      failed += 1;
+      if (errors.length < 10) errors.push(String(error && error.message || error));
+    }
+  }
+  return { removed, bytes, failed, errors };
+}
+
+module.exports = {
+  createDeleteBackup,
+  readDeleteBackup,
+  listDeleteBackups,
+  pruneDeleteBackups,
+  removeDeleteBackup,
+  clearDeleteBackups,
+  DEFAULT_RETENTION_MS,
+  MAX_BACKUP_FILES,
+};

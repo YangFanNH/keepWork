@@ -63,6 +63,24 @@ console.log('场景 4：后端契约仍成立');
     fs.readFileSync(path.join(__dirname, '..', 'scripts', 'session-delete-backup.js'), 'utf8')));
 }
 
+console.log('场景 5：主动彻底删除（单条 + 清空全部）');
+{
+  const backupMod = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'session-delete-backup.js'), 'utf8');
+  check('每条备份有「彻底删除」按钮', /data-bk-delete=/.test(inject) && /彻底删除/.test(inject));
+  check('底部有「清空全部备份」按钮', /id="wbs-bk-clear-all"/.test(inject) && /清空全部备份/.test(inject));
+  check('删除与清空走事件绑定',
+    /closest\('\[data-bk-delete\]'\)/.test(inject) && /clearAllBackups/.test(inject));
+  check('删除与清空均有二次确认且提示无法恢复',
+    /确定彻底删除备份/.test(inject) && /确定彻底清空全部/.test(inject) && /删除后无法恢复/.test(inject));
+  check('前端调用主动删除 API', /api\('\/api\/sessions\/delete-backups\/delete'/.test(inject));
+  check('后端提供主动删除路由', /p === '\/api\/sessions\/delete-backups\/delete'/.test(daemon));
+  check('后端备份删除模块导出 removeDeleteBackup 与 clearDeleteBackups',
+    /function removeDeleteBackup\(/.test(backupMod) && /function clearDeleteBackups\(/.test(backupMod));
+  check('后端删除前校验路径不越界与清单有效',
+    /resolveSafeBackupDir/.test(backupMod) && /keepWork-session-delete-backup/.test(backupMod));
+  check('清空全部不受默认列表 200 条上限限制', /limit:\s*Number\.MAX_SAFE_INTEGER/.test(backupMod));
+}
+
 console.log('');
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);

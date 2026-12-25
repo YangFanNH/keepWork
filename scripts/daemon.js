@@ -37,7 +37,7 @@ const { createSessionPinSync, readPinsInRenderer, applyPinsInRenderer } = requir
 const { planSpaceMerge, registerCreatedSpace, createSpaceMergeStore, normalizeSpace, matchSpaces, spaceForCwd } = require('./session-space-sync');
 const { planLifecycleMerge, normalizeLifecycle, createLifecycleStore } = require('./session-lifecycle-sync');
 const { planTaskFlagAlign, createSessionAttrStore } = require('./session-attr-sync');
-const { createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups } = require('./session-delete-backup');
+const { createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups, removeDeleteBackup, clearDeleteBackups } = require('./session-delete-backup');
 const {createCodeBuddyFiles} = require('./codebuddy-files.js');
 const { createAccountCreditCache } = require('./account-credit-cache.js');
 const { spawn, spawnSync, execFile } = require('child_process');
@@ -7365,7 +7365,8 @@ async function backupAndDeleteSession(uid, id, reason) {
   if (!codeBuddyFiles) deleteSessionFiles(PROFILE.dataRoot, id);
   recordSessionDeletion(DATA_DIR, [{ id, user_id: uid }]);
   await sqliteRun('DELETE FROM sessions WHERE id = ? AND user_id = ?;', [id, uid]);
-  await sqliteRun('DELETE FROM session_usage WHERE session_id = ?;', [id]).catch(() => null);
+  await deleteSessionSubtableRows([id]);
+  if (!codeBuddyFiles) deleteEdgeSyncMappings(PROFILE.dataRoot, [id]);
   return backup;
 }
 
@@ -7928,8 +7929,58 @@ function removeSessionAppCache(wbHome, id) {
   return true;
 }
 
-// 真实删除会话的消息文件：projects/<项目>/<id>.jsonl + <id>/、workspace/sessions/<id>/、
-// tasks/<id>/、file-history/<id>/、artifact-index/<id>.json（全部按会话 id 精确删除，不可恢复）
+// 真实删除会话的数据库附属表行（兼容不含某表的旧版本 DB）。
+async function deleteSessionSubtableRows(ids) {
+  const unique = Array.from(new Set((Array.isArray(ids) ? ids : []).map(String).filter(isValidSessionId)));
+  if (!unique.length) return;
+  for (let index = 0; index < unique.length; index += 80) {
+    const chunk = unique.slice(index, index + 80);
+    const placeholders = sqlPlaceholders(chunk);
+    await sqliteRun('DELETE FROM session_usage WHERE session_id IN (' + placeholders + ');', chunk).catch(() => null);
+    await sqliteRun('DELETE FROM session_turn_interruptions WHERE session_id IN (' + placeholders + ');', chunk).catch(() => null);
+    await sqliteRun('DELETE FROM session_model_switch_events WHERE session_id IN (' + placeholders + ');', chunk).catch(() => null);
+  }
+}
+
+// 清理云端 edge-sync 本地映射表记录（best-effort，不阻断主删除）。
+function deleteEdgeSyncMappings(wbHome, ids) {
+  const unique = Array.from(new Set((Array.isArray(ids) ? ids : []).map(String).filter(isValidSessionId)));
+  if (!unique.length || !wbHome) return 0;
+  let dbPath;
+  try { dbPath = path.join(fs.realpathSync(wbHome), 'edge-sync-mapping-v4.db'); }
+  catch (_) { return 0; }
+  if (!fs.existsSync(dbPath)) return 0;
+  let db = null;
+  let removed = 0;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(dbPath);
+    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name)));
+    for (let index = 0; index < unique.length; index += 80) {
+      const chunk = unique.slice(index, index + 80);
+      const placeholders = sqlPlaceholders(chunk);
+      if (tables.has('edge_sync_mapping')) {
+        const info = db.prepare('DELETE FROM edge_sync_mapping WHERE session_id IN (' + placeholders + ')').run(...chunk);
+        removed += Number(info && info.changes || 0);
+      }
+      if (tables.has('edge_sync_image_mapping')) {
+        const info = db.prepare('DELETE FROM edge_sync_image_mapping WHERE session_id IN (' + placeholders + ')').run(...chunk);
+        removed += Number(info && info.changes || 0);
+      }
+    }
+    if (removed) log('[sessions-delete] 已清理 edge-sync 映射记录 ' + removed + ' 条');
+  } catch (error) {
+    log('[sessions-delete] edge-sync 映射清理跳过: ' + error.message);
+  } finally {
+    if (db) { try { db.close(); } catch (_) {} }
+  }
+  return removed;
+}
+
+// 真实删除会话的消息文件：projects/<项目>/<id>.jsonl + <id>/ + <id>.meta.json、workspace/sessions/<id>/、
+// tasks/<id>/、file-history/<id>/、plans/<id>/、changes-detail/<id>/、changes-index/<id>.json、
+// user-display/<id>.json、assistant-display/<id>.json、artifact-index/<id>.json、
+// space-history/conversations/<id>.json、file-tree-manifests/<id>.json（全部按会话 id 精确删除，不可恢复）
 function deleteSessionFiles(wbHome, id) {
   if (codeBuddyFiles) return codeBuddyFiles.remove(id);
   if (!isValidSessionId(id)) throw new Error('无效的会话 ID');
@@ -7952,7 +8003,7 @@ function deleteSessionFiles(wbHome, id) {
       throw e;
     }
   };
-  // 1) projects/<项目hash>/<id>.jsonl 与 <id>/ 目录（消息正文核心）
+  // 1) projects/<项目hash>/<id>.jsonl、<id>/ 目录与 <id>.meta.json（消息正文核心）
   const projDir = path.join(wbHome, 'projects');
   try {
     if (isManagedDirectoryNoFollow(wbHome, projDir)) {
@@ -7964,6 +8015,7 @@ function deleteSessionFiles(wbHome, id) {
         if (!projectStat.isDirectory() || projectStat.isSymbolicLink()) continue;
         if (delOne(pjPath, id + '.jsonl')) removed++;
         if (delOne(pjPath, id)) removed++;
+        if (delOne(pjPath, id + '.meta.json')) removed++;
       }
     }
   } catch (e) {
@@ -7975,8 +8027,22 @@ function deleteSessionFiles(wbHome, id) {
   if (delOne(path.join(wbHome, 'tasks'), id)) removed++;
   // 4) file-history/<id>/
   if (delOne(path.join(wbHome, 'file-history'), id)) removed++;
-  // 5) artifact-index/<id>.json
+  // 5) plans/<id>
+  if (delOne(path.join(wbHome, 'plans'), id)) removed++;
+  // 6) changes-detail/<id>
+  if (delOne(path.join(wbHome, 'changes-detail'), id)) removed++;
+  // 7) changes-index/<id>.json
+  if (delOne(path.join(wbHome, 'changes-index'), id + '.json')) removed++;
+  // 8) user-display/<id>.json
+  if (delOne(path.join(wbHome, 'user-display'), id + '.json')) removed++;
+  // 9) assistant-display/<id>.json
+  if (delOne(path.join(wbHome, 'assistant-display'), id + '.json')) removed++;
+  // 10) artifact-index/<id>.json
   if (delOne(path.join(wbHome, 'artifact-index'), id + '.json')) removed++;
+  // 11) space-history/conversations/<id>.json
+  if (delOne(path.join(wbHome, 'space-history', 'conversations'), id + '.json')) removed++;
+  // 12) file-tree-manifests/<id>.json
+  if (delOne(path.join(wbHome, 'file-tree-manifests'), id + '.json')) removed++;
   if (removed) log('[sessions-delete] 已删除消息文件 ' + id + '（' + removed + ' 项）');
   return removed;
 }
@@ -14213,6 +14279,29 @@ function handleApi(req, res) {
       return json(res, 200, { ok: true, restored: 1, sourceId: backup.record.id, id: newId, targetUid });
     }).catch((e) => json(res, 500, { ok: false, error: e.message }));
   }
+  // 主动彻底删除备份：POST /api/sessions/delete-backups/delete { dir | dirs | all: true }
+  if (req.method === 'POST' && p === '/api/sessions/delete-backups/delete') {
+    return readBody(req).then((body) => {
+      try {
+        let result;
+        if (body && body.all === true) {
+          result = clearDeleteBackups(DELETE_BACKUP_ROOT);
+        } else if (body && Array.isArray(body.dirs)) {
+          if (!body.dirs.length) return json(res, 400, { ok: false, error: '未选择要删除的备份' });
+          result = clearDeleteBackups(DELETE_BACKUP_ROOT, { dirs: body.dirs });
+        } else if (body && typeof body.dir === 'string' && body.dir.trim()) {
+          result = removeDeleteBackup(DELETE_BACKUP_ROOT, body.dir.trim());
+        } else {
+          return json(res, 400, { ok: false, error: '需要指定备份目录或清空全部' });
+        }
+        log(`[sessions-delete] 已彻底删除备份 ${result.removed} 份（释放 ${(Number(result.bytes || 0) / 1048576).toFixed(2)} MB）`);
+        return json(res, 200, { ok: true, removed: result.removed, bytes: result.bytes, failed: result.failed || 0 });
+      } catch (e) {
+        const isInvalid = e && (e.code === 'INVALID_BACKUP_PATH' || e.code === 'BACKUP_NOT_FOUND');
+        return json(res, isInvalid ? 400 : 500, { ok: false, error: e.message });
+      }
+    }).catch((e) => json(res, 400, { ok: false, error: e.message }));
+  }
   // 会话空间列表：GET /api/sessions/workspaces
   if (req.method === 'GET' && p === '/api/sessions/workspaces') {
       return sqliteQuery("SELECT DISTINCT cwd FROM sessions WHERE deleted_at IS NULL AND cwd IS NOT NULL AND cwd != '' ORDER BY cwd;")
@@ -14845,7 +14934,13 @@ function handleApi(req, res) {
         // Keep the family graph until DB deletion succeeds so a failed bulk
         // delete can be previewed and retried with the same linked members.
         recordSessionDeletion(DATA_DIR, matchedRows);
-        if (isSharedSessionsActive()) {
+        await deleteSessionSubtableRows(matchedIds);
+        const sharedActive = isSharedSessionsActive();
+        const edgeIds = sharedActive
+          ? sharedSessions.collectMappedSessionIds(DATA_DIR, matchedIds)
+          : matchedIds;
+        if (!codeBuddyFiles) deleteEdgeSyncMappings(wbHome, edgeIds);
+        if (sharedActive) {
           sharedSessions.removeDeletedSessions(DATA_DIR, PROFILE.dataRoot, matchedIds);
         }
         log(`[sessions-delete] 已真实删除 ${matchedIds.length} 个会话（DB + ${filesRemoved} 项文件，级联副本 ${cascaded}）`);
@@ -15814,6 +15909,7 @@ function ensureDeleteBackupNotice() {
       '也可以调用本地接口：',
       '  GET  /api/sessions/delete-backups',
       '  POST /api/sessions/delete-backups/restore { "dir": "...", "targetUid": "..." }',
+      '  POST /api/sessions/delete-backups/delete { "dir" | "dirs" | "all": true }',
       '',
     ].join('\r\n');
     let current = '';

@@ -5826,6 +5826,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-qp-edit-save">保存</button></div>' +
         '</div>';
       (panel || root).appendChild(mask);
+      if (typeof bindModalScrollIsolation === 'function') bindModalScrollIsolation(mask);
       var ta = mask.querySelector('#wbs-qp-textarea');
       var err = mask.querySelector('#wbs-qp-error');
       if (editing) ta.value = editing.text;
@@ -5865,6 +5866,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-qp-del-ok">删除</button></div>' +
         '</div>';
       (panel || root).appendChild(mask);
+      if (typeof bindModalScrollIsolation === 'function') bindModalScrollIsolation(mask);
       function closeQpDel() { if (mask.parentNode) mask.parentNode.removeChild(mask); }
       mask.querySelector('#wbs-qp-del-cancel').addEventListener('click', closeQpDel);
       mask.addEventListener('click', function (ev) { if (ev.target === mask) closeQpDel(); });
@@ -8690,6 +8692,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       try { return localStorage.getItem(WBS_INITIAL_AUTO_COPY_ALL_KEY) === '1'; } catch (_) { return false; }
     }
 
+    // 统一弹窗滚轮/触摸隔离：阻止事件穿透到背景面板或宿主页面，非可滚区域禁止滚动避免双滚动冲突。
+    function modalHasScrollableAncestor(target, boundary, deltaY, deltaX) {
+      var cursor = target && target.nodeType === 1 ? target : (target && target.parentElement);
+      var horizontal = Math.abs(Number(deltaX) || 0) > Math.abs(Number(deltaY) || 0);
+      while (cursor && cursor !== boundary && cursor !== document.body && cursor !== document.documentElement) {
+        var style = null;
+        try { style = window.getComputedStyle(cursor); } catch (_) {}
+        if (style) {
+          if (horizontal && /(auto|scroll)/.test(String(style.overflowX || '')) && cursor.scrollWidth > cursor.clientWidth + 1) return true;
+          if (!horizontal && /(auto|scroll)/.test(String(style.overflowY || '')) && cursor.scrollHeight > cursor.clientHeight + 1) return true;
+        }
+        cursor = cursor.parentElement;
+      }
+      return false;
+    }
+    function bindModalScrollIsolation(mask) {
+      if (!mask || mask.__wbsScrollIsolated) return mask;
+      mask.__wbsScrollIsolated = true;
+      var isolate = function (event) {
+        event.stopPropagation();
+        var dy = typeof event.deltaY === 'number' ? event.deltaY : 0;
+        var dx = typeof event.deltaX === 'number' ? event.deltaX : 0;
+        if (!modalHasScrollableAncestor(event.target, mask, dy, dx) && event.cancelable) {
+          event.preventDefault();
+        }
+      };
+      mask.addEventListener('wheel', isolate, { passive: false });
+      mask.addEventListener('touchmove', isolate, { passive: false });
+      return mask;
+    }
+
     function openInitialAutoCopyAllModal() {
       if (!CAPS.sessions || !panel || initialAutoCopyAllSeen() || panel.querySelector('#wbs-initial-auto-copy-all-mask')) return;
       var previousFocus = document.activeElement;
@@ -8703,6 +8736,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-actions"><button class="wbs-modal-btn wbs-modal-ok" type="button" data-initial-auto-copy-all-save>确定</button></div>' +
         '</div>';
       panel.appendChild(mask);
+      bindModalScrollIsolation(mask);
       applyI18n(mask);
       var save = mask.querySelector('[data-initial-auto-copy-all-save]');
       var busy = false;
@@ -8790,6 +8824,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn" type="button" data-order-cancel>取消</button>' +
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" data-order-save>保存</button></div></div>';
       panel.appendChild(mask);
+      bindModalScrollIsolation(mask);
       var savePersonaSettings = setupPersonaSettings(mask);
       var list = mask.querySelector('.wbs-account-order-list');
       mask.querySelector('[data-rotation-reminder]').checked = rotationReminderEnabled();
@@ -9560,6 +9595,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-streak-send-save-run">保存并发送</button>' +
         '</div></div>';
       (panel || root).appendChild(mask);
+      bindModalScrollIsolation(mask);
       var messageInput = mask.querySelector('#wbs-streak-send-message');
       var modelSelect = mask.querySelector('#wbs-streak-send-model');
       var errorEl = mask.querySelector('#wbs-streak-send-error');
@@ -9822,6 +9858,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-transfer-confirm">' + esc(options.confirmText || '确定') + '</button></div>' +
         '</div>';
       (panel || root).appendChild(mask);
+      bindModalScrollIsolation(mask);
       var input = mask.querySelector('#wbs-transfer-password');
       var error = mask.querySelector('#wbs-transfer-error');
       var confirm = mask.querySelector('#wbs-transfer-confirm');
@@ -10083,6 +10120,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" data-import-copy>复制提示词</button><button class="wbs-modal-btn" type="button" data-import-cancel>取消</button><button class="wbs-modal-btn wbs-modal-ok" type="button" data-import-confirm>选择文件</button></div>' +
         '</div>';
       (panel || root).appendChild(mask);
+      bindModalScrollIsolation(mask);
       var options = mask.querySelectorAll('.wbs-login-option');
       var hint = mask.querySelector('.wbs-import-json-hint');
       var copyBtn = mask.querySelector('[data-import-copy]');
@@ -11053,6 +11091,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         mask.querySelector('.wbs-modal-body').textContent = bodyText;
         mask.querySelector('[data-auto-confirm="ok"]').textContent = confirmText || '删除';
         (panel || root).appendChild(mask);
+        bindModalScrollIsolation(mask);
         function close() { closePanelModal(mask); }
         mask.addEventListener('click', function (event) {
           if (event.target === mask || (event.target.getAttribute && event.target.getAttribute('data-auto-confirm') === 'cancel')) { close(); return; }
@@ -11089,6 +11128,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           });
         }
         (panel || root).appendChild(mask);
+        bindModalScrollIsolation(mask);
         function close() { closePanelModal(mask); }
         mask.__wbsKeyHandler = function (event) { if (event.key === 'Escape') close(); };
         document.addEventListener('keydown', mask.__wbsKeyHandler, true);
@@ -11113,6 +11153,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         mask.className = 'wbs-modal-mask wbs-modal-mask-panel';
         mask.innerHTML = '<div class="wbs-modal wbs-auto-editor-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-auto-editor-title"><div class="wbs-auto-modal-head"><div class="wbs-modal-title" id="wbs-auto-editor-title">编辑任务</div><button class="wbs-auto-modal-close" type="button" title="关闭" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 3l10 10M13 3 3 13"/></svg></button></div><div class="wbs-auto-editor-body"><label class="wbs-auto-field"><span>任务名称</span><input data-auto-field="name" type="text" maxlength="120"></label><label class="wbs-auto-field"><span>任务说明</span><textarea data-auto-field="description" rows="3" maxlength="500"></textarea></label><div class="wbs-auto-field"><span>事件触发（可多选）</span><div class="wbs-auto-trigger-options" data-auto-field="trigger" role="group" aria-label="触发方式"><label><input type="checkbox" value="pageReady"><span>页面就绪</span></label><label><input type="checkbox" value="pageLoaded"><span>页面加载</span></label><label><input type="checkbox" value="accountSwitched"><span>账号切换后</span></label><label><input type="checkbox" value="clientLoaded"><span>客户端加载</span></label><label><input type="checkbox" value="panelOpened"><span>打开面板</span></label></div><div class="wbs-auto-schedule"><label>定时方式 <select data-auto-field="scheduleType" aria-label="定时方式"><option value="manual">不定时</option><option value="interval">按间隔</option><option value="daily">每天</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="once">指定时间一次</option></select></label><label data-schedule-for="interval">每 <input type="number" data-auto-field="intervalValue" min="1" max="10080" step="1" aria-label="间隔数值"><select data-auto-field="intervalUnit" aria-label="间隔单位"><option value="1">分钟</option><option value="60">小时</option><option value="1440">天</option></select></label><label data-schedule-for="monthly">日期 <input type="number" data-auto-field="monthDay" min="1" max="31" aria-label="每月日期"></label><label data-schedule-for="daily weekly monthly">时间 <input type="time" data-auto-field="time" aria-label="执行时间"></label><label data-schedule-for="once">日期时间 <input type="datetime-local" data-auto-field="onceAt" aria-label="执行日期和时间"></label><div class="wbs-auto-weekdays" data-schedule-for="weekly"><label><input type="checkbox" data-auto-weekday="1"><span>周一</span></label><label><input type="checkbox" data-auto-weekday="2"><span>周二</span></label><label><input type="checkbox" data-auto-weekday="3"><span>周三</span></label><label><input type="checkbox" data-auto-weekday="4"><span>周四</span></label><label><input type="checkbox" data-auto-weekday="5"><span>周五</span></label><label><input type="checkbox" data-auto-weekday="6"><span>周六</span></label><label><input type="checkbox" data-auto-weekday="0"><span>周日</span></label><button type="button" class="wbs-auto-textbtn" data-auto-workdays>工作日</button></div><div class="wbs-auto-schedule-hint" data-schedule-for="interval daily weekly monthly once">按电脑本地时间执行；错过不补跑，运行中跳过。</div><div class="wbs-auto-schedule-hint" data-schedule-for="monthly">当月没有该日期时跳过。</div></div></div><label class="wbs-auto-field wbs-auto-steps-field"><span>步骤 JSON</span><textarea data-auto-field="steps" spellcheck="false"></textarea></label></div><div class="wbs-modal-actions wbs-auto-editor-actions"><button class="wbs-modal-btn" type="button" id="wbs-auto-cancel">取消</button>' + (wbsIsBuiltinAutomation(task) ? '' : '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-auto-save">保存</button>') + '</div></div>';
         (panel || root).appendChild(mask);
+        bindModalScrollIsolation(mask);
         var editor = mask.querySelector('.wbs-auto-editor-modal');
         automationState.editingId = task && task.id || null;
         editor.querySelector('[data-auto-field="name"]').value = wbsAutomationText(task, 'name');
@@ -11184,6 +11225,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var viewport = mask.classList.contains('wbs-usage-modal-mask');
         if (viewport) mask.__wbsFocusBefore = document.activeElement;
         (viewport ? root : panel || root).appendChild(mask);
+        bindModalScrollIsolation(mask);
         var close = function () { closePanelModal(mask); };
         mask.querySelector('[data-auto-close]').addEventListener('click', close);
         mask.addEventListener('click', function (e) { if (viewport) e.stopPropagation(); if (e.target === mask) close(); });
@@ -11467,13 +11509,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-modal-mask wbs-modal-mask-panel" id="wbs-bk-modal" style="display:none">' +
         '<div class="wbs-modal wbs-bk-dialog" role="dialog" aria-modal="true" aria-labelledby="wbs-bk-title">' +
         '<div class="wbs-modal-title" id="wbs-bk-title">已删除会话的备份</div>' +
-        '<div class="wbs-bk-hint">真删除的会话在这里保留 30 天。恢复会把它作为新会话加回所选账号，并按工作目录归回原分组。</div>' +
+        '<div class="wbs-bk-hint">真删除的会话在这里保留 30 天。恢复会把它作为新会话加回所选账号，并按工作目录归回原分组；也可以随时手动彻底删除释放空间。</div>' +
         '<div class="wbs-bk-toolbar">' +
         '<input type="search" class="wbs-bk-search" id="wbs-bk-search" placeholder="搜索标题或账号…" aria-label="搜索备份">' +
         '<span class="wbs-bk-summary" id="wbs-bk-summary"></span>' +
         '</div>' +
         '<div class="wbs-modal-body wbs-bk-body" id="wbs-bk-body"></div>' +
-        '<div class="wbs-modal-actions"><button type="button" class="wbs-modal-btn" id="wbs-bk-close">关闭</button></div>' +
+        '<div class="wbs-modal-actions wbs-bk-foot">' +
+        '<button type="button" class="wbs-modal-btn wbs-modal-danger-ghost" id="wbs-bk-clear-all" hidden>清空全部备份</button>' +
+        '<button type="button" class="wbs-modal-btn" id="wbs-bk-close">关闭</button>' +
+        '</div>' +
         '</div></div>' +
         '<div class="wbs-sess-alert" id="wbs-sess-alert" hidden>' +
         '<span class="wbs-sess-alert-ico" aria-hidden="true">!</span>' +
@@ -11956,11 +12001,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }).catch(function () {});
     }
     function openSharedSessionsModal() {
-      var mask = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal');
-      var titleEl = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-title');
-      var bodyEl = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-body');
-      var okBtn = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-ok');
-      var cancelBtn = sessionsPane && sessionsPane.querySelector('#wbs-shared-modal-cancel');
+      var mask = sessOverlayEl('#wbs-shared-modal');
+      var titleEl = sessOverlayEl('#wbs-shared-modal-title');
+      var bodyEl = sessOverlayEl('#wbs-shared-modal-body');
+      var okBtn = sessOverlayEl('#wbs-shared-modal-ok');
+      var cancelBtn = sessOverlayEl('#wbs-shared-modal-cancel');
       if (!mask || !bodyEl || !okBtn) return;
       var enabled = !!(sessionsState.sharedMode && sessionsState.sharedMode.enabled);
       var close = function () { mask.style.display = 'none'; };
@@ -12278,10 +12323,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var ex = sessionsPane.querySelector('#wbs-sess-export');
       var dl = sessionsPane.querySelector('#wbs-sess-delete');
       var da = sessionsPane.querySelector('#wbs-sess-delete-all');
-      if (cp) cp.style.display = n ? '' : 'none';
+      var sharedOn = !!(sessionsState.sharedMode && sessionsState.sharedMode.enabled);
+      if (cp) cp.style.display = (n && !sharedOn) ? '' : 'none';
       if (ex) ex.style.display = n ? '' : 'none';
       if (dl) dl.style.display = n ? '' : 'none';
-      if (da) da.style.display = n ? '' : 'none';
+      if (da) da.style.display = (n && !sharedOn) ? '' : 'none';
       syncCheckAllBtn();
     }
     // 全选按钮：根据当前是否全选切换图标（勾选框 空/勾选 两种状态）与文案
@@ -12375,6 +12421,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }).catch(function () { return []; });
     }
 
+    // 面板级会话二级弹窗统一提升到 .wbs-panel 直接子元素下，避开 .wbs-pcard 的 backdrop-filter 包含块。
+    function sessOverlayEl(selector) {
+      return (sessionsPane && sessionsPane.querySelector(selector))
+        || (panel && panel.querySelector(selector))
+        || (root && root.querySelector(selector));
+    }
+
     // ===== 冲突解决向导：共同祖先 → 逐条选择 → 结果预览 → 确认提交 =====
     // 依据 VS Code 三方合并（必须显示共同祖先）、GitHub Web（全部解决后才出现提交）、
     // syncthis chunk-by-chunk（逐条决定）、OneDrive（不确定时都保留）。
@@ -12437,8 +12490,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return '记录';
     }
     function renderWizard() {
-      var body = sessionsPane && sessionsPane.querySelector('#wbs-wiz-body');
-      var foot = sessionsPane && sessionsPane.querySelector('#wbs-wiz-foot');
+      var body = sessOverlayEl('#wbs-wiz-body');
+      var foot = sessOverlayEl('#wbs-wiz-foot');
       if (!body) return;
       var diff = wizardState.diff;
       if (wizardState.loading) {
@@ -12618,13 +12671,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function openWizard(lineageId) {
-      var mask = sessionsPane && sessionsPane.querySelector('#wbs-wiz-modal');
+      var mask = sessOverlayEl('#wbs-wiz-modal');
       if (!mask) return;
       mask.style.display = '';
       loadWizard(lineageId);
     }
     function closeWizard() {
-      var mask = sessionsPane && sessionsPane.querySelector('#wbs-wiz-modal');
+      var mask = sessOverlayEl('#wbs-wiz-modal');
       if (mask) mask.style.display = 'none';
       wizardState = { lineageId: '', diff: null, picks: {}, loading: false, error: '', submitting: false };
     }
@@ -12657,8 +12710,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function openDivergedModal() {
-      var mask = sessionsPane && sessionsPane.querySelector('#wbs-div-modal');
-      var body = sessionsPane && sessionsPane.querySelector('#wbs-div-body');
+      var mask = sessOverlayEl('#wbs-div-modal');
+      var body = sessOverlayEl('#wbs-div-body');
       if (!mask || !body) return;
       mask.style.display = '';
       body.innerHTML = '<div class="wbs-div-empty">读取中…</div>';
@@ -12672,14 +12725,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function closeDivergedModal() {
-      var mask = sessionsPane && sessionsPane.querySelector('#wbs-div-modal');
+      var mask = sessOverlayEl('#wbs-div-modal');
       if (mask) mask.style.display = 'none';
     }
 
-    // ===== 已删除会话的备份：列表 / 搜索 / 恢复 =====
-    // 后端早已有 /api/sessions/delete-backups 与 restore，但只有 CLI 入口，
-    // 用户在面板里看不到自己删过什么、还能不能救回来。
-    var backupState = { list: [], keyword: '', busyDir: '' };
+    // ===== 已删除会话的备份：列表 / 搜索 / 恢复 / 彻底删除 =====
+    // 后端提供 /api/sessions/delete-backups、restore 与 delete。
+    var backupState = { list: [], keyword: '', busyDir: '', busyAction: '', clearing: false };
 
     function backupAccountName(uid) {
       var accounts = (sessionsState && sessionsState.accounts) || [];
@@ -12722,20 +12774,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function renderBackups() {
-      var body = sessionsPane && sessionsPane.querySelector('#wbs-bk-body');
-      var summary = sessionsPane && sessionsPane.querySelector('#wbs-bk-summary');
+      var body = sessOverlayEl('#wbs-bk-body');
+      var summary = sessOverlayEl('#wbs-bk-summary');
+      var clearBtn = sessOverlayEl('#wbs-bk-clear-all');
       if (!body) return;
       var all = backupState.list;
       var list = filteredBackups();
       var totalBytes = all.reduce(function (sum, item) { return sum + Number(item.bytes || 0); }, 0);
+      var anyBusy = !!(backupState.busyDir || backupState.clearing);
       if (summary) {
         summary.textContent = all.length
           ? '共 ' + all.length + ' 份 · ' + sessionCopySizeText(totalBytes) + ' · 保留 30 天'
           : '暂无备份';
       }
+      if (clearBtn) {
+        clearBtn.hidden = !all.length;
+        clearBtn.disabled = anyBusy;
+        clearBtn.textContent = backupState.clearing ? '清空中…' : '清空全部备份';
+      }
       if (!all.length) {
         body.innerHTML = '<div class="wbs-bk-empty"><strong>还没有删除备份</strong>' +
-          '<span>在会话列表里删除会话后，这里会保留 30 天的完整备份（消息、附件与元数据），随时可以恢复。</span></div>';
+          '<span>在会话列表里删除会话后，这里会保留 30 天的完整备份（消息、附件与元数据），随时可以恢复或手动彻底删除。</span></div>';
         return;
       }
       if (!list.length) {
@@ -12746,7 +12805,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       body.innerHTML = list.map(function (item) {
         var remaining = Number(item.remainingDays || 0);
         var urgent = remaining <= 3;
-        var busy = backupState.busyDir === item.dir;
+        var restoringThis = backupState.busyDir === item.dir && backupState.busyAction === 'restore';
+        var deletingThis = backupState.busyDir === item.dir && backupState.busyAction === 'delete';
         return '<div class="wbs-bk-item" data-bk-dir="' + escAttr(String(item.dir || '')) + '">' +
           '<div class="wbs-bk-main">' +
           '<div class="wbs-bk-title">' + esc(String(item.title || '（无标题会话）')) + '</div>' +
@@ -12759,14 +12819,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           '<span class="wbs-bk-left' + (urgent ? ' is-urgent' : '') + '" title="备份到期后会被自动清理">' +
           (remaining > 0 ? '剩余 ' + remaining + ' 天' : '即将清理') + '</span>' +
           '<button class="wbs-sess-bbtn wbs-bk-restore" type="button" data-bk-restore="' + escAttr(String(item.dir || '')) + '"' +
-          (busy ? ' disabled' : '') + '>' + (busy ? '恢复中…' : '恢复') + '</button>' +
+          (anyBusy ? ' disabled' : '') + '>' + (restoringThis ? '恢复中…' : '恢复') + '</button>' +
+          '<button class="wbs-sess-bbtn wbs-bk-delete" type="button" data-bk-delete="' + escAttr(String(item.dir || '')) + '"' +
+          (anyBusy ? ' disabled' : '') + '>' + (deletingThis ? '删除中…' : '彻底删除') + '</button>' +
           '</div></div>';
       }).join('');
     }
 
     function openBackupsModal() {
-      var mask = sessionsPane && sessionsPane.querySelector('#wbs-bk-modal');
-      var body = sessionsPane && sessionsPane.querySelector('#wbs-bk-body');
+      var mask = sessOverlayEl('#wbs-bk-modal');
+      var body = sessOverlayEl('#wbs-bk-body');
       if (!mask || !body) return;
       mask.style.display = '';
       body.innerHTML = '<div class="wbs-bk-empty"><strong>读取中…</strong></div>';
@@ -12774,13 +12836,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function closeBackupsModal() {
-      var mask = sessionsPane && sessionsPane.querySelector('#wbs-bk-modal');
+      var mask = sessOverlayEl('#wbs-bk-modal');
       if (mask) mask.style.display = 'none';
     }
 
     function restoreBackup(dir, button) {
       var target = String(dir || '').trim();
-      if (!target || backupState.busyDir) return;
+      if (!target || backupState.busyDir || backupState.clearing) return;
       // 恢复到当前查看的账号；未指定账号时由后端落到当前登录账号。
       var targetUid = sessionsState.uid === '' ? '' : (sessionsState.uid || sessionsState.currentUid || '');
       var accountName = targetUid ? backupAccountName(targetUid) : '当前账号';
@@ -12790,6 +12852,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       );
       if (!confirmed) return;
       backupState.busyDir = target;
+      backupState.busyAction = 'restore';
       if (button) button.disabled = true;
       renderBackups();
       api('/api/sessions/delete-backups/restore', {
@@ -12798,14 +12861,80 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         body: JSON.stringify({ dir: target, targetUid: targetUid }),
       }).then(function (result) {
         backupState.busyDir = '';
+        backupState.busyAction = '';
         renderBackups();
         toast('已恢复到「' + accountName + '」，可到会话列表查看', false, root);
         if (typeof loadSessions === 'function') { try { loadSessions(); } catch (_) {} }
         return result;
       }).catch(function (error) {
         backupState.busyDir = '';
+        backupState.busyAction = '';
         renderBackups();
         toast('恢复失败：' + ((error && error.message) || '未知错误'), true, root);
+      });
+    }
+
+    function deleteBackupItem(dir, button) {
+      var target = String(dir || '').trim();
+      if (!target || backupState.busyDir || backupState.clearing) return;
+      var item = backupState.list.find(function (entry) { return String(entry.dir || '') === target; });
+      var title = (item && item.title) || '（无标题会话）';
+      var files = Number((item && item.files) || 0);
+      var sizeText = sessionCopySizeText(Number((item && item.bytes) || 0));
+      var confirmed = window.confirm(
+        '确定彻底删除备份「' + title + '」？\n\n' +
+        '将立即从磁盘永久移除（' + files + ' 个文件 · ' + sizeText + '），删除后无法恢复。'
+      );
+      if (!confirmed) return;
+      backupState.busyDir = target;
+      backupState.busyAction = 'delete';
+      if (button) button.disabled = true;
+      renderBackups();
+      api('/api/sessions/delete-backups/delete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ dir: target }),
+      }).then(function (result) {
+        backupState.busyDir = '';
+        backupState.busyAction = '';
+        var freed = sessionCopySizeText(Number((result && result.bytes) || (item && item.bytes) || 0));
+        toast('已彻底删除备份，释放 ' + freed, false, root);
+        return refreshBackupsBadge().then(function () { renderBackups(); });
+      }).catch(function (error) {
+        backupState.busyDir = '';
+        backupState.busyAction = '';
+        renderBackups();
+        toast('删除备份失败：' + ((error && error.message) || '未知错误'), true, root);
+      });
+    }
+
+    function clearAllBackups() {
+      var all = backupState.list;
+      if (!all.length || backupState.busyDir || backupState.clearing) return;
+      var totalBytes = all.reduce(function (sum, item) { return sum + Number(item.bytes || 0); }, 0);
+      var confirmed = window.confirm(
+        '确定彻底清空全部 ' + all.length + ' 份删除备份？\n\n' +
+        '将从磁盘永久移除全部备份文件（共 ' + sessionCopySizeText(totalBytes) + '），清空后所有已删除会话均无法再恢复。'
+      );
+      if (!confirmed) return;
+      backupState.clearing = true;
+      renderBackups();
+      api('/api/sessions/delete-backups/delete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ all: true }),
+      }).then(function (result) {
+        backupState.clearing = false;
+        var removed = Number((result && result.removed) || 0);
+        var failed = Number((result && result.failed) || 0);
+        var freed = sessionCopySizeText(Number((result && result.bytes) || 0));
+        var msg = '已清空 ' + removed + ' 份备份，释放 ' + freed + (failed ? '（' + failed + ' 份失败）' : '');
+        toast(msg, failed > 0, root);
+        return refreshBackupsBadge().then(function () { renderBackups(); });
+      }).catch(function (error) {
+        backupState.clearing = false;
+        renderBackups();
+        toast('清空备份失败：' + ((error && error.message) || '未知错误'), true, root);
       });
     }
 
@@ -12841,6 +12970,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var panel = root && root.querySelector('.wbs-panel');
         if (panel) panel.appendChild(exportCard);
         registerDisposer(function () { exportCard.remove(); });
+        bindModalScrollIsolation(exportCard);
         exportCard.querySelector('[data-export-close]').addEventListener('click', dismissSessionExport);
         exportCard.addEventListener('click', function (event) {
           event.stopPropagation();
@@ -13014,11 +13144,30 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
       var importBtn = sessionsPane.querySelector('#wbs-sess-import');
       var importFile = sessionsPane.querySelector('#wbs-sess-import-file');
+      // 把 5 个会话二级弹窗提升挂载到 .wbs-panel 直接子元素下，
+      // 避免被 .wbs-pcard 的 backdrop-filter 包含块与 .wbs-pane 裁剪导致展示不全/滚动冲突。
+      var modalPanel = root && root.querySelector('.wbs-panel');
+      ['#wbs-div-modal', '#wbs-wiz-modal', '#wbs-bk-modal', '#wbs-sess-modal', '#wbs-shared-modal'].forEach(function (sel) {
+        var m = sessionsPane.querySelector(sel);
+        if (!m) return;
+        if (modalPanel) {
+          var stale = modalPanel.querySelector(':scope > ' + sel);
+          if (stale && stale !== m) stale.remove();
+          modalPanel.appendChild(m);
+        }
+        registerDisposer(function () { m.remove(); });
+        bindModalScrollIsolation(m);
+      });
       var divergedBtn = sessionsPane.querySelector('#wbs-sess-diverged');
       if (divergedBtn) divergedBtn.addEventListener('click', openDivergedModal);
-      var divergedClose = sessionsPane.querySelector('#wbs-div-close');
+      var divergedMask = sessOverlayEl('#wbs-div-modal');
+      if (divergedMask) {
+        divergedMask.addEventListener('click', function (e) { if (e.target === divergedMask) closeDivergedModal(); });
+        divergedMask.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDivergedModal(); } });
+      }
+      var divergedClose = sessOverlayEl('#wbs-div-close');
       if (divergedClose) divergedClose.addEventListener('click', closeDivergedModal);
-      var divergedBody = sessionsPane.querySelector('#wbs-div-body');
+      var divergedBody = sessOverlayEl('#wbs-div-body');
       if (divergedBody) {
         divergedBody.addEventListener('click', function (event) {
           var target = event.target && event.target.closest ? event.target.closest('[data-div-act]') : null;
@@ -13037,8 +13186,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       refreshDivergedBadge();
       // 冲突解决向导：入口按钮、逐条选择、批量选择、应用/取消。
-      var wizBody = sessionsPane.querySelector('#wbs-wiz-body');
-      var wizFoot = sessionsPane.querySelector('#wbs-wiz-foot');
+      var wizMask = sessOverlayEl('#wbs-wiz-modal');
+      if (wizMask) {
+        wizMask.addEventListener('click', function (e) { if (e.target === wizMask) closeWizard(); });
+        wizMask.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeWizard(); } });
+      }
+      var wizBody = sessOverlayEl('#wbs-wiz-body');
+      var wizFoot = sessOverlayEl('#wbs-wiz-foot');
       var handleWizClick = function (event) {
         var target = event.target && event.target.closest ? event.target.closest('button') : null;
         if (!target || target.disabled) return;
@@ -13072,21 +13226,41 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           resetSessionFilters();
         });
       }
-      // 删除备份入口：列表 / 搜索 / 恢复
+      // 删除备份入口：列表 / 搜索 / 恢复 / 彻底删除 / 清空全部
       var backupsBtn = sessionsPane.querySelector('#wbs-sess-backups');
       if (backupsBtn) backupsBtn.addEventListener('click', openBackupsModal);
-      var backupsClose = sessionsPane.querySelector('#wbs-bk-close');
+      var backupsMask = sessOverlayEl('#wbs-bk-modal');
+      if (backupsMask) {
+        backupsMask.addEventListener('click', function (e) {
+          if (e.target === backupsMask && !backupState.busyDir && !backupState.clearing) closeBackupsModal();
+        });
+        backupsMask.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && !backupState.busyDir && !backupState.clearing) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeBackupsModal();
+          }
+        });
+      }
+      var backupsClose = sessOverlayEl('#wbs-bk-close');
       if (backupsClose) backupsClose.addEventListener('click', closeBackupsModal);
-      var backupsSearch = sessionsPane.querySelector('#wbs-bk-search');
+      var backupsClearAll = sessOverlayEl('#wbs-bk-clear-all');
+      if (backupsClearAll) backupsClearAll.addEventListener('click', clearAllBackups);
+      var backupsSearch = sessOverlayEl('#wbs-bk-search');
       if (backupsSearch) {
         backupsSearch.addEventListener('input', function (event) {
           backupState.keyword = String((event.target && event.target.value) || '');
           renderBackups();
         });
       }
-      var backupsBody = sessionsPane.querySelector('#wbs-bk-body');
+      var backupsBody = sessOverlayEl('#wbs-bk-body');
       if (backupsBody) {
         backupsBody.addEventListener('click', function (event) {
+          var delTarget = event.target && event.target.closest ? event.target.closest('[data-bk-delete]') : null;
+          if (delTarget && !delTarget.disabled) {
+            deleteBackupItem(delTarget.getAttribute('data-bk-delete'), delTarget);
+            return;
+          }
           var target = event.target && event.target.closest ? event.target.closest('[data-bk-restore]') : null;
           if (!target || target.disabled) return;
           restoreBackup(target.getAttribute('data-bk-restore'), target);
@@ -13184,11 +13358,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       }
       // 弹窗取消
-      var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+      var cancelBtn = sessOverlayEl('#wbs-sess-modal-cancel');
       if (cancelBtn) {
         cancelBtn.addEventListener('click', function () { showSessModal(false); });
       }
-      var mask = sessionsPane.querySelector('#wbs-sess-modal');
+      var mask = sessOverlayEl('#wbs-sess-modal');
       if (mask) {
         mask.addEventListener('click', function (e) { if (e.target === mask) showSessModal(false); });
         mask.addEventListener('keydown', function (e) {
@@ -13206,9 +13380,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 迁移弹窗：选目标账号
     // 复制弹窗：选目标账号（复制，非迁移——原会话保留）
     function openCopyModal(ids) {
-      var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
-      var body = sessionsPane.querySelector('#wbs-sess-modal-body');
-      var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+      var titleEl = sessOverlayEl('#wbs-sess-modal-title');
+      var body = sessOverlayEl('#wbs-sess-modal-body');
+      var okBtn = sessOverlayEl('#wbs-sess-modal-ok');
       okBtn.textContent = '确定';
       okBtn.disabled = false;
       titleEl.textContent = '同步 ' + ids.length + ' 个会话到…';
@@ -13269,10 +13443,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function openDeleteModal(ids, allAccounts) {
       ids = ids.slice();
       var scope = allAccounts ? 'lineage' : 'selected';
-      var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
-      var body = sessionsPane.querySelector('#wbs-sess-modal-body');
-      var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
-      var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+      var sharedOn = !!(sessionsState.sharedMode && sessionsState.sharedMode.enabled);
+      var titleEl = sessOverlayEl('#wbs-sess-modal-title');
+      var body = sessOverlayEl('#wbs-sess-modal-body');
+      var okBtn = sessOverlayEl('#wbs-sess-modal-ok');
+      var cancelBtn = sessOverlayEl('#wbs-sess-modal-cancel');
       var confirmed = !allAccounts;
       var pending = false;
       var previewToken = null;
@@ -13295,9 +13470,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }).then(function (data) {
           if (okBtn.onclick !== submit) return;
           previewToken = data.previewToken;
-          body.textContent = '将删除 ' + data.total + ' 个会话，涉及 ' + data.accounts + ' 个账号。' +
-            (allAccounts ? '包含所选会话及其所有已关联副本，删除无法撤销。' :
-              '仅删除所选会话，保留其他副本。自动同步不会在这些账号重新生成已删除的副本；如需恢复，可手动同步。删除无法撤销。');
+          body.textContent = sharedOn
+            ? ('当前已开启共享会话模式，将彻底删除所选 ' + data.total + ' 个会话及本机全部关联文件与记录（所有共享账号均不再可见），删除无法撤销。')
+            : ('将删除 ' + data.total + ' 个会话，涉及 ' + data.accounts + ' 个账号。' +
+              (allAccounts ? '包含所选会话及其所有已关联副本，删除无法撤销。' :
+                '仅删除所选会话，保留其他副本。自动同步不会在这些账号重新生成已删除的副本；如需恢复，可手动同步。删除无法撤销。'));
           okBtn.disabled = !previewToken || !data.total;
         }).catch(function (error) {
           if (okBtn.onclick !== submit) return;
@@ -13346,10 +13523,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return filteredSessions().filter(function (s) { return sessionsState.selected[s.id]; }).map(function (s) { return s.id; });
     }
     function showSessModal(show) {
-      var mask = sessionsPane.querySelector('#wbs-sess-modal');
+      var mask = sessOverlayEl('#wbs-sess-modal');
       if (mask) mask.style.display = show ? '' : 'none';
       if (!show) {
-        var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+        var okBtn = sessOverlayEl('#wbs-sess-modal-ok');
         if (okBtn) okBtn.onclick = null;
       }
     }
@@ -15907,6 +16084,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-login-confirm">确定</button></div>' +
         '</div>';
       (panel || root).appendChild(mask);
+      bindModalScrollIsolation(mask);
       var body = mask.querySelector('#wbs-login-body');
       mask.querySelector('#wbs-login-cancel').addEventListener('click', function () { closeLoginModal(mask); });
       mask.addEventListener('click', function (ev) { if (ev.target === mask) closeLoginModal(mask); });
@@ -22101,7 +22279,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-info{min-width:0}',
     '.wbs-row1{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px;min-height:26px}',
     '.wbs-name-group{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}.wbs-checkin-slot{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px}',
-    '.wbs-streak-send-slot{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}.wbs-streak-send-btn{display:inline-flex;height:22px;box-sizing:border-box;align-items:center;justify-content:center;padding:0 8px;border:1px solid var(--wb-button-primary-bg,#1f1f1f);border-radius:999px;background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);font:600 10px/1 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;white-space:nowrap;cursor:pointer;transition:background-color .15s,opacity .15s}.wbs-streak-send-btn:hover:not([disabled]){background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#1f1f1f))}.wbs-streak-send-btn[disabled]{opacity:.72;cursor:default}.wbs-streak-send-config{display:inline-flex;width:20px;height:20px;align-items:center;justify-content:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--wb-icon-tertiary,#7c818b);cursor:pointer}.wbs-streak-send-config:hover{background:var(--wb-bg-hover,#eef0f3);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-streak-send-modal{width:min(92vw,460px);max-width:460px}.wbs-streak-send-account{font-size:11px;color:var(--wb-color-text-secondary,#5f6368);margin-bottom:8px}.wbs-streak-send-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;font-size:11px;color:var(--wb-color-text-secondary,#5f6368)}.wbs-streak-send-field select,.wbs-streak-send-field textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.16));border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}.wbs-streak-send-field textarea{resize:vertical;min-height:72px}.wbs-streak-send-hint{font-size:10px;line-height:1.5;color:var(--wb-icon-tertiary,#7c818b);margin-top:2px}.wbs-streak-send-error{min-height:16px;margin-top:6px;font-size:11px;color:#d93025}',
+    '.wbs-streak-send-slot{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}.wbs-streak-send-btn{display:inline-flex;height:22px;box-sizing:border-box;align-items:center;justify-content:center;padding:0 8px;border:1px solid var(--wb-button-primary-bg,#1f1f1f);border-radius:999px;background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);font:600 10px/1 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;white-space:nowrap;cursor:pointer;transition:background-color .15s,opacity .15s}.wbs-streak-send-btn:hover:not([disabled]){background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#1f1f1f))}.wbs-streak-send-btn[disabled]{opacity:.72;cursor:default}.wbs-streak-send-config{display:inline-flex;width:20px;height:20px;align-items:center;justify-content:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--wb-icon-tertiary,#7c818b);cursor:pointer}.wbs-streak-send-config:hover{background:var(--wb-bg-hover,#eef0f3);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-streak-send-modal{width:min(460px,100%);max-width:100%;max-height:100%;display:flex;flex-direction:column;overflow:hidden}.wbs-streak-send-account{font-size:11px;color:var(--wb-color-text-secondary,#5f6368);margin-bottom:8px}.wbs-streak-send-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;font-size:11px;color:var(--wb-color-text-secondary,#5f6368)}.wbs-streak-send-field select,.wbs-streak-send-field textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.16));border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}.wbs-streak-send-field textarea{resize:vertical;min-height:72px}.wbs-streak-send-hint{font-size:10px;line-height:1.5;color:var(--wb-icon-tertiary,#7c818b);margin-top:2px}.wbs-streak-send-error{min-height:16px;margin-top:6px;font-size:11px;color:#d93025}',
     '.wbs-name{font-size:14px;font-weight:600;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-account-name{position:relative;display:inline-flex;align-items:center;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent;font:inherit;text-align:left;cursor:pointer;isolation:isolate}.wbs-account-name .wbs-name{position:relative;z-index:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-account-name:before{content:"";position:absolute;inset:-4px -5px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:7px;background:var(--wb-bg-popover,#fff);box-shadow:0 2px 7px rgba(0,0,0,.08);opacity:0;transition:opacity 200ms ease;pointer-events:none}.wbs-account-name-edit{position:absolute;right:0;top:50%;z-index:2;display:flex;align-items:center;justify-content:center;width:20px;max-width:100%;height:20px;border-radius:3px;background:var(--wb-bg-popover,#fff);color:var(--wb-icon-secondary,#666);opacity:0;transform:translateY(-50%);transition:opacity 200ms ease;pointer-events:none}.wbs-account-name-edit svg{width:13px;height:13px}.wbs-account-name:hover,.wbs-account-name:focus-visible,.wbs-account-name[aria-expanded="true"]{z-index:2}.wbs-account-name:hover:before,.wbs-account-name:focus-visible:before,.wbs-account-name[aria-expanded="true"]:before{opacity:1}.wbs-account-name:hover .wbs-account-name-edit,.wbs-account-name:focus-visible .wbs-account-name-edit,.wbs-account-name[aria-expanded="true"] .wbs-account-name-edit{opacity:1;pointer-events:auto}.wbs-account-name-edit:hover{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-root.wbs-acct-note-hover-off .wbs-account-name:hover:not(:focus-visible):not([aria-expanded="true"]) .wbs-account-name-edit{opacity:0;pointer-events:none}.wbs-root.wbs-acct-note-hover-off .wbs-account-name:hover:not(:focus-visible):not([aria-expanded="true"]):before{opacity:0}.wbs-account-name:focus-visible{outline:2px solid var(--wb-accent-primary,var(--wb-color-text-primary,#1f1f1f));outline-offset:4px;border-radius:4px}',
     '.wbs-account-note-popover{position:fixed;z-index:2147483647;box-sizing:border-box;width:280px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:12px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 94%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 10px 30px rgba(0,0,0,.16);color:var(--wb-color-text-primary,#1f1f1f);font:12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overscroll-behavior:contain}.wbs-account-note-popover[hidden]{display:none}.wbs-account-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;font-weight:600}.wbs-account-note-head .wbs-icon-btn{width:22px;height:22px}.wbs-account-note-popover textarea{display:block;box-sizing:border-box;width:100%;min-height:86px;max-height:180px;resize:vertical;padding:8px;border:1px solid var(--wb-border-default,#ddd);border-radius:8px;background:var(--wb-bg-secondary,#f7f8fa);color:inherit;font:inherit;line-height:1.6;overflow-wrap:anywhere;user-select:text}.wbs-account-note-popover textarea::placeholder{color:var(--wb-color-text-secondary,#777)}.wbs-account-note-popover textarea:focus-visible,.wbs-account-note-popover button:focus-visible{outline:2px solid var(--wb-accent-primary,var(--wb-color-text-primary,#1f1f1f));outline-offset:2px}.wbs-account-note-footer{display:flex;align-items:center;gap:6px;margin-top:9px}.wbs-account-note-footer [role="status"]{flex:1;min-width:0;overflow-wrap:anywhere;font-size:11px;color:var(--wb-color-text-secondary,#666)}.wbs-account-note-footer .wbs-modal-btn{flex:none;padding:4px 9px;font-size:11px}.wbs-account-note-footer .primary{background:var(--wb-button-primary-bg,#1f1f1f);border-color:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff)}.wbs-account-note-footer .primary:hover:not(:disabled){background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#333))}.wbs-account-note-footer button:disabled{opacity:.45;cursor:default}',
@@ -22384,11 +22562,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-auto-empty{padding:18px 8px;text-align:center;color:var(--wb-icon-tertiary,#999);font-size:12px}',
     '.wbs-auto-cap-link{display:flex;justify-content:flex-end;margin-top:7px}.wbs-auto-textbtn{padding:3px 4px;border:0;background:transparent;color:var(--wb-color-text-secondary,#666);font:inherit;font-size:11px;cursor:pointer}.wbs-auto-textbtn:hover{color:var(--wb-color-text-primary,#1f1f1f);text-decoration:underline}',
     '.wbs-auto-batchbar{display:flex;align-items:center;gap:6px;margin:4px 0 7px}.wbs-auto-batch-count{margin-right:auto;color:var(--wb-icon-tertiary,#888);font-size:11px}.wbs-auto-field input,.wbs-auto-field textarea{box-sizing:border-box;width:100%;border:1px solid var(--wb-border-default,#dedede);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:12px;outline:none}.wbs-auto-field{display:flex;flex-direction:column;gap:4px;margin-bottom:8px;color:var(--wb-icon-secondary,#666);font-size:11px}.wbs-auto-field input{height:30px;padding:5px 8px}.wbs-auto-field textarea{min-height:72px;padding:8px;resize:vertical;line-height:1.45}.wbs-auto-field textarea[data-auto-field="steps"]{min-height:150px;resize:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.wbs-auto-field input:focus,.wbs-auto-field textarea:focus{border-color:var(--wb-button-primary-bg,#1f1f1f);box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 20%,transparent)}.wbs-auto-trigger-seg{display:flex;gap:3px;padding:3px;border-radius:9px;background:var(--wb-bg-tertiary,#f0f0f0)}.wbs-auto-trigger-seg label{flex:1;display:flex;align-items:center;justify-content:center;min-height:28px;padding:0 8px;border-radius:7px;color:var(--wb-icon-secondary,#666);cursor:pointer}.wbs-auto-trigger-seg input{position:absolute;opacity:0;pointer-events:none}.wbs-auto-trigger-seg label:has(input:checked){background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);box-shadow:0 1px 4px rgba(0,0,0,.16)}',
-    '.wbs-modal.wbs-auto-agent-modal{display:flex;flex-direction:column;width:calc(100% - 24px);max-width:520px;max-height:calc(100% - 28px);box-sizing:border-box}.wbs-auto-agent-intro{margin:0 0 14px;color:var(--wb-color-text-secondary,#666);font-size:12px;line-height:1.6;overflow-wrap:anywhere}.wbs-auto-agent-input-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;font-size:12px;font-weight:600}.wbs-auto-agent-input-head #wbs-auto-examples{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}.wbs-auto-example-fill{border:1px solid var(--wb-border-subtle,#ddd);border-radius:6px;padding:3px 8px;background:var(--wb-bg-tertiary,#f5f5f5);font-weight:400}.wbs-auto-agent-prompt{display:block;box-sizing:border-box;flex:1 1 160px;min-height:60px;width:100%;height:160px;max-height:26vh;resize:none;overflow:auto;padding:10px 12px;border:1px solid var(--wb-border-default,#ddd);border-radius:9px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font-family:inherit;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}.wbs-auto-agent-prompt:focus{outline:2px solid color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 30%,transparent);outline-offset:1px;border-color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-agent-prompt::placeholder{color:var(--wb-icon-tertiary,#888)}.wbs-auto-agent-hint{margin:8px 0 14px;font-size:11px;color:var(--wb-color-text-secondary,#666)}.wbs-auto-agent-modal .wbs-modal-actions{flex-shrink:0;margin-top:0}.wbs-auto-agent-modal .wbs-modal-ok:disabled{opacity:.4;cursor:default}',
+    '.wbs-modal.wbs-auto-agent-modal{display:flex;flex-direction:column;width:calc(100% - 24px);max-width:520px;max-height:calc(100% - 28px);box-sizing:border-box}.wbs-auto-agent-intro{margin:0 0 14px;color:var(--wb-color-text-secondary,#666);font-size:12px;line-height:1.6;overflow-wrap:anywhere}.wbs-auto-agent-input-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;font-size:12px;font-weight:600}.wbs-auto-agent-input-head #wbs-auto-examples{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}.wbs-auto-example-fill{border:1px solid var(--wb-border-subtle,#ddd);border-radius:6px;padding:3px 8px;background:var(--wb-bg-tertiary,#f5f5f5);font-weight:400}.wbs-auto-agent-prompt{display:block;box-sizing:border-box;flex:1 1 160px;min-height:60px;width:100%;height:160px;max-height:26vh;resize:none;overflow:auto;overscroll-behavior:contain;padding:10px 12px;border:1px solid var(--wb-border-default,#ddd);border-radius:9px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font-family:inherit;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}.wbs-auto-agent-prompt:focus{outline:2px solid color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 30%,transparent);outline-offset:1px;border-color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-agent-prompt::placeholder{color:var(--wb-icon-tertiary,#888)}.wbs-auto-agent-hint{margin:8px 0 14px;font-size:11px;color:var(--wb-color-text-secondary,#666)}.wbs-auto-agent-modal .wbs-modal-actions{flex-shrink:0;margin-top:0}.wbs-auto-agent-modal .wbs-modal-ok:disabled{opacity:.4;cursor:default}',
     '.wbs-auto-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:0 0 10px}.wbs-auto-modal-head .wbs-modal-title{margin:0}.wbs-auto-modal-subtitle{max-width:360px;margin-top:3px;color:var(--wb-icon-tertiary,#888);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wbs-auto-modal-close{display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--wb-icon-secondary,#666);cursor:pointer}.wbs-auto-modal-close:hover,.wbs-auto-modal-close:focus-visible{background:var(--wb-bg-hover,#eee);color:var(--wb-color-text-primary,#222);outline:none}.wbs-auto-modal-close svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}',
     '.wbs-modal.wbs-auto-editor-modal{display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:calc(100% - 32px);max-width:720px;height:min(600px,calc(100% - 32px));box-sizing:border-box;overflow:hidden}.wbs-auto-editor-body{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:2px}.wbs-auto-editor-body>.wbs-auto-field{flex:0 0 auto}.wbs-auto-editor-body>.wbs-auto-steps-field{flex:1 1 0;min-height:0;margin-bottom:0}.wbs-auto-editor-body .wbs-auto-steps-field textarea[data-auto-field="steps"]{flex:1 1 0;height:0;min-height:0;resize:none;overflow:auto}.wbs-auto-editor-body textarea[data-auto-field="description"]{height:44px;min-height:0;resize:none;overflow:auto}.wbs-auto-trigger-options,.wbs-auto-schedule{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}.wbs-auto-trigger-options label,.wbs-auto-schedule label{display:flex;align-items:center;gap:5px;cursor:pointer;min-height:22px}.wbs-auto-trigger-options input[type="checkbox"],.wbs-auto-schedule input[type="checkbox"]{width:13px;height:13px;margin:0;accent-color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-schedule input[type="number"]{width:68px;height:25px;padding:3px 6px}.wbs-auto-schedule input:disabled{opacity:.5;cursor:not-allowed}.wbs-auto-editor-modal .wbs-modal-actions{margin-top:10px}',
-    '.wbs-modal.wbs-auto-log-modal{display:grid;grid-template-rows:auto minmax(0,1fr);width:calc(100% - 32px);max-width:680px;height:min(560px,calc(100% - 32px));box-sizing:border-box}.wbs-auto-log-list{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto;padding-right:2px}.wbs-auto-log-empty{display:flex;align-items:center;justify-content:center;min-height:160px;color:var(--wb-icon-tertiary,#888);font-size:12px}.wbs-auto-log-run{padding:9px;border:1px solid var(--wb-border-subtle,#ededed);border-radius:9px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 30%,transparent)}.wbs-auto-log-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-auto-log-status{font-size:11px;font-weight:650;color:var(--wb-icon-secondary,#666)}.wbs-auto-log-status.running{color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-log-status.success,.wbs-auto-log-status.failed{color:var(--wb-icon-secondary,#666)}.wbs-auto-log-time{color:var(--wb-icon-tertiary,#888);font-size:10px}.wbs-auto-log-facts{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:5px;color:var(--wb-icon-tertiary,#888);font-size:10px}.wbs-auto-log-note{margin-top:7px;padding:6px 8px;border-radius:7px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-secondary,#666);font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.wbs-auto-log-output{max-height:180px;margin:7px 0 0;padding:7px 8px;overflow:auto;border:1px solid var(--wb-border-subtle,#ededed);border-radius:7px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font:10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}',
-    '.wbs-modal.wbs-auto-cap-modal{display:flex;flex-direction:column;width:calc(100% - 24px);max-width:none;height:min(560px,calc(100% - 28px));box-sizing:border-box}.wbs-auto-protocol{flex:1;min-height:0;margin:0 0 12px;padding:10px;overflow:auto;border:1px solid var(--wb-border-subtle,#ededed);border-radius:8px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font:10.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}',
+    '.wbs-modal.wbs-auto-log-modal{display:grid;grid-template-rows:auto minmax(0,1fr);width:calc(100% - 32px);max-width:680px;height:min(560px,calc(100% - 32px));box-sizing:border-box}.wbs-auto-log-list{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:2px}.wbs-auto-log-empty{display:flex;align-items:center;justify-content:center;min-height:160px;color:var(--wb-icon-tertiary,#888);font-size:12px}.wbs-auto-log-run{padding:9px;border:1px solid var(--wb-border-subtle,#ededed);border-radius:9px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 30%,transparent)}.wbs-auto-log-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-auto-log-status{font-size:11px;font-weight:650;color:var(--wb-icon-secondary,#666)}.wbs-auto-log-status.running{color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-log-status.success,.wbs-auto-log-status.failed{color:var(--wb-icon-secondary,#666)}.wbs-auto-log-time{color:var(--wb-icon-tertiary,#888);font-size:10px}.wbs-auto-log-facts{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:5px;color:var(--wb-icon-tertiary,#888);font-size:10px}.wbs-auto-log-note{margin-top:7px;padding:6px 8px;border-radius:7px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-secondary,#666);font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.wbs-auto-log-output{max-height:180px;margin:7px 0 0;padding:7px 8px;overflow:auto;border:1px solid var(--wb-border-subtle,#ededed);border-radius:7px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font:10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}',
+    '.wbs-modal.wbs-auto-cap-modal{display:flex;flex-direction:column;width:calc(100% - 24px);max-width:none;height:min(560px,calc(100% - 28px));box-sizing:border-box}.wbs-auto-protocol{flex:1;min-height:0;margin:0 0 12px;padding:10px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--wb-border-subtle,#ededed);border-radius:8px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font:10.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}',
     'html.cb-dark .wbs-auto-row,html[data-theme="dark"] .wbs-auto-row,body[data-vscode-theme-name*="dark" i] .wbs-auto-row{background:color-mix(in srgb,var(--wb-bg-secondary,#202126) 50%,transparent)}html.cb-dark .wbs-auto-status.off,html[data-theme="dark"] .wbs-auto-status.off,body[data-vscode-theme-name*="dark" i] .wbs-auto-status.off{background:rgba(255,255,255,.08)}html.cb-dark .wbs-auto-protocol,html[data-theme="dark"] .wbs-auto-protocol,body[data-vscode-theme-name*="dark" i] .wbs-auto-protocol,html.cb-dark .wbs-auto-log-output,html[data-theme="dark"] .wbs-auto-log-output,body[data-vscode-theme-name*="dark" i] .wbs-auto-log-output{background:rgba(255,255,255,.06)}html.cb-dark .wbs-auto-log-run,html[data-theme="dark"] .wbs-auto-log-run,body[data-vscode-theme-name*="dark" i] .wbs-auto-log-run,html.cb-dark .wbs-auto-discovery-item,html[data-theme="dark"] .wbs-auto-discovery-item,body[data-vscode-theme-name*="dark" i] .wbs-auto-discovery-item{background:color-mix(in srgb,var(--wb-bg-secondary,#202126) 50%,transparent)}html.cb-dark .wbs-auto-field input,html.cb-dark .wbs-auto-field select,html.cb-dark .wbs-auto-field textarea,html.cb-dark .wbs-auto-discovery-search,html[data-theme="dark"] .wbs-auto-field input,html[data-theme="dark"] .wbs-auto-field select,html[data-theme="dark"] .wbs-auto-field textarea,html[data-theme="dark"] .wbs-auto-discovery-search,body[data-vscode-theme-name*="dark" i] .wbs-auto-field input,body[data-vscode-theme-name*="dark" i] .wbs-auto-field select,body[data-vscode-theme-name*="dark" i] .wbs-auto-field textarea,body[data-vscode-theme-name*="dark" i] .wbs-auto-discovery-search{background:var(--wb-bg-popover,#202126);border-color:var(--wb-border-subtle,rgba(255,255,255,.18));color:var(--wb-color-text-primary,#f2f3f5)}',
     '.wbs-auto-schedule{margin-top:5px}.wbs-auto-schedule [hidden]{display:none!important}.wbs-auto-weekdays{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex-basis:100%}.wbs-auto-schedule select{width:auto;max-width:100%;height:28px;padding:3px 7px;border:1px solid var(--wb-border-default,#ddd);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit}.wbs-auto-schedule input[type="time"]{width:106px;height:28px;padding:3px 6px}.wbs-auto-schedule input[type="datetime-local"]{width:205px;max-width:100%;height:28px;padding:3px 6px}.wbs-auto-schedule label{max-width:100%}.wbs-auto-schedule-hint{flex-basis:100%;font-size:10px;color:var(--wb-color-text-secondary,#666);line-height:1.45}.wbs-auto-schedule select:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:1px}',
     '.wbs-auto-check input,.wbs-auto-trigger-options input[type="checkbox"],.wbs-auto-schedule input[type="checkbox"]{appearance:none;-webkit-appearance:none;display:inline-grid;place-content:center;flex:0 0 14px;width:14px;height:14px;margin:0;padding:0;border:1px solid var(--wb-border-default,#bbb);border-radius:4px;background:var(--wb-bg-popover,#fff);cursor:pointer}.wbs-auto-check input:checked,.wbs-auto-trigger-options input[type="checkbox"]:checked,.wbs-auto-schedule input[type="checkbox"]:checked{background:var(--wb-button-primary-bg,#1f1f1f);border-color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-check input:checked:after,.wbs-auto-trigger-options input[type="checkbox"]:checked:after,.wbs-auto-schedule input[type="checkbox"]:checked:after{content:"";width:6px;height:3px;border-left:1.5px solid var(--wb-button-primary-fg,#fff);border-bottom:1.5px solid var(--wb-button-primary-fg,#fff);transform:translateY(-1px) rotate(-45deg)}.wbs-auto-check input:focus-visible,.wbs-auto-trigger-options input[type="checkbox"]:focus-visible,.wbs-auto-schedule input[type="checkbox"]:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:2px}',
@@ -22602,17 +22780,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 高度用 vh 而非百分比：mask 虽铺满面板，但百分比 max-height 在 flex 容器里
     // 解析不稳定（实测弹窗恒为 486px，面板拉伸到 1392px 也不变）。
     '.wbs-modal{width:420px;max-width:min(92vw,calc(100vw - 36px));max-height:calc(100vh - 36px);box-sizing:border-box;overflow:auto;background:var(--wb-bg-popover,#fff);border-radius:14px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.25);color:var(--wb-color-text-primary,#1f1f1f)}',
-    '.wbs-modal-mask.wbs-modal-mask-panel .wbs-modal{max-width:min(92vw,calc(100vw - 36px))}',
-    // 高度跟随面板：面板可拉伸/最大化，弹窗应当一起变大而不是固定 82vh。
-    '.wbs-div-dialog{width:min(760px,100%);height:min(100vh - 36px,760px);max-height:calc(100vh - 36px);display:flex;flex-direction:column}',
-    '.wbs-modal.wbs-div-dialog .wbs-modal-body{overflow-y:auto;flex:1 1 auto;min-height:200px;max-height:calc(100vh - 220px)}',
+    '.wbs-modal-mask.wbs-modal-mask-panel .wbs-modal{max-width:100%;max-height:100%;overscroll-behavior:contain}',
+    // 高度跟随面板：外层禁止自身滚，主体独占滚动并隔离滚动链，避免双滚动冲突。
+    '.wbs-div-dialog{width:min(760px,100%);height:min(100%,760px);max-height:100%;display:flex;flex-direction:column;overflow:hidden}',
+    '.wbs-modal.wbs-div-dialog .wbs-modal-body{overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;min-height:0;max-height:none}',
     // 删除备份面板：入口常驻工具栏，列表按「剩余天数」提示，临近清理变色提醒。
     '.wbs-sess-trash b{display:inline-block;min-width:16px;margin-left:4px;padding:0 5px;border-radius:8px;background:var(--wb-bg-tertiary,#f0f0f0);color:var(--wb-icon-secondary,#555);font-size:11px;line-height:16px;text-align:center}',
     '.wbs-sess-trash.is-empty b{opacity:.6}',
     // 冲突解决向导：共同祖先 → 两侧对比 → 逐条选择 → 结果预览。
-    '.wbs-wiz-dialog{width:min(900px,100%);height:min(100vh - 36px,860px);max-height:calc(100vh - 36px);display:flex;flex-direction:column}',
+    '.wbs-wiz-dialog{width:min(900px,100%);height:min(100%,860px);max-height:100%;display:flex;flex-direction:column;overflow:hidden}',
     '.wbs-wiz-hint{padding:8px 16px 0;font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#666)}',
-    '.wbs-modal .wbs-wiz-body{overflow-y:auto;flex:1 1 auto;min-height:260px;max-height:calc(100vh - 240px);padding:10px 16px 12px;display:block}',
+    '.wbs-modal .wbs-wiz-body{overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;min-height:0;max-height:none;padding:10px 16px 12px;display:block}',
     '.wbs-wiz-ancestor{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;padding:8px 12px;border-radius:9px;background:var(--wb-bg-tertiary,#f2f2f2);font-size:12px;line-height:1.6;color:var(--wb-color-text-secondary,#555)}',
     '.wbs-wiz-ancestor-label{flex:0 0 auto;font-weight:650;color:var(--wb-icon-secondary,#555)}',
     '.wbs-wiz-ancestor-text b{color:var(--wb-color-text-primary,#1f1f1f)}',
@@ -22655,14 +22833,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-wiz-foot-actions{display:flex;gap:8px}',
     '.wbs-div-wizard{border-color:var(--wb-button-primary-bg,#1f1f1f);font-weight:600}',
     '@media (max-width:560px){.wbs-wiz-sides{grid-template-columns:1fr}}',
-    '.wbs-bk-dialog{width:min(820px,100%);height:min(100vh - 36px,820px);max-height:calc(100vh - 36px);display:flex;flex-direction:column}',
+    '.wbs-bk-dialog{width:min(820px,100%);height:min(100%,820px);max-height:100%;display:flex;flex-direction:column;overflow:hidden}',
     '.wbs-bk-hint{padding:8px 16px 0;font-size:12px;line-height:1.55;color:var(--wb-color-text-secondary,#666)}',
     '.wbs-bk-toolbar{display:flex;align-items:center;gap:10px;padding:10px 16px 6px}',
     '.wbs-bk-search{flex:1 1 auto;min-width:0;height:30px;padding:0 10px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:8px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:12px;outline:none}',
     '.wbs-bk-search:focus{border-color:var(--wb-button-primary-bg,#1f1f1f);box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 16%,transparent)}',
     '.wbs-bk-summary{flex:0 0 auto;font-size:11px;color:var(--wb-icon-tertiary,#999);white-space:nowrap}',
     // 特异性要压过 .wbs-modal-body 的 max-height:280px（定义在后面），否则列表区被压成 280px。
-    '.wbs-modal .wbs-bk-body{overflow-y:auto;flex:1 1 auto;min-height:240px;max-height:calc(100vh - 230px);padding:6px 16px 12px}',
+    '.wbs-modal .wbs-bk-body{overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;min-height:0;max-height:none;padding:6px 16px 12px}',
+    ':is(.wbs-bk-dialog,.wbs-div-dialog,.wbs-wiz-dialog,.wbs-shared-dialog,.wbs-streak-send-modal,#wbs-sess-modal>.wbs-modal)>.wbs-modal-title,:is(.wbs-bk-dialog,.wbs-div-dialog,.wbs-wiz-dialog,.wbs-shared-dialog,.wbs-streak-send-modal,#wbs-sess-modal>.wbs-modal)>.wbs-modal-actions,.wbs-bk-hint,.wbs-bk-toolbar,.wbs-wiz-hint{flex-shrink:0}',
+    '#wbs-sess-modal>.wbs-modal{display:flex;flex-direction:column;overflow:hidden;max-width:100%;max-height:100%}',
+    ':is(#wbs-sess-modal,#wbs-shared-modal,#wbs-streak-send-modal) .wbs-modal-body{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain}',
+    '.wbs-bk-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}',
+    '.wbs-bk-foot>#wbs-bk-close{margin-left:auto}',
+    '.wbs-modal-btn.wbs-modal-danger-ghost{color:#c62828;border-color:color-mix(in srgb,#c62828 40%,transparent);background:transparent}',
+    '.wbs-modal-btn.wbs-modal-danger-ghost:hover:not(:disabled){color:#fff;background:#c62828;border-color:#c62828}',
+    '.wbs-modal-btn.wbs-modal-danger-ghost:disabled{opacity:.45;cursor:not-allowed}',
+    '.wbs-bk-delete{color:#c62828;border-color:color-mix(in srgb,#c62828 38%,transparent);background:transparent}',
+    '.wbs-bk-delete:hover:not(:disabled){color:#fff;background:#c62828;border-color:#c62828}',
+    '.wbs-bk-delete:disabled{opacity:.45;cursor:not-allowed}',
+    'html.cb-dark .wbs-modal-btn.wbs-modal-danger-ghost,html[data-theme="dark"] .wbs-modal-btn.wbs-modal-danger-ghost,html.cb-dark .wbs-bk-delete,html[data-theme="dark"] .wbs-bk-delete{color:#f87171;border-color:rgba(248,113,113,.4)}',
+    'html.cb-dark .wbs-modal-btn.wbs-modal-danger-ghost:hover:not(:disabled),html[data-theme="dark"] .wbs-modal-btn.wbs-modal-danger-ghost:hover:not(:disabled),html.cb-dark .wbs-bk-delete:hover:not(:disabled),html[data-theme="dark"] .wbs-bk-delete:hover:not(:disabled){color:#fff;background:#dc2626;border-color:#dc2626}',
     '.wbs-bk-empty{display:flex;flex-direction:column;gap:6px;padding:26px 12px;text-align:center;font-size:12px;color:var(--wb-icon-tertiary,#999)}',
     '.wbs-bk-empty strong{font-size:13px;color:var(--wb-color-text-secondary,#555);font-weight:650}',
     '.wbs-bk-item{display:flex;align-items:center;gap:12px;padding:10px 12px;margin-bottom:8px;border:1px solid var(--wb-border-subtle,rgba(127,127,127,.24));border-radius:10px}',
@@ -22725,12 +22916,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-del:hover{background:#ff6b6b;color:#fff}',
     '.wbs-persona-notice-label{display:flex;align-items:center;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}.wbs-persona-notice .wbs-persona-help{flex:0 0 24px;width:24px;height:24px;color:var(--wb-color-text-secondary)}.wbs-persona-notice .wbs-persona-help:hover{color:var(--wb-color-text-primary);background:var(--wb-bg-hover)}.wbs-persona-notice-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}.wbs-persona-dismiss{padding:4px 0;border:0;background:transparent;color:var(--wb-color-text-secondary);font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}.wbs-persona-dismiss:hover{color:var(--wb-color-text-primary)}.wbs-persona-dismiss:disabled{opacity:.5;cursor:default}.wbs-persona-notice button:focus-visible{outline:2px solid var(--wb-accent-primary,var(--wb-color-text-primary));outline-offset:2px}.wbs-acct-toolbar:has(+.wbs-persona-notice:not([hidden])){border-bottom-color:transparent}.wbs-status-popover.is-persona{max-width:calc(100vw - 16px)}.wbs-persona-help-copy{font-size:12px;line-height:1.6;overflow-wrap:anywhere;color:var(--wb-color-text-secondary)}.wbs-persona-description{font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary);margin:7px 0;overflow-wrap:anywhere}.wbs-persona-source-label{display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:12px}.wbs-persona-source-label select{box-sizing:border-box;width:100%;min-width:0;padding:7px 9px;border:1px solid var(--wb-border-subtle);border-radius:8px;background:var(--wb-bg-secondary);color:var(--wb-color-text-primary);font:inherit}.wbs-account-order-modal section{flex-shrink:0}.wbs-account-order-modal :is(input,select):disabled{opacity:.5}:is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) .wbs-account-order-modal{color-scheme:dark}',
     '.wbs-persona-notice:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;margin-bottom:8px;border:1px solid var(--wb-border-default,#ddd);border-radius:9px;background:var(--wb-bg-secondary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font-size:12px}',
-    '.wbs-modal-mask{position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center}',
+    '.wbs-modal-mask{position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;overflow:hidden;overscroll-behavior:contain}',
     /* 面板内弹窗：覆盖面板区域（弹窗居中于面板，不盖住 WorkBuddy 窗口）。
        面板现在可拉伸到整屏，弹窗跟着面板尺寸走即可，不再需要固定小尺寸。 */
     // 面板内弹窗：mask 必须铺满面板。面板是 flex 列容器，纯 inset:0 在某些布局下
     // 高度塌成内容高度（实测 522px），弹窗因此撑不开 —— 显式给 100% 高宽。
-    '.wbs-modal-mask.wbs-modal-mask-panel{position:absolute;inset:0;width:100%;height:100%;z-index:2147483645;border-radius:18px;padding:18px;box-sizing:border-box}',
+    '.wbs-modal-mask.wbs-modal-mask-panel{position:absolute;inset:0;width:100%;height:100%;z-index:2147483645;border-radius:18px;padding:18px;box-sizing:border-box;overflow:hidden;overscroll-behavior:contain}',
     '.wbs-panel.wbs-maximized .wbs-modal-mask.wbs-modal-mask-panel{border-radius:0}',
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) :is(.wbs-modal,.wbs-account-note-popover,.wbs-status-popover,.wbs-credit-summary-popover){background:var(--wb-bg-popover,#131316);border-color:var(--wb-border-default,#2c2c33);color:var(--wb-color-text-primary,#e6e6e9)}',
     /* 弹窗文字主题适配：body 继承 .wbs-root 硬编码深色字，暗色下必须显式覆盖为浅色 */
@@ -22753,7 +22944,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-checkin-risk-modal .wbs-modal-btn:disabled{opacity:.55;cursor:wait}',
     '.wbs-checkin-risk-error{font-size:12px;line-height:1.5;overflow-wrap:anywhere;margin-bottom:10px;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-modal-title{font-size:13px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);margin-bottom:10px}',
-    '.wbs-modal-body{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;margin-bottom:12px}',
+    '.wbs-modal-body{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;overscroll-behavior:contain;margin-bottom:12px}',
     '.wbs-modal-action{display:block;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:9px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;cursor:pointer;line-height:1;transition:all .15s}',
     '.wbs-modal-action:hover{border-color:var(--wb-border-strong,#bbb);background:var(--wb-bg-hover,#f5f5f5)}',
     '.wbs-modal-action.danger{color:#ff6b6b;border-color:color-mix(in srgb,#ff6b6b 40%,transparent)}',
@@ -22895,7 +23086,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     /* 账号列表容器 + 退出按钮 */
     '.wbs-acct-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px 9px;border-bottom:1px solid var(--wb-border-subtle,#f0f0f0);background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 25%,transparent);flex-shrink:0}',
     '#wbs-account-order-mask{pointer-events:auto;overscroll-behavior:contain}',
-    '.wbs-account-order-modal{box-sizing:border-box;width:380px;max-width:calc(100% - 28px);max-height:calc(100% - 28px);display:flex;flex-direction:column;overflow:auto;gap:0}.wbs-account-order-modal>.wbs-modal-title{margin-bottom:3px}',
+    '.wbs-account-order-modal{box-sizing:border-box;width:380px;max-width:100%;max-height:100%;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;gap:0}.wbs-account-order-modal>.wbs-modal-title{margin-bottom:3px}',
     '.wbs-account-settings-section{margin:14px 0 7px;padding-bottom:5px;border-bottom:1px solid var(--wb-border-subtle,#eee);font-size:11px;font-weight:650;line-height:1.35;color:var(--wb-color-text-secondary,#666)}.wbs-account-order-modal>.wbs-modal-title+.wbs-account-settings-section{margin-top:2px}',
     '.wbs-account-settings-toggle{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:38px;margin:0 0 6px;padding:7px 9px;border:1px solid var(--wb-border-subtle,#eee);border-radius:8px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 42%,transparent);font-size:12px;cursor:pointer}.wbs-account-settings-toggle>span:first-child{min-width:0;line-height:1.45;overflow-wrap:anywhere}.wbs-account-settings-toggle .wbs-switch{flex:0 0 auto}.wbs-account-order-modal [data-fixed-order]+.wbs-account-settings-toggle{margin-top:14px}',
     '.wbs-account-order-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;font-size:12px}.wbs-account-order-modes label{display:flex;min-width:0;align-items:center;gap:7px;padding:8px 9px;border:1px solid var(--wb-border-subtle,#eee);border-radius:8px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 42%,transparent);cursor:pointer;line-height:1.35}.wbs-account-order-modes label:has(input:checked){border-color:var(--wb-button-primary-bg,#1f1f1f);background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 8%,transparent)}.wbs-account-order-modes input{margin:0;accent-color:var(--wb-button-primary-bg);flex:0 0 auto}',
@@ -22981,7 +23172,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-modal.wbs-session-copy-details{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;width:min(620px,calc(100vw - 28px));height:min(620px,calc(100vh - 28px));box-sizing:border-box;overflow:hidden}',
     '.wbs-session-copy-details-summary{margin-top:4px;color:var(--wb-color-text-secondary,#667085);font-size:11px;font-variant-numeric:tabular-nums}',
     '.wbs-session-copy-detail-tabs{margin-top:12px;margin-bottom:0}.wbs-session-copy-detail-tabs .wbs-model-tab{font-size:12px}',
-    '.wbs-session-copy-detail-list{min-height:0;overflow:auto;margin-top:12px;border:1px solid var(--wb-border-subtle,#e2e5e9);border-radius:8px;background:var(--wb-bg-secondary,#fafbfc)}',
+    '.wbs-session-copy-detail-list{min-height:0;overflow:auto;overscroll-behavior:contain;margin-top:12px;border:1px solid var(--wb-border-subtle,#e2e5e9);border-radius:8px;background:var(--wb-bg-secondary,#fafbfc)}',
     '.wbs-session-copy-detail-row{display:grid;grid-template-columns:58px minmax(0,1fr) minmax(0,1.1fr);gap:8px;align-items:center;min-height:34px;padding:6px 9px;border-bottom:1px solid var(--wb-border-subtle,#e7e9ed);font-size:11px}',
     '.wbs-session-copy-detail-row:last-child{border-bottom:0}',
     '.wbs-session-copy-detail-row.is-copied{grid-template-columns:58px minmax(0,1fr) auto}.wbs-session-copy-detail-row.is-copied .wbs-session-copy-detail-note{grid-column:2/-1;grid-row:2}.wbs-session-copy-detail-size{grid-column:3;grid-row:1;justify-self:end;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--wb-color-text-secondary,#667085)}',
@@ -23036,10 +23227,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     /* 选择登录方式：遮罩限定在 keepWork 面板内部，沿用会话弹窗的层级与按钮风格 */
     '.wbs-pane{position:relative}',
     '@keyframes wbs-modal-in{from{opacity:0}to{opacity:1}}',
-    '.wbs-panel-modal-mask{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:14px;background:transparent;pointer-events:auto;animation:wbs-modal-in .16s ease}',
-    '.wbs-login-modal{width:min(360px,calc(100% - 28px));box-sizing:border-box;padding:16px;border:1px solid var(--wb-border-default,rgba(0,0,0,.12));border-radius:14px;background:var(--wb-bg-popover,#fff);box-shadow:0 10px 40px rgba(0,0,0,.25)}.wbs-import-choice-modal{width:min(460px,calc(100% - 28px))}.wbs-import-json-hint{margin:-3px 0 12px;padding:9px 10px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.14));border-radius:9px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 55%,transparent);color:var(--wb-icon-secondary,#667085);font-size:11px;line-height:1.55}.wbs-import-json-hint[hidden]{display:none!important}',
+    '.wbs-panel-modal-mask{position:absolute;inset:0;width:100%;height:100%;z-index:2147483645;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;overflow:hidden;overscroll-behavior:contain;background:rgba(0,0,0,.35);border-radius:18px;pointer-events:auto;animation:wbs-modal-in .16s ease}',
+    '.wbs-panel.wbs-maximized .wbs-panel-modal-mask{border-radius:0}',
+    '.wbs-login-modal{width:min(360px,100%);max-width:100%;max-height:100%;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;padding:16px;border:1px solid var(--wb-border-default,rgba(0,0,0,.12));border-radius:14px;background:var(--wb-bg-popover,#fff);box-shadow:0 10px 40px rgba(0,0,0,.25)}.wbs-import-choice-modal{width:min(460px,100%)}.wbs-import-json-hint{margin:-3px 0 12px;padding:9px 10px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.14));border-radius:9px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 55%,transparent);color:var(--wb-icon-secondary,#667085);font-size:11px;line-height:1.55}.wbs-import-json-hint[hidden]{display:none!important}',
     '.wbs-login-modal-title{font-size:15px;font-weight:700;line-height:1.35;color:var(--wb-color-text-primary,#1f1f1f);margin:0 0 14px}',
-    '.wbs-password-modal{width:min(360px,calc(100% - 28px));box-sizing:border-box;padding:16px;border:1px solid var(--wb-border-default,rgba(0,0,0,.12));border-radius:14px;background:var(--wb-bg-popover,#fff);box-shadow:0 10px 40px rgba(0,0,0,.25)}',
+    '.wbs-password-modal{width:min(360px,100%);max-width:100%;max-height:100%;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;padding:16px;border:1px solid var(--wb-border-default,rgba(0,0,0,.12));border-radius:14px;background:var(--wb-bg-popover,#fff);box-shadow:0 10px 40px rgba(0,0,0,.25)}',
     '.wbs-password-field{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--wb-icon-secondary,#666)}',
     '.wbs-password-field input{box-sizing:border-box;width:100%;min-height:34px;padding:7px 9px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:8px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;outline:none}',
     '.wbs-password-field input:focus{border-color:var(--wb-button-primary-bg,#1f1f1f);box-shadow:0 0 0 2px color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 16%,transparent)}',
@@ -23047,10 +23239,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-password-error{min-height:17px;margin-top:4px;color:#d14343;font-size:11px;line-height:1.5}',
     '.wbs-password-success{color:#238636;white-space:pre-line;word-break:break-word}',
     'html.cb-dark .wbs-password-success,html[data-theme="dark"] .wbs-password-success{color:#72d18c}',
-    '.wbs-transfer-modal{display:flex;max-height:min(520px,calc(100% - 28px));flex-direction:column}',
+    '.wbs-transfer-modal{display:flex;max-height:min(520px,100%);overflow:hidden;flex-direction:column}',
     '.wbs-transfer-select-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 6px;color:var(--wb-icon-secondary,#666);font-size:12px}',
     '.wbs-transfer-toggle{border:0;padding:3px 0;background:transparent;color:var(--wb-button-primary-bg,#1f1f1f);font:inherit;font-size:11px;font-weight:600;cursor:pointer}',
-    '.wbs-transfer-list{display:flex;min-height:0;max-height:190px;flex-direction:column;gap:5px;overflow-y:auto;margin:0 0 12px;padding-right:2px}',
+    '.wbs-transfer-list{display:flex;flex:1 1 auto;min-height:0;max-height:190px;flex-direction:column;gap:5px;overflow-y:auto;overscroll-behavior:contain;margin:0 0 12px;padding-right:2px}',
     '.wbs-transfer-option{display:flex;align-items:center;gap:9px;box-sizing:border-box;width:100%;padding:8px 9px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:9px;background:var(--wb-bg-secondary,#fff);cursor:pointer;transition:background .15s,border-color .15s,box-shadow .15s}',
     '.wbs-transfer-option:hover{background:var(--wb-bg-hover,#f5f5f5);border-color:var(--wb-border-strong,#bbb)}',
     '.wbs-transfer-option.selected{border-color:var(--wb-button-primary-bg,#1f1f1f);background:color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 7%,var(--wb-bg-popover,#fff));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wb-button-primary-bg,#1f1f1f) 12%,transparent)}',
@@ -23081,7 +23273,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-shared-copy{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:11.5px;color:var(--wb-icon-secondary,#666);line-height:1.45}',
     '.wbs-sess-shared-copy strong{font-size:12.5px;color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-shared-btn{flex-shrink:0;white-space:nowrap}',
-    '.wbs-shared-dialog{width:460px;max-width:calc(100vw - 40px);-webkit-app-region:no-drag;app-region:no-drag}',
+    '.wbs-shared-dialog{width:min(460px,100%);max-width:100%;max-height:100%;display:flex;flex-direction:column;overflow:hidden;-webkit-app-region:no-drag;app-region:no-drag}',
     '.wbs-shared-copy{font-size:12.5px;line-height:1.6;color:var(--wb-color-text-primary,#1f1f1f);margin-bottom:10px}',
     '.wbs-shared-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;padding:10px 12px;margin-bottom:10px;border-radius:8px;background:var(--wb-bg-secondary,#f5f6f8);font-size:12px}',
     '.wbs-shared-stats>div{display:flex;justify-content:space-between;gap:8px}',

@@ -9,7 +9,7 @@ const {
   normalizeLifecycle, planLifecycleMerge,
 } = require('../scripts/session-lifecycle-sync.js');
 const {
-  createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups,
+  createDeleteBackup, readDeleteBackup, listDeleteBackups, pruneDeleteBackups, removeDeleteBackup, clearDeleteBackups,
 } = require('../scripts/session-delete-backup.js');
 
 let pass = 0;
@@ -191,6 +191,86 @@ console.log('场景 13：备份满 30 天自动彻底删除');
   const result = pruneDeleteBackups(root, { now: 1000 + 31 * day });
   check('满 30 天被删除', result.removed === 1 && !fs.existsSync(created.dir));
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('场景 14：主动彻底删除单条备份（安全边界 + 清理空日期目录）');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-del-manual-'));
+  const dataRoot = path.join(dir, 'data');
+  const root = path.join(dir, 'backups');
+  const id = 'bbbbbbbb-cccc-dddd-eeee-111111111111';
+  const file = path.join(dataRoot, 'projects', 'p', id + '.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'hello world');
+  const created = createDeleteBackup({
+    root, uid: 'u1', record: { id, title: '测试单删' },
+    files: [{ path: 'projects/p/' + id + '.jsonl', source: file, size: 11 }],
+    now: Date.now(),
+  });
+  const dayDir = path.dirname(created.dir);
+  const res = removeDeleteBackup(root, created.dir);
+  check('单条删除成功并统计字节', res.removed === 1 && res.bytes === 11);
+  check('备份目录已从磁盘移除', !fs.existsSync(created.dir));
+  check('空的日期父目录被顺带清理', !fs.existsSync(dayDir));
+  let outsideThrew = false;
+  try { removeDeleteBackup(root, dataRoot); } catch (_) { outsideThrew = true; }
+  check('拒绝越界目录删除', outsideThrew);
+  const fakeDir = path.join(root, '2099-01-01', 'not-a-backup');
+  fs.mkdirSync(fakeDir, { recursive: true });
+  let fakeThrew = false;
+  try { removeDeleteBackup(root, fakeDir); } catch (_) { fakeThrew = true; }
+  check('拒绝非备份目录（缺少有效 record.json）', fakeThrew);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('场景 15：批量删除与清空全部备份');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-del-clear-'));
+  const dataRoot = path.join(dir, 'data');
+  const root = path.join(dir, 'backups');
+  const dirs = [];
+  for (let i = 0; i < 3; i += 1) {
+    const id = `cccccccc-dddd-eeee-ffff-00000000000${i}`;
+    const file = path.join(dataRoot, 'projects', 'p', id + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '12345');
+    const created = createDeleteBackup({
+      root, uid: 'u1', record: { id },
+      files: [{ path: 'projects/p/' + id + '.jsonl', source: file, size: 5 }],
+      now: Date.now() + i * 1000,
+    });
+    dirs.push(created.dir);
+  }
+  const partial = clearDeleteBackups(root, { dirs: [dirs[0]] });
+  check('批量删指定 1 份成功', partial.removed === 1 && partial.bytes === 5 && partial.failed === 0);
+  check('其余 2 份仍保留', listDeleteBackups(root).length === 2);
+  const all = clearDeleteBackups(root);
+  check('清空全部删除剩余 2 份', all.removed === 2 && all.bytes === 10 && all.failed === 0);
+  check('清空后列表为空', listDeleteBackups(root).length === 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('场景 16：彻底删除覆盖 WorkBuddy 5.13.x 全部关联路径与附属表');
+{
+  const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
+  for (const needle of [
+    "id + '.meta.json'",
+    "'plans'",
+    "'changes-detail'",
+    "'changes-index'",
+    "'user-display'",
+    "'assistant-display'",
+    "'space-history', 'conversations'",
+    "'file-tree-manifests'",
+    'function deleteSessionSubtableRows(',
+    'session_turn_interruptions',
+    'session_model_switch_events',
+    'function deleteEdgeSyncMappings(',
+    'edge_sync_mapping',
+    'edge_sync_image_mapping',
+  ]) {
+    check(`彻底删除覆盖 ${needle}`, daemon.includes(needle));
+  }
 }
 
 console.log('');

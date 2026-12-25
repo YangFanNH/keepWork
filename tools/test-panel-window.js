@@ -213,9 +213,23 @@ console.log('场景 6：子弹窗不再被压小');
     /'\.wbs-modal\{[^']*max-height:calc\(100vh - 36px\)/.test(inject)
     && !/'\.wbs-modal\{[^']*max-height:calc\(100% - 36px\)/.test(inject));
   check('列表区特异性压过 .wbs-modal-body 的 280px 上限',
-    /'\.wbs-modal \.wbs-bk-body\{[\s\S]{0,200}?max-height:calc\(100vh - 230px\)/.test(inject));
-  check('分叉弹窗列表区同样放开',
-    /'\.wbs-modal\.wbs-div-dialog \.wbs-modal-body\{[\s\S]{0,200}?max-height:calc\(100vh - 220px\)/.test(inject));
+    /'\.wbs-modal \.wbs-bk-body\{[\s\S]{0,200}?max-height:none/.test(inject)
+    && /'\.wbs-modal \.wbs-bk-body\{[\s\S]{0,200}?overscroll-behavior:contain/.test(inject));
+  check('分叉弹窗列表区同样放开并隔离滚动链',
+    /'\.wbs-modal\.wbs-div-dialog \.wbs-modal-body\{[\s\S]{0,200}?max-height:none/.test(inject)
+    && /'\.wbs-modal\.wbs-div-dialog \.wbs-modal-body\{[\s\S]{0,200}?overscroll-behavior:contain/.test(inject));
+  check('面板内通用弹窗上限改为相对面板 100%（不再用 100vh 撑出面板）',
+    /'\.wbs-modal-mask\.wbs-modal-mask-panel \.wbs-modal\{max-width:100%;max-height:100%;overscroll-behavior:contain\}'/.test(inject));
+  check('三大列表弹窗外层禁滚且高度相对面板 100%',
+    /'\.wbs-bk-dialog\{width:min\(820px,100%\);height:min\(100%,820px\);max-height:100%;display:flex;flex-direction:column;overflow:hidden\}'/.test(inject)
+    && /'\.wbs-div-dialog\{width:min\(760px,100%\);height:min\(100%,760px\);max-height:100%;display:flex;flex-direction:column;overflow:hidden\}'/.test(inject)
+    && /'\.wbs-wiz-dialog\{width:min\(900px,100%\);height:min\(100%,860px\);max-height:100%;display:flex;flex-direction:column;overflow:hidden\}'/.test(inject));
+  check('5 个会话二级弹窗提升挂载到 .wbs-panel 直接子元素下',
+    /\['#wbs-div-modal', '#wbs-wiz-modal', '#wbs-bk-modal', '#wbs-sess-modal', '#wbs-shared-modal'\]\.forEach/.test(inject)
+    && /modalPanel\.appendChild\(m\)/.test(inject));
+  check('统一弹窗滚轮隔离阻止背景滚动冲突',
+    /function bindModalScrollIsolation\(mask\)/.test(inject)
+    && /event\.preventDefault\(\)/.test(inject));
   check('具体弹窗宽度改为跟随面板（不再用 vw 超出面板）',
     !/'\.wbs-bk-dialog\{width:min\(820px,94vw\)/.test(inject)
     && /'\.wbs-bk-dialog\{width:min\(820px,100%\)/.test(inject));

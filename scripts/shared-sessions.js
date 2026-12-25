@@ -1026,6 +1026,22 @@ function projectSwitch({ dataRoot, backupRoot, fromUid, toUid, accounts = [], db
   };
 }
 
+function collectMappedSessionIds(backupRoot, deletedIds) {
+  const targets = new Set((Array.isArray(deletedIds) ? deletedIds : []).map((x) => String(x || '').trim()).filter(Boolean));
+  if (!targets.size) return [];
+  const state = readSharedSessionSettings(backupRoot);
+  const collected = new Set(targets);
+  if (state.mode === 'shared') {
+    for (const entry of Object.values(state.sessions || {})) {
+      const ids = entry && entry.ids ? Object.values(entry.ids).map((id) => String(id || '').trim()).filter(Boolean) : [];
+      if (ids.some((id) => targets.has(id))) {
+        for (const id of ids) collected.add(id);
+      }
+    }
+  }
+  return Array.from(collected);
+}
+
 function removeDeletedSessions(backupRoot, dataRoot, deletedIds) {
   const state = readSharedSessionSettings(backupRoot);
   if (state.mode !== 'shared') return false;
@@ -1881,6 +1897,7 @@ module.exports = {
   applyDbSwitchTransaction,
   recoverInterruptedSwitch,
   projectSwitch,
+  collectMappedSessionIds,
   removeDeletedSessions,
   previewEnableSharedMode,
   previewEnableSharedModeAsync,
