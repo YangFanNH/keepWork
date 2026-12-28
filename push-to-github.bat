@@ -148,6 +148,14 @@ if not defined GITBASH (
 echo   环境正常，分支 %BRANCH%
 echo   Git Bash：!GITBASH!
 
+rem 打包脚本需要 Python；本机没装系统 Python 时回落到 WorkBuddy 自带的 Python
+if not defined KEEPWORK_PYTHON (
+  for /d %%p in ("%USERPROFILE%\.workbuddy\binaries\python\versions\*") do (
+    if not defined KEEPWORK_PYTHON if exist "%%~p\python.exe" set "KEEPWORK_PYTHON=%%~p\python.exe"
+  )
+  if defined KEEPWORK_PYTHON echo   Python：!KEEPWORK_PYTHON!
+)
+
 rem ================= 1/7 隐私 =================
 echo.
 echo [1/7] 检查隐私残留
