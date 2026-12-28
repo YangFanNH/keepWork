@@ -2905,6 +2905,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '开启后由内置「派猫猫旅行」任务定时执行': 'When on, the built-in Buddy travel task runs on a schedule',
     '已开启：Buddy 旅行将自动派出并领取礼物': 'Enabled: Buddy travel will depart and claim gifts automatically',
     '已关闭：Buddy 旅行不再自动执行': 'Disabled: Buddy travel will no longer run automatically',
+    '每日签到': 'Daily check-in',
+    '后台用各账号 token 签到，不切换当前账号，跳过今日已签到': 'Check in with each account token in the background without switching accounts; skips accounts already checked in today',
+    '开启后由内置「循环账号静默签到」任务定时执行': 'When on, the built-in silent account check-in task runs on a schedule',
+    '已开启：将按小时自动签到所有账号': 'Enabled: all accounts will check in automatically every hour',
+    '已关闭：循环账号静默签到不再自动执行': 'Disabled: silent account check-in will no longer run automatically',
     '暂存想法择机发送，发送后自动删除。': 'Stashed thoughts send at an opportunity, then are deleted automatically.',
     '悬停预览，点击或拖动快速定位消息。': 'Hover to preview; click or drag to jump to a message.',
     '选中会话消息文字后，一键插入输入框。': 'After selecting session message text, insert it into the composer with one click.',
@@ -11183,7 +11188,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       if (name === 'enhance' && enhancePane) {
         if (!enhancePane.dataset.built) buildEnhancePane();
-        else { try { syncBuddyTravelSwitch(); } catch (e) {} }
+        else { try { syncAccountCheckinSwitch(); } catch (e) {} try { syncBuddyTravelSwitch(); } catch (e) {} }
       }
       if (name === 'about' && aboutPane && !aboutPane.dataset.built) buildAboutPane();
       if (name === 'settings' && settingsPane && !settingsPane.dataset.built) buildSettingsPane();
@@ -14938,6 +14943,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-qp-list" id="wbs-qp-list"><div class="wbs-empty">加载中…</div></div>' +
         '</div>' +
         '</div>' +
+        '<div class="wbs-pcard" id="wbs-checkin-card" style="display:none">' +
+        '<div class="wbs-pcard-title">每日签到</div>' +
+        '<div class="wbs-nd-row" id="wbs-checkin-row">' +
+        '<span class="wbs-nd-title">循环账号静默签到</span>' +
+        '<span class="wbs-nd-hint">后台用各账号 token 签到，不切换当前账号，跳过今日已签到</span>' +
+        '<label class="wbs-switch" title="开启后由内置「循环账号静默签到」任务定时执行"><input type="checkbox" id="wbs-account-checkin-switch"><span class="wbs-switch-slider"></span></label>' +
+        '</div>' +
+        '</div>' +
         '<div class="wbs-pcard" id="wbs-buddy-card" style="display:none">' +
         '<div class="wbs-pcard-title">Buddy 旅行</div>' +
         '<div class="wbs-nd-row" id="wbs-buddy-row">' +
@@ -15733,7 +15746,48 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       syncAskSwitch();
       wireAutoContinuePane();
       wireSessionControls();
+      wireAccountCheckinSwitch();
       wireBuddyTravelSwitch();
+    }
+
+    // 增强页 · 循环账号静默签到开关：读写内置自动化任务 daily-account-checkin 的 enabled
+    var ACCOUNT_CHECKIN_TASK_ID = 'daily-account-checkin';
+    function syncAccountCheckinSwitch() {
+      var card = enhancePane && enhancePane.querySelector('#wbs-checkin-card');
+      var sw = enhancePane && enhancePane.querySelector('#wbs-account-checkin-switch');
+      if (!card || !sw || WBS_PROFILE_IS_AI || CAPS.checkin === false) return Promise.resolve();
+      return api('/api/automations').then(function (result) {
+        if (!alive) return;
+        var tasks = (result && result.tasks) || [];
+        var task = null;
+        for (var i = 0; i < tasks.length; i++) {
+          if (tasks[i] && tasks[i].id === ACCOUNT_CHECKIN_TASK_ID) { task = tasks[i]; break; }
+        }
+        if (!task) { card.style.display = 'none'; return; }
+        card.style.display = '';
+        sw.disabled = task.compatible === false;
+        sw.checked = !!task.enabled;
+      }).catch(function () {});
+    }
+    function wireAccountCheckinSwitch() {
+      var sw = enhancePane && enhancePane.querySelector('#wbs-account-checkin-switch');
+      if (!sw || WBS_PROFILE_IS_AI || CAPS.checkin === false) return;
+      sw.addEventListener('change', function () {
+        var enabled = !!this.checked;
+        sw.disabled = true;
+        api('/api/automations/bulk', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ids: [ACCOUNT_CHECKIN_TASK_ID], action: enabled ? 'enable' : 'disable' }),
+        }).then(function () {
+          toast(enabled ? '已开启：将按小时自动签到所有账号' : '已关闭：循环账号静默签到不再自动执行', false, root);
+          return syncAccountCheckinSwitch();
+        }).catch(function (e) {
+          toast('设置失败: ' + (e.message || e), true, root);
+          return syncAccountCheckinSwitch();
+        });
+      });
+      syncAccountCheckinSwitch();
     }
 
     // 增强页 · Buddy 旅行自动执行开关：读写内置自动化任务 daily-growth-and-buddy 的 enabled
@@ -16107,6 +16161,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         checkForUpdate(); // 打开面板即检测更新（每次打开都强制查一次新版本）
         try { acCheckPromptOnOpen(); } catch (e) {} // 每次打开面板：指令块丢失则请求 daemon 补写（无 toast）
         try { syncSessionModule(); } catch (e) {} // 每次打开面板刷新会话模块（开关+快捷短语，含外部修改）
+        try { syncAccountCheckinSwitch(); } catch (e) {} // 每次打开面板刷新增强页循环账号静默签到开关
         try { syncBuddyTravelSwitch(); } catch (e) {} // 每次打开面板刷新增强页 Buddy 旅行自动执行开关
         if (newlyOpened && CAPS.sessions) setBuildTimeout(function () { if (state.open) openInitialAutoCopyAllModal(); }, 0);
       } else {
