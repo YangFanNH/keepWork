@@ -6,7 +6,7 @@
 # 那是一个由 sh 解释的字符串，在 cmd 里嵌引号几乎没法维护；真正的替换
 # 逻辑在 tools/scrub-history.js 里（按字节替换，兼容 GBK 文件）。
 #
-# 由 push-to-github.bat 在检测到残留时调用，也可以手动跑：
+# 由 pull-or-push.bat 在检测到残留时调用，也可以手动跑：
 #   bash tools/scrub-history-git.sh
 #
 # 注意：重写会改变所有提交哈希。仓库尚未公开推送时才安全；

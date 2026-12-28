@@ -4,8 +4,8 @@ cd /d "%~dp0"
 
 rem keepWork 拉取最新代码并打包（workbuddy-cn 便携版）
 rem   - 双击运行：拉取 main → npm run ci → 打包 release\windows\keepWork-<版本>-win64.zip
-rem   - push-to-github.bat 会以 `pull-and-build.bat called` 调用：不暂停、不弹横幅
-rem 只拉取不推送；要发布请用 push-to-github.bat。
+rem   - 独立入口；pull-or-push.bat 的拉取模式已内置同样的拉取+测试+打包流程
+rem 只拉取不推送；要发布请用 pull-or-push.bat。
 
 set "BRANCH=main"
 set "PROFILE=workbuddy-cn"

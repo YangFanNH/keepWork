@@ -76,7 +76,7 @@ echo.
 rem ================= 单实例锁 =================
 mkdir "%LOCKDIR%" >nul 2>&1
 if errorlevel 1 (
-  echo   [X] 已有另一个 push-to-github.bat 正在执行（单实例锁）。
+  echo   [X] 已有另一个 pull-or-push.bat 正在执行（单实例锁）。
   if exist "%LOCKDIR%\owner.txt" type "%LOCKDIR%\owner.txt"
   echo       若确认没有实例在跑（上次被强制关闭），执行：
   echo         "%~f0" unlock

@@ -134,7 +134,7 @@ zip —— 改完代码重编这一份、重启即可。
 | 会话库读写 | `session-db.js` / `codebuddy-session-store.js` | 有 SQLite 与内存两种后端 |
 | 宿主版本兼容提示 | `host-compat.js`（判定与措辞）+ `inject.js` 的 `wbsHostCompatApply`（渲染角标/关于页说明） | 实测版本清单只有 `TESTED` 一处，**精确匹配才算已验证**（补丁版 5.13.3 也要提示）；读不到版本判 `unknown` 且**不显示**；改完跑 `test-host-compat`，并确认 `build-mac-dmg.sh` 清单里有这个文件 |
 | 自动检查更新 / 一键自动安装 | `daemon.js` 的更新区段 + `update-assets.js`（资产分流）+ `apply-update.ps1/sh/vbs` | 更新源是 `UPDATE_REPO` 指向的本仓库 Releases（面板打开即 `force=1` 检查）。**替换前必须先结束安装目录里的 `keepWork.exe`**：它常驻前台并锁着自身（`main.go` 的 `cmd.Run` 阻塞），不结束则便携版 Move 不了目录、Setup 覆盖不了 exe；且顺序必须「启动器 → watchdog/daemon → WorkBuddy」，反过来启动器会先弹「启动失败」。Setup 静默安装**必须带 `/DIR`**，Inno 的 `DefaultDirName` 是 `%LOCALAPPDATA%\Programs`，否则另装一份。便携版只能拿 `-Portable-` ZIP、安装版只能拿 `Setup.exe`（串包会重复安装或绕开回滚）。改完跑 `test-update-assets` |
-| 上传 GitHub / 打发布标签 | `push-to-github.bat`（含拉取+打包）+ `pull-and-build.bat` + `tools/scrub-history*.js/sh` | **bat 必须 GBK + CRLF**，存 UTF-8 会把 `echo` 的命令名切掉；隐私要查两遍（工作树 + 历史），见下方「发布」 |
+| 上传 GitHub / 打发布标签 | `pull-or-push.bat`（含拉取+打包）+ `pull-and-build.bat` + `tools/scrub-history*.js/sh` | **bat 必须 GBK + CRLF**，存 UTF-8 会把 `echo` 的命令名切掉；隐私要查两遍（工作树 + 历史），见下方「发布」 |
 
 ## 数据在哪（不在仓库里）
 
@@ -176,10 +176,10 @@ zip —— 改完代码重编这一份、重启即可。
 
 **触发规则（AI 协作必须遵守）**：改完代码后，若改动关键或较多，**先问用户是否升版本**并
 给出推荐版本号，由用户拍板。用户确认升级、`bump-version` 执行完且校验通过后，
-**才执行一遍** `push-to-github.bat`。用户没让升版本就不要推。推送脚本已做幂等与
+**才执行一遍** `pull-or-push.bat`。用户没让升版本就不要推。推送脚本已做幂等与
 单实例保护（见下），正常流程中不要重复执行、更不要在上一次还没跑完时再启动一个。
 
-双击 `push-to-github.bat` 会弹编号菜单（`1` 拉取 / `2` 推送 / `Q` 退出）；也支持参数
+双击 `pull-or-push.bat` 会弹编号菜单（`1` 拉取 / `2` 推送 / `Q` 退出）；也支持参数
 `pull` / `build` / `--no-push`（拉取模式）、`push`（推送模式）与第二个参数 `nopause`
 （结束不暂停）。拉取模式：查分支与远程 → 扫隐私 → 处理未提交改动 → 拉取 `main` →
 `npm run ci` → 打包 `release\windows\keepWork-<版本>-win64.zip`，不推送；推送模式在其后
@@ -190,7 +190,7 @@ zip —— 改完代码重编这一份、重启即可。
 GBK + CRLF 编码；打包前若 `KEEPWORK_PYTHON` 未设，脚本会回落 `~/.workbuddy/binaries/python`
 自带的 Python（本机没有系统 Python 时 `build-win-zip.sh` 需要它）。
 
-只想同步最新代码、出便携包而不推送：直接跑 `push-to-github.bat pull`（或双击后选 `1`），
+只想同步最新代码、出便携包而不推送：直接跑 `pull-or-push.bat pull`（或双击后选 `1`），
 与推送模式共用同一套隐私检查、`git pull --rebase`、`npm run ci` 与 `build-win-zip.sh`；
 根目录的 `pull-and-build.bat` 保留为等价的独立入口（不弹菜单，被其他脚本调用时传 `called`
 不暂停）。两个 bat 都是 **GBK + CRLF**，改动必须按 GBK 读写（先 `iconv -f GBK` 转 UTF-8
@@ -279,7 +279,7 @@ bat 自动调 `bash tools/scrub-history-git.sh` 重写历史：先 `git bundle c
 UTF-8 源码与 GBK 的 `.cmd`，用 utf8 读 GBK 会得到替换字符、写回就改坏了历史文件。
 脚本自身把标识拆开拼接（`'YF' + 'NH'`），别改成硬编码整串，否则清洗工具自己成了泄露点。
 
-**自动化调用要写 `& ".\push-to-github.bat"`，不要写 `cmd /c "push-to-github.bat"`。**
+**自动化调用要写 `& ".\pull-or-push.bat"`，不要写 `cmd /c "pull-or-push.bat"`。**
 部分终端与 Agent 工具会直接拦截 `cmd.exe`（报「cmd.exe cannot be used」），看起来像脚本
 坏了，实际是调用通道被拦。同理：`choice` / `pause` 在没有交互控制台时拿不到按键，
 所以自动化只能在「工作区干净 + 版本号已升」的无交互分支上跑，否则行为不可预测。

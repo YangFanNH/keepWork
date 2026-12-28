@@ -56,7 +56,7 @@ npm run ci
 git commit -m "fix(session-sync): rebind 期不再误判校验失败"
 
 # 6. 仅当用户确认升级版本后：执行一次推送脚本（幂等 + 单实例锁，不要重复跑）
-#    push-to-github.bat
+#    pull-or-push.bat
 ```
 
 ### 什么时候用 `verify-sources`
@@ -80,7 +80,7 @@ node tools/check-version.js      # daemon.js / package.json / README / CHANGELOG
 
 - 加功能 → 次版本 +1；只修缺陷 → 修订号 +1；破坏兼容 → 主版本 +1
 - **改动关键或较多时**，先向用户说明并推荐版本号，由用户决定是否升级；不要自行 `bump-version`
-- **只有用户确认升级后**才执行一遍 `push-to-github.bat`；脚本已做幂等与单实例锁，
+- **只有用户确认升级后**才执行一遍 `pull-or-push.bat`；脚本已做幂等与单实例锁，
   重复执行不会有副作用，但会多跑一次 CI，不要重复执行或并发启动
 - 一次 PR 至少要有一个 CHANGELOG 条目，写「为什么」而不是「改了什么」
 

@@ -925,7 +925,7 @@ const RULES = [
   },
   {
     id: 'push-bat-git-bash-only',
-    file: '../push-to-github.bat',
+    file: '../pull-or-push.bat',
     needle: 'KEEPWORK_GITBASH',
     min: 1,
     title: '推送脚本只用 Git for Windows 的 bash 重写历史',
