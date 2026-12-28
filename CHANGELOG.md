@@ -7,11 +7,23 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
-## [2.7.5] - 2026-12-28
+## [2.7.5] - 2026-12-29
+
+### 新增
+
+- **发布脚本合并为 `pull-or-push.bat`（拉取 / 推送双模式）**：原 `push-to-github.bat` 按 ShareContext 同款结构重写，双击弹编号菜单（`1` 拉取 / `2` 推送 / `Q` 退出），支持 `pull` / `build` / `--no-push`、`push`、`unlock` 与第二参数 `nopause`；拉取模式执行隐私检查、拉取 `main`、`npm run ci` 与 `workbuddy-cn` 便携打包，推送模式再做连通性/对象格式校验、推 `main` 与打标签触发 GitHub Actions 发版。脚本保持 GBK + CRLF，保留单实例锁与发布标记，历史重写与打包只认 Git for Windows 自带 bash。
+- **推送前确认是否打 tag 并可修改推荐版号**：推送模式拉取后先比较本地与远端 `main` 的内容差异，无差异直接取消退出，不再跑测试/打包/推送；有差异则询问是否打 tag，选是推荐未被占用的 `vX.Y.Z`（当前版本标签已占用时修订号加一），允许直接改成其他版本号；高于当前源码版本会自动升级并提交，选否仅推送分支。幂等标记只在真正推送标签后写入。
+- **增强页恢复「循环账号静默签到」开关**：读写内置 `daily-account-checkin` 任务，后台按小时用各账号 token 签到、不切换当前账号、跳过今日已签到，并补充中英文文案与增强页刷新逻辑。
+
+### 修复
+
+- **本机无系统 Python 时发布脚本回落 WorkBuddy 自带 Python**：`build-win-zip.sh` 打包需要 Python，脚本检测环境时若未设置 `KEEPWORK_PYTHON`，会从 `~/.workbuddy/binaries/python/versions/*/python.exe` 选取并导出，避免双击推送在打包步骤失败。
+- **拉取/推送脚本提示乱码**：`echo [!]` 在开启延迟展开时会被 cmd 当成变量分隔符吞掉，标签指向不一致的提示会变成乱码；统一改为 `[注意]`。
 
 ### 变更
 
-- （待补充：一句话说明这次改了什么、为什么）
+- 删除冗余的 `pull-and-build.bat`（拉取 + 测试 + 打包已由 `pull-or-push.bat` 拉取模式覆盖），清理 AGENTS.md 与文档中的活跃引用。
+- `pull-or-push.bat` 重命名同步更新 `tools/verify-sources.js` 不变量文件路径、`tools/scrub-history-git.sh` 注释、AGENTS/CONTRIBUTING 与历史文档保留旧名；发布章节同步双模式用法与自动生成更新日志流程。
 
 ## [2.7.4] - 2026-12-28
 

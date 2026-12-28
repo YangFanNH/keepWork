@@ -335,7 +335,7 @@ if errorlevel 1 (
   goto :abort
 )
 set "VER=!TV!"
-echo   [注意] CHANGELOG.md 已插入 !TV! 小节占位，记得手工补全变更说明后再发布。
+echo   [注意] CHANGELOG.md 新版本小节已按提交记录自动生成，发布前建议检查并润色。
 :tag_ready
 goto :after_tag
 
