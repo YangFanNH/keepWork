@@ -2941,6 +2941,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '继续确认': 'Continue to confirmation', '永久删除': 'Delete permanently',
     '将永久删除所选会话，以及已关联到其他账号的所有同步副本、消息文件和本地缓存。此操作不可恢复。': 'Permanently deletes the selected sessions and all synced copies, message files and local cache across accounts. This cannot be undone.',
     '消息文字阴影': 'Message text shadow', '增强壁纸上的消息文字辨识度': 'Improve message readability over wallpaper',
+    '本地转发代理': 'Local forwarding proxy',
+    '自动注入 CommandCode-Session-Id 请求头，内置 Node 运行，无需 Python': 'Injects the CommandCode-Session-Id header; runs on built-in Node without Python',
+    '默认开启，在 127.0.0.1:8787 提供 OpenAI 兼容转发': 'Enabled by default; serves OpenAI-compatible forwarding on 127.0.0.1:8787',
+    '接口地址': 'Base URL',
+    '运行中 · 端口 ': 'Running · port ', '未运行': 'Not running',
+    '异常：': 'Error: ',
+    '在「自定义模型」中将接口地址填为上方地址，API Key 填 Command Code 原始 Key': 'Set this base URL in Custom Models and use your original Command Code API Key',
+    '已复制接口地址：': 'Copied base URL: ', 'Command Code 代理启动失败：': 'Failed to start Command Code proxy: ',
+    '已开启 Command Code 本地转发代理': 'Enabled Command Code local proxy', '已关闭 Command Code 本地转发代理': 'Disabled Command Code local proxy',
     '文字阴影设置失败: ': 'Could not set text shadow: ', '读取文字阴影失败: ': 'Could not load text shadow: ',
     '主题色': 'Theme color', '跟随发送按钮的主题色': 'Follow the send button theme color', '悬浮机器人': 'Floating robot', '机器人外观': 'Robot appearance', '白色': 'White', '黑色': 'Black',
     '白底黑眼': 'White shell, black eyes', '黑底白眼': 'Black shell, white eyes', '毛玻璃底与镂空眼睛': 'Frosted shell, transparent eyes',
@@ -11264,7 +11273,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       if (name === 'enhance' && enhancePane) {
         if (!enhancePane.dataset.built) buildEnhancePane();
-        else { try { syncAccountCheckinSwitch(); } catch (e) {} try { syncBuddyTravelSwitch(); } catch (e) {} }
+        else { try { syncAccountCheckinSwitch(); } catch (e) {} try { syncBuddyTravelSwitch(); } catch (e) {} try { syncCommandCodeProxySwitch(); } catch (e) {} }
       }
       if (name === 'about' && aboutPane && !aboutPane.dataset.built) buildAboutPane();
       if (name === 'settings' && settingsPane && !settingsPane.dataset.built) buildSettingsPane();
@@ -15039,6 +15048,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-switch" title="开启后由内置「派猫猫旅行」任务定时执行"><input type="checkbox" id="wbs-buddy-travel-switch"><span class="wbs-switch-slider"></span></label>' +
         '</div>' +
         '</div>' +
+        '<div class="wbs-pcard" id="wbs-cc-proxy-card" style="display:none">' +
+        '<div class="wbs-pcard-title">Command Code 代理<span class="wbs-pcard-sub" id="wbs-cc-proxy-status"></span></div>' +
+        '<div class="wbs-nd-row" id="wbs-cc-proxy-row">' +
+        '<span class="wbs-nd-title">本地转发代理</span>' +
+        '<span class="wbs-nd-hint">自动注入 CommandCode-Session-Id 请求头，内置 Node 运行，无需 Python</span>' +
+        '<label class="wbs-switch" title="默认开启，在 127.0.0.1:8787 提供 OpenAI 兼容转发"><input type="checkbox" id="wbs-cc-proxy-switch"><span class="wbs-switch-slider"></span></label>' +
+        '</div>' +
+        '<div id="wbs-cc-proxy-info" style="margin:4px 0 6px;font-size:12px;line-height:1.6;display:none">' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<span class="wbs-nd-hint">接口地址</span><code id="wbs-cc-proxy-url" style="user-select:all">http://127.0.0.1:8787/v1</code>' +
+        '<button class="wbs-sess-bbtn" type="button" id="wbs-cc-proxy-copy">复制</button>' +
+        '</div>' +
+        '<div class="wbs-nd-hint" id="wbs-cc-proxy-tip" style="margin-top:4px"></div>' +
+        '</div>' +
+        '</div>' +
         '<div class="wbs-pcard" id="wbs-ask-card" style="display:none">' +
         '<div class="wbs-pcard-title">决策弹窗</div>' +
         '<div class="wbs-ask-row">' +
@@ -15845,6 +15869,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       wireSessionControls();
       wireAccountCheckinSwitch();
       wireBuddyTravelSwitch();
+      wireCommandCodeProxySwitch();
     }
 
     // 增强页 · 循环账号静默签到开关：读写内置自动化任务 daily-account-checkin 的 enabled
@@ -15925,6 +15950,81 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       });
       syncBuddyTravelSwitch();
+    }
+
+    // 增强页 · Command Code 本地转发代理开关：读写 daemon 内置代理（默认启用）
+    function renderCommandCodeProxyStatus(st) {
+      var card = enhancePane && enhancePane.querySelector('#wbs-cc-proxy-card');
+      var sw = enhancePane && enhancePane.querySelector('#wbs-cc-proxy-switch');
+      if (!card || !sw || !st) return;
+      card.style.display = '';
+      sw.checked = !!st.enabled;
+      var sub = card.querySelector('#wbs-cc-proxy-status');
+      var info = card.querySelector('#wbs-cc-proxy-info');
+      var urlEl = card.querySelector('#wbs-cc-proxy-url');
+      var tip = card.querySelector('#wbs-cc-proxy-tip');
+      var url = st.baseUrl || ('http://127.0.0.1:' + (st.port || 8787) + '/v1');
+      if (sub) sub.textContent = st.enabled ? (st.running ? ('运行中 · 端口 ' + (st.boundPort || st.port)) : '未运行') : '已关闭';
+      if (urlEl) urlEl.textContent = url;
+      if (info) info.style.display = st.enabled ? '' : 'none';
+      if (tip && st.enabled) {
+        if (st.error) {
+          tip.textContent = '异常：' + st.error;
+          tip.style.color = '#d97706';
+        } else if (st.configuredModelsCount > 0) {
+          tip.textContent = '已检测到 ' + st.configuredModelsCount + ' 个自定义模型使用此地址；API Key 填 Command Code 原始 Key';
+          tip.style.color = '';
+        } else {
+          tip.textContent = '在「自定义模型」中将接口地址填为上方地址，API Key 填 Command Code 原始 Key';
+          tip.style.color = '';
+        }
+      }
+    }
+    function syncCommandCodeProxySwitch() {
+      var card = enhancePane && enhancePane.querySelector('#wbs-cc-proxy-card');
+      if (!card || CAPS.enhance === false) return Promise.resolve();
+      return api('/api/commandcode-proxy').then(function (st) {
+        if (!alive) return;
+        renderCommandCodeProxyStatus(st);
+      }).catch(function () {});
+    }
+    function wireCommandCodeProxySwitch() {
+      var card = enhancePane && enhancePane.querySelector('#wbs-cc-proxy-card');
+      if (!card || CAPS.enhance === false) return;
+      var sw = card.querySelector('#wbs-cc-proxy-switch');
+      var copyBtn = card.querySelector('#wbs-cc-proxy-copy');
+      if (sw) sw.addEventListener('change', function () {
+        var enabled = !!sw.checked;
+        sw.disabled = true;
+        api('/api/commandcode-proxy-set', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: enabled }),
+        }).then(function (st) {
+          renderCommandCodeProxyStatus(st);
+          if (enabled && st && !st.running) {
+            toast('Command Code 代理启动失败：' + ((st && st.error) || '端口可能被占用'), true, root);
+          } else {
+            toast(enabled ? '已开启 Command Code 本地转发代理' : '已关闭 Command Code 本地转发代理', false, root);
+          }
+          sw.disabled = false;
+        }).catch(function (e) {
+          toast('设置失败: ' + (e.message || e), true, root);
+          sw.disabled = false;
+          return syncCommandCodeProxySwitch();
+        });
+      });
+      if (copyBtn) copyBtn.addEventListener('click', function () {
+        var urlEl = card.querySelector('#wbs-cc-proxy-url');
+        var url = urlEl ? urlEl.textContent : '';
+        if (!url) return;
+        copyPlainText(url).then(function () {
+          toast('已复制接口地址：' + url, false, root);
+        }).catch(function (e) {
+          toast('复制失败: ' + (e.message || e), true, root);
+        });
+      });
+      syncCommandCodeProxySwitch();
     }
 
     var wallpaperRotationState = null;
@@ -16261,6 +16361,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         try { syncSessionModule(); } catch (e) {} // 每次打开面板刷新会话模块（开关+快捷短语，含外部修改）
         try { syncAccountCheckinSwitch(); } catch (e) {} // 每次打开面板刷新增强页循环账号静默签到开关
         try { syncBuddyTravelSwitch(); } catch (e) {} // 每次打开面板刷新增强页 Buddy 旅行自动执行开关
+        try { syncCommandCodeProxySwitch(); } catch (e) {} // 每次打开面板刷新增强页 Command Code 代理开关
         if (newlyOpened && CAPS.sessions) setBuildTimeout(function () { if (state.open) openInitialAutoCopyAllModal(); }, 0);
       } else {
         if (typeof hideCreditTooltip === 'function') hideCreditTooltip();

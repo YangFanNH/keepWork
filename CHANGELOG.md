@@ -7,6 +7,16 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.8.1] - 2026-12-29
+
+### 新增
+
+- **内置 Command Code 本地转发代理（默认启用）**：用纯 Node 实现并集成进常驻 `daemon.js`（`scripts/commandcode-proxy.js`），监听 `127.0.0.1:8787` 转发到 `https://api.commandcode.ai/provider`，自动注入按首条 user 消息哈希生成的 `CommandCode-Session-Id`、设置 `User-Agent: curl/8.10.1` 规避 Cloudflare 1010，原样透传 `Authorization` 与 SSE 流式响应，不再依赖 Python 脚本或额外窗口。配置持久化在数据目录 `commandcode-proxy.json`；增强页新增「Command Code 代理」卡片，可开关代理、查看运行状态与端口冲突原因、一键复制接口地址（`/api/commandcode-proxy`、`/api/commandcode-proxy-set`）。
+
+### 变更
+
+- 新增 `tools/test-commandcode-proxy.js` 回归测试与 3 条 `tools/verify-sources.js` 源码不变量；`scripts/build-mac-dmg.sh` 运行时拷贝清单纳入 `commandcode-proxy.js`。
+
 ## [2.8.0] - 2026-12-29
 
 ### 新增
@@ -23,6 +33,7 @@
 ### 变更
 
 - 新增 `tools/test-standalone-console.js` 回归测试与 4 条 `tools/verify-sources.js` 源码不变量；`scripts/build-mac-dmg.sh` 运行时拷贝清单纳入 `standalone-console.js`；新增架构与功能兼容矩阵文档 `docs/WorkBuddy5142独立控制台模式-20261229.md` 并同步更新 `docs/README.md` 与 `AGENTS.md`。
+
 
 ## [2.7.5] - 2026-12-29
 

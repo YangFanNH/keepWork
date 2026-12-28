@@ -1447,6 +1447,30 @@ const RULES = [
     title: '面板脚本支持独立控制台模式并跳过宿主 DOM 专属轮询',
     why: '缺失独立模式开关会导致控制台页面无法自动展开或误挂宿主输入区监听器',
   },
+  {
+    id: 'commandcode-proxy-module-header',
+    file: 'commandcode-proxy.js',
+    needle: "outHeaders['commandcode-session-id'] = String(sessionId);",
+    min: 1,
+    title: 'Command Code 本地代理注入 CommandCode-Session-Id 请求头',
+    why: 'WorkBuddy 自定义模型请求 Command Code 会因缺少会话头被上游拒绝',
+  },
+  {
+    id: 'daemon-commandcode-proxy-api',
+    file: 'daemon.js',
+    needle: "'/api/commandcode-proxy-set'",
+    min: 1,
+    title: '守护进程暴露 Command Code 代理状态与开关接口并默认启动',
+    why: '增强页开关无法读写代理状态，默认启用失效',
+  },
+  {
+    id: 'inject-commandcode-proxy-ui',
+    file: 'inject.js',
+    needle: 'id="wbs-cc-proxy-switch"',
+    min: 1,
+    title: '增强页「Command Code 代理」开关与接口地址卡片',
+    why: '用户无法在增强页查看或关闭 Command Code 本地代理',
+  },
 ];
 
 function readSource(file) {

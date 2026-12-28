@@ -18,8 +18,8 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 175 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
-   `node tools/run-tests.js`（40 套回归）。
+   `node tools/verify-sources.js`（当前 178 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（41 套回归）。
 
 ## 常用命令
 
@@ -123,6 +123,7 @@ zip —— 改完代码重编这一份、重启即可。
 | 悬浮球尺寸防放大 | `scripts/inject.js`（`createFabSizeGuard` / `createFabQuietMode` / `.wbs-fab` CSS） | **原生 36×36 1:1 布局，禁止改回 `72px + scale(0.5)`**（transform 丢失/过渡中会翻倍）；关键几何全部写内联 `!important`，`fab` 的 `transform` 只允许 `none` 或纯 `translateX`（吸边），logo/button 额外禁 `scale/rotate/translate` 与 `transition/animation`；守护在 ResizeObserver/MutationObserver 绘制前回调里核对 `logo.getBoundingClientRect()`（容差 0.5px），偏离先藏再修、实测回 36×36 才显示；root 初始隐藏只在首次样式就绪后解除一次，之后只动 fab 的 `visibility` 以免误伤已开面板；2.5s 兜底只放开 root 不放水 fab 尺寸；内联样式幂等写入防自触发死循环。改完跑 `test-fab-size-guard`，现场记录见 `docs/悬浮球防放大重构-20261225.md` |
 | 右侧对话栏 | `inject.js` 的 `fallbackVisible` + `restartFallbackClock` | **没有开关**：默认先隐藏，4.5s 宽限期确认原生栏不出现才补位；原生一挂载 MutationObserver 立即收起；keepWork 栏用品牌蓝区分；改完跑 `test-native-history-nav` |
 | HTTP API | `scripts/daemon.js` 里的 `req.url` 分发 | API 契约在 `inject.js` 与 `tools/test-*.js` 里都有断言 |
+| Command Code 本地代理 | `scripts/commandcode-proxy.js` + `daemon.js`（`/api/commandcode-proxy`、`/api/commandcode-proxy-set`）+ `inject.js`（`#wbs-cc-proxy-switch`） | **默认启用**，绑定 `127.0.0.1:8787`（配置在 `DATA_DIR/commandcode-proxy.json`），转发到 `https://api.commandcode.ai/provider`，注入 `CommandCode-Session-Id`（首条 user 消息哈希）、UA 设 `curl/8.10.1`，SSE 流式透传；纯 Node 无 Python 依赖，`EADDRINUSE` 时探测 `/health` 区分旧 Python 代理；改完跑 `test-commandcode-proxy` |
 | 会话内容同步 | `session-sync.js` + `session-sync-cache.js` | 指纹比较的语义见 `test-artifact-index-semantics` |
 | 分组 | `session-space-sync.js` | 三向合并，缺 base 时的规则要守住 |
 | 删除/归档/未读 | `session-lifecycle-sync.js` + `session-delete-backup.js` + `daemon.js` | 真删除前必须备份（跨账号生命周期同步）；`deleteSessionFiles` 已覆盖 WorkBuddy 5.13.x 全部 12 类按会话 ID 落盘路径（含 `*.meta.json`、`plans`、`changes-detail`、`changes-index`、`user-display`、`assistant-display`、`space-history/conversations`、`file-tree-manifests`），并同步清理 `session_usage` / `session_turn_interruptions` / `session_model_switch_events` 与 `edge-sync-mapping-v4.db`；删除备份支持 30 天自动清理及 `POST /api/sessions/delete-backups/delete` 主动单条删除/清空全部（`removeDeleteBackup` / `clearDeleteBackups`，含防越界与防符号链接校验）。**清单 `kind` 兼容旧品牌 `WorkDaddy-session-delete-backup`**（品牌迁移按字节复制 `record.json` 不改 `kind`，旧备份列表/恢复/删除统一走 `isValidBackupManifest`，列表也过滤非法 `kind`/`version`）；删除接口回传去重后的 `errors`，面板失败提示带具体原因（见 `docs/删除备份兼容旧品牌WorkDaddy清单-20261228.md`） |

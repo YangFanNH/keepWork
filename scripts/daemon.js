@@ -166,6 +166,7 @@ const {
   setWdCompatLogSink,
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
+const { createCommandCodeProxy } = require('./commandcode-proxy.js');
 const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
 const { buildCreditResourceBody, buildCreditGrantBody } = require('./credit-resource-queries.js');
 const { extractCreditGrants, summarizeGrantsByDay } = require('./credit-grants.js');
@@ -297,6 +298,12 @@ function codeBuddyForeignOwnerIds() {
 const codeBuddyNative = PROFILE.kind === 'codebuddy' ? createCodeBuddyNative({profile: PROFILE, WebSocketCtor}) : null;
 const accountCreditCache = createAccountCreditCache(DATA_DIR);
 const thirdPartyModels = createThirdPartyImport({ targetFile: workbuddyModelsFile(), dataDir: DATA_DIR });
+// Command Code 本地转发代理（默认启用，127.0.0.1:8787，配置持久化在 DATA_DIR）
+const commandCodeProxy = createCommandCodeProxy({
+  configFile: path.join(DATA_DIR, 'commandcode-proxy.json'),
+  getModelsFile: () => workbuddyModelsFile(),
+  log,
+});
 const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.existsSync(accountBackupFile(uid)));
 // 版本号：改动 daemon/inject/theme-patches/builtin 资产后递增，launcher 检测到运行中版本不一致会强制用 app 内置代码重启
 // 0.6.6：品牌 HelloBuddy→keepWork 期间版本号未递增，旧 HelloBuddy daemon 会被 launcher 误判为"同版本"而不重启，导致旧代码继续注入；递增后强制升级
@@ -570,8 +577,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '2.8.0';
-const DAEMON_BUILD_ID = 'release-2.8.0-public-repo';
+const DAEMON_VERSION = '2.8.1';
+const DAEMON_BUILD_ID = 'release-2.8.1-public-repo';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -12670,6 +12677,20 @@ function handleApi(req, res) {
     });
   }
 
+  // Command Code 本地转发代理：GET /api/commandcode-proxy 读取状态与配置
+  if (req.method === 'GET' && p === '/api/commandcode-proxy') {
+    try { return json(res, 200, { ok: true, ...commandCodeProxy.getStatus() }); }
+    catch (e) { return json(res, 500, { ok: false, error: e.message }); }
+  }
+
+  // Command Code 本地转发代理：POST /api/commandcode-proxy-set { enabled?, port?, upstream? }
+  if (req.method === 'POST' && p === '/api/commandcode-proxy-set') {
+    return readBody(req).then((body) => commandCodeProxy.applyConfig(body || {})).then(
+      (status) => json(res, 200, { ok: true, ...status }),
+      (e) => json(res, 400, { ok: false, error: e.message })
+    );
+  }
+
   // 持续会话模块：GET /api/auto-continue（读开关/指令块/平台状态）
   if (req.method === 'GET' && p === '/api/auto-continue') {
     return json(res, 200, { ok: true, ...readAutoContinueState() });
@@ -16365,6 +16386,10 @@ if (PROFILE.capabilities.builtinAutomations === false) {
   }
 }
 startServer();
+// 启动内置 Command Code 转发代理（默认启用；配置 enabled=false 时 applyConfig 不启动，此处检查 config().enabled）
+if (commandCodeProxy.config().enabled) {
+  commandCodeProxy.start().catch((e) => log('[commandcode-proxy] 启动异常: ' + (e && e.message || e)));
+}
 cdpLoop();
 if (codeBuddyNative) setInterval(() => { if (!accountSwitchInProgress) scheduleBackup('native-auth'); }, 15000);
 // Migrate legacy target row baselines off the switch hot path. This is a
