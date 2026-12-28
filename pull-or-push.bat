@@ -168,7 +168,7 @@ if errorlevel 1 (
 
 node tools\scrub-history.js --history --check >nul 2>&1
 if errorlevel 1 (
-  echo   [!] 历史提交里有本机标识，正在重写历史清除
+  echo   [注意] 历史提交里有本机标识，正在重写历史清除
   echo       会改变全部提交哈希，原历史会备份到 .backup 目录
   "!GITBASH!" tools\scrub-history-git.sh
   if errorlevel 1 (
@@ -366,7 +366,7 @@ if /i "!TAGTIP!"=="!HEADTIP!" (
   echo   已确保标签 !TAG! 在远端
   goto :done
 )
-echo   [!] 标签 !TAG! 已指向 !TAGTIP!，当前提交是 !HEADTIP!
+echo   [注意] 标签 !TAG! 已指向 !TAGTIP!，当前提交是 !HEADTIP!
 echo       版本号没升。两种处理：
 echo         要发新版本 - 先 node tools\bump-version.js x.y.z 再重跑
 echo         只推这次提交 - 选 Y，标签保持指向原发布点
