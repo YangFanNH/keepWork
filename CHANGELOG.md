@@ -7,6 +7,12 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.7.4] - 2026-12-28
+
+### 修复
+
+- **旧品牌 WorkDaddy 删除备份无法恢复或彻底删除**：品牌迁移把旧备份 `record.json` 按字节原样复制到 keepWork 数据目录，清单 `kind` 仍是 `WorkDaddy-session-delete-backup`。此前列表不校验 `kind` 全部展示，恢复与删除前校验却只认 `keepWork-session-delete-backup`，导致面板里的旧备份点「恢复」「彻底删除」「清空全部备份」全部报「不是有效的删除备份」（实测 126 份全失败）。现统一 `isValidBackupManifest` 同时接受新旧两种 `kind`（仍要求 `version === 1`，保留防越界与防符号链接校验），列表同步过滤非法清单；`/api/sessions/delete-backups/delete` 回传去重后的 `errors`，清空失败 toast 直接显示具体原因。补充回归场景，`npm run ci` 全过（175 项不变量、40 套回归），现场记录见 `docs/删除备份兼容旧品牌WorkDaddy清单-20261228.md`。
+
 ## [2.7.3] - 2026-12-25
 
 ### 修复

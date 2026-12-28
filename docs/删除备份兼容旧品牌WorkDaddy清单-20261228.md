@@ -57,13 +57,15 @@ JSON 可解析、`version === 1` 等校验全部保留，未做任何放宽。
 
 ## 本地生效方式（重要）
 
-本次改动同时涉及 `session-delete-backup.js` / `daemon.js` 与 `inject.js`：
+本次改动同时涉及 `session-delete-backup.js` / `daemon.js` 与 `inject.js`，已在 **2.7.4** 升版本发布：
 
-- **不升版本时**：仅关闭再打开 WorkBuddy 不够 —— `win-launcher.js` 看到 `DAEMON_VERSION` /
-  `DAEMON_BUILD_ID` 未变会直接复用后台旧的 `watchdog.js` + `daemon.js`。需要精准结束旧
-  `watchdog.js` 与 `daemon.js` 两个 PID（严禁按 `node.exe` 镜像名批量杀），再重新启动。
-- **升版本后**：执行 `node tools/bump-version.js x.y.z` 后版本号变化，重启 keepWork / WorkBuddy
-  即会自动拉起新 daemon，并重新注入新的 `inject.js`。
+- **已升版本（2.7.4）**：`DAEMON_VERSION` 与 `DAEMON_BUILD_ID` 均已变化，完全关闭 keepWork 与 WorkBuddy
+  后重新双击仓库根目录的 `keepWork.exe`，启动器会自动结束旧版后台进程并拉起 2.7.4 的 daemon，
+  同时重新注入新的 `inject.js`。随后在「已删除会话的备份」里点「清空全部备份」即可删除全部
+  旧品牌备份；点「恢复」也可正常恢复。
+- **若在未升版本的分支上单独回移植此补丁**：仅关闭再打开 WorkBuddy 不够 —— `win-launcher.js` 看到
+  `DAEMON_VERSION` / `DAEMON_BUILD_ID` 未变会直接复用后台旧的 `watchdog.js` + `daemon.js`，需要精准
+  结束旧 `watchdog.js` 与 `daemon.js` 两个 PID（严禁按 `node.exe` 镜像名批量杀）再重启。
 
 ## 验证
 
