@@ -273,6 +273,60 @@ console.log('场景 16：彻底删除覆盖 WorkBuddy 5.13.x 全部关联路径�
   }
 }
 
+console.log('场景 17：旧品牌 WorkDaddy 删除备份兼容删除/恢复，且拒绝伪造清单');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-legacy-kind-'));
+  const dataRoot = path.join(dir, 'data');
+  const root = path.join(dir, 'backups');
+  const dirs = [];
+  for (let i = 0; i < 3; i += 1) {
+    const id = `dddddddd-eeee-ffff-0000-00000000000${i}`;
+    const file = path.join(dataRoot, 'projects', 'p', id + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'abcde');
+    const created = createDeleteBackup({
+      root, uid: 'u1', record: { id, title: '旧品牌备份' + i },
+      files: [{ path: 'projects/p/' + id + '.jsonl', source: file, size: 5 }],
+      now: Date.now() + i * 1000,
+    });
+    // 模拟 WorkDaddy → keepWork 品牌迁移：record.json 原样保留旧 kind
+    const mf = path.join(created.dir, 'record.json');
+    const meta = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    meta.kind = 'WorkDaddy-session-delete-backup';
+    fs.writeFileSync(mf, JSON.stringify(meta));
+    dirs.push(created.dir);
+  }
+  check('旧品牌 kind 的备份仍在列表可见', listDeleteBackups(root).length === 3);
+  check('旧品牌 kind 的备份可读取用于恢复', readDeleteBackup(dirs[0]).meta.kind === 'WorkDaddy-session-delete-backup');
+  const single = removeDeleteBackup(root, dirs[0]);
+  check('旧品牌 kind 单条彻底删除成功', single.removed === 1 && !fs.existsSync(dirs[0]));
+
+  // 伪造 kind / 非普通目录不得被列表收录，也不得删除
+  const fakeDir = path.join(root, '2099-01-01', 'fake-kind');
+  fs.mkdirSync(fakeDir, { recursive: true });
+  fs.writeFileSync(path.join(fakeDir, 'record.json'), JSON.stringify({
+    kind: 'someone-else', version: 1, id: 'x', files: [], record: { id: 'x' },
+  }));
+  check('伪造 kind 的目录不出现在备份列表', listDeleteBackups(root).length === 2);
+  let badKindRejected = false;
+  try { removeDeleteBackup(root, fakeDir); } catch (e) { badKindRejected = e && e.code === 'INVALID_BACKUP_PATH'; }
+  check('删除仍拒绝伪造 kind（安全边界不放宽）', badKindRejected && fs.existsSync(fakeDir));
+  let readRejected = false;
+  try { readDeleteBackup(fakeDir); } catch (_) { readRejected = true; }
+  check('恢复读取仍拒绝伪造 kind', readRejected);
+
+  // 把其中一份改成未知 version，验证批量删除失败时返回去重后的原因
+  const badVerMf = path.join(dirs[1], 'record.json');
+  const badVerMeta = JSON.parse(fs.readFileSync(badVerMf, 'utf8'));
+  badVerMeta.version = 99;
+  fs.writeFileSync(badVerMf, JSON.stringify(badVerMeta));
+  const mixed = clearDeleteBackups(root, { dirs: [dirs[1], dirs[2]] });
+  check('有效备份被删除、未知版本号被拒绝', mixed.removed === 1 && mixed.failed === 1 && !fs.existsSync(dirs[2]) && fs.existsSync(dirs[1]));
+  const dedup = clearDeleteBackups(root, { dirs: [dirs[1], fakeDir] });
+  check('批量失败原因去重且非空', dedup.removed === 0 && dedup.failed === 2 && dedup.errors.length === 1 && /不是有效的删除备份/.test(dedup.errors[0]));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log('');
 console.log(`结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -18,6 +18,16 @@ const { remapSessionArchivePath } = require('./secure-transfer');
 const MAX_BACKUP_FILES = 20000;
 // 恢复窗口：30 天后备份连同其文件一起彻底删除，不再占用磁盘。
 const DEFAULT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const BACKUP_KIND = 'keepWork-session-delete-backup';
+// WorkDaddy 1.4.x 及更早时期创建的删除备份，品牌迁移时按字节原样复制到 keepWork 目录，
+// record.json 里的 kind 仍是旧品牌名。列表、恢复、彻底删除都必须兼容，否则会出现
+// 「列表能看到、删除/恢复全部报 不是有效的删除备份」。
+const LEGACY_BACKUP_KIND = 'WorkDaddy-session-delete-backup';
+const VALID_BACKUP_KINDS = new Set([BACKUP_KIND, LEGACY_BACKUP_KIND]);
+
+function isValidBackupManifest(meta) {
+  return !!meta && VALID_BACKUP_KINDS.has(meta.kind) && meta.version === 1;
+}
 
 function timestampFolder(now) {
   const date = new Date(now);
@@ -72,7 +82,7 @@ function createDeleteBackup({ root, uid, record, files = [], reason = 'sync', de
   }
   const payload = {
     version: 1,
-    kind: 'keepWork-session-delete-backup',
+    kind: BACKUP_KIND,
     uid: String(uid || ''),
     id,
     reason,
@@ -89,7 +99,7 @@ function createDeleteBackup({ root, uid, record, files = [], reason = 'sync', de
 function readDeleteBackup(dir, { fs = fsDefault, path = pathDefault } = {}) {
   const file = path.join(dir, 'record.json');
   const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!payload || payload.kind !== 'keepWork-session-delete-backup' || payload.version !== 1) throw new Error('不是有效的删除备份');
+  if (!isValidBackupManifest(payload)) throw new Error('不是有效的删除备份');
   const id = String(payload.id || '');
   if (!id) throw new Error('删除备份缺少会话 ID');
   const files = (payload.files || []).map((item) => {
@@ -116,6 +126,7 @@ function listDeleteBackups(root, { fs = fsDefault, path = pathDefault, limit = 2
       const dir = path.join(root, day, name);
       try {
         const meta = JSON.parse(fs.readFileSync(path.join(dir, 'record.json'), 'utf8'));
+        if (!isValidBackupManifest(meta)) continue;
         result.push({
           dir, day, name, id: String(meta.id || ''), uid: String(meta.uid || ''),
           title: String(meta.record && (meta.record.custom_title || meta.record.title) || ''),
@@ -256,7 +267,7 @@ function resolveSafeBackupDir(root, dir, { fs = fsDefault, path = pathDefault } 
     err.code = 'INVALID_BACKUP_PATH';
     throw err;
   }
-  if (!meta || meta.kind !== 'keepWork-session-delete-backup' || meta.version !== 1) {
+  if (!isValidBackupManifest(meta)) {
     const err = new Error('不是有效的删除备份');
     err.code = 'INVALID_BACKUP_PATH';
     throw err;
@@ -296,7 +307,8 @@ function clearDeleteBackups(root, { dirs = null, fs = fsDefault, path = pathDefa
       bytes += result.bytes;
     } catch (error) {
       failed += 1;
-      if (errors.length < 10) errors.push(String(error && error.message || error));
+      const message = String(error && error.message || error);
+      if (!errors.includes(message) && errors.length < 10) errors.push(message);
     }
   }
   return { removed, bytes, failed, errors };

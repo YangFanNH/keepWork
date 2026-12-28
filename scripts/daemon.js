@@ -14536,7 +14536,10 @@ function handleApi(req, res) {
           return json(res, 400, { ok: false, error: '需要指定备份目录或清空全部' });
         }
         log(`[sessions-delete] 已彻底删除备份 ${result.removed} 份（释放 ${(Number(result.bytes || 0) / 1048576).toFixed(2)} MB）`);
-        return json(res, 200, { ok: true, removed: result.removed, bytes: result.bytes, failed: result.failed || 0 });
+        if (result.failed > 0) {
+          log(`[sessions-delete] ${result.failed} 份备份彻底删除失败，原因：${(result.errors || []).slice(0, 5).join('；') || '未知'}`);
+        }
+        return json(res, 200, { ok: true, removed: result.removed, bytes: result.bytes, failed: result.failed || 0, errors: result.errors || [] });
       } catch (e) {
         const isInvalid = e && (e.code === 'INVALID_BACKUP_PATH' || e.code === 'BACKUP_NOT_FOUND');
         return json(res, isInvalid ? 400 : 500, { ok: false, error: e.message });

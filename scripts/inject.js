@@ -13338,7 +13338,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var removed = Number((result && result.removed) || 0);
         var failed = Number((result && result.failed) || 0);
         var freed = sessionCopySizeText(Number((result && result.bytes) || 0));
-        var msg = '已清空 ' + removed + ' 份备份，释放 ' + freed + (failed ? '（' + failed + ' 份失败）' : '');
+        var msg = '已清空 ' + removed + ' 份备份，释放 ' + freed;
+        if (failed) {
+          var firstErr = (result && Array.isArray(result.errors) && result.errors.length) ? String(result.errors[0] || '').slice(0, 80) : '';
+          msg += '（' + failed + ' 份失败' + (firstErr ? '：' + firstErr : '') + '）';
+        }
         toast(msg, failed > 0, root);
         return refreshBackupsBadge().then(function () { renderBackups(); });
       }).catch(function (error) {

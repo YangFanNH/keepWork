@@ -81,6 +81,15 @@ console.log('场景 5：主动彻底删除（单条 + 清空全部）');
   check('清空全部不受默认列表 200 条上限限制', /limit:\s*Number\.MAX_SAFE_INTEGER/.test(backupMod));
 }
 
+console.log('场景 6：兼容旧品牌 WorkDaddy 清单，失败原因透传前端');
+{
+  const backupMod = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'session-delete-backup.js'), 'utf8');
+  check('接受旧品牌 WorkDaddy-session-delete-backup', /WorkDaddy-session-delete-backup/.test(backupMod) && /VALID_BACKUP_KINDS/.test(backupMod));
+  check('读取/删除统一走 isValidBackupManifest', (backupMod.match(/isValidBackupManifest\(/g) || []).length >= 3);
+  check('删除接口回传 errors 数组', /failed: result\.failed \|\| 0, errors: result\.errors \|\| \[\]/.test(daemon));
+  check('清空失败 toast 展示具体原因', /result\.errors\[0\]/.test(inject) && /份失败' \+ \(firstErr/.test(inject));
+}
+
 console.log('');
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);
