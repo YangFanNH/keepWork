@@ -179,16 +179,22 @@ zip —— 改完代码重编这一份、重启即可。
 **才执行一遍** `push-to-github.bat`。用户没让升版本就不要推。推送脚本已做幂等与
 单实例保护（见下），正常流程中不要重复执行、更不要在上一次还没跑完时再启动一个。
 
-双击 `push-to-github.bat` 即可：查分支与远程 → 扫隐私 → 处理未提交改动 → 幂等检查
-→ **拉取远程最新代码并本地打包** → 探测连通性 → 推 `main` → 按 `package.json` 版本
-自动打 `vX.Y.Z` 标签并推送。标签幂等：同版本重跑只跳过；版本号没升导致标签指向不一致时
-脚本要求先 `bump-version`，不会静默改标签。
+双击 `push-to-github.bat` 会弹编号菜单（`1` 拉取 / `2` 推送 / `Q` 退出）；也支持参数
+`pull` / `build` / `--no-push`（拉取模式）、`push`（推送模式）与第二个参数 `nopause`
+（结束不暂停）。拉取模式：查分支与远程 → 扫隐私 → 处理未提交改动 → 拉取 `main` →
+`npm run ci` → 打包 `release\windows\keepWork-<版本>-win64.zip`，不推送；推送模式在其后
+再探测连通性 → 校验对象格式 → 推 `main` → 按 `package.json` 版本自动打 `vX.Y.Z` 标签并
+推送（触发 GitHub Actions 自动发版）。标签幂等：同版本重跑只跳过；版本号没升导致标签
+指向不一致时脚本要求先 `bump-version`，不会静默改标签。双模式都带单实例锁
+`%TEMP%\keepwork-push.lock`、隐私两遍检查（工作树 + 历史，只认 Git for Windows bash）与
+GBK + CRLF 编码；打包前若 `KEEPWORK_PYTHON` 未设，脚本会回落 `~/.workbuddy/binaries/python`
+自带的 Python（本机没有系统 Python 时 `build-win-zip.sh` 需要它）。
 
-只想同步最新代码、出便携包而不推送：双击根目录 `pull-and-build.bat`（拉取 `main` →
-`npm run ci` → `release\windows\keepWork-<版本>-win64.zip`）。`push-to-github.bat` 也以
-`pull-and-build.bat called` 复用同一份逻辑（不暂停、不弹横幅）：拉取走 `git pull --rebase`
-且要求工作区干净，本地提交会在远程新提交之上重放。两个 bat 都是 **GBK + CRLF**，
-改动必须按 GBK 读写（先 `iconv -f GBK` 转 UTF-8 编辑，再转回去）。
+只想同步最新代码、出便携包而不推送：直接跑 `push-to-github.bat pull`（或双击后选 `1`），
+与推送模式共用同一套隐私检查、`git pull --rebase`、`npm run ci` 与 `build-win-zip.sh`；
+根目录的 `pull-and-build.bat` 保留为等价的独立入口（不弹菜单，被其他脚本调用时传 `called`
+不暂停）。两个 bat 都是 **GBK + CRLF**，改动必须按 GBK 读写（先 `iconv -f GBK` 转 UTF-8
+编辑，再转回去）。
 
 **幂等 + 单实例锁**：脚本开头拿 `%TEMP%\keepwork-push.lock` 当互斥锁，抢不到锁就直接退出
 （提示已有实例在跑），`exit` 前统一删锁；上层再套一层「一轮改动只推一次」的确认，
