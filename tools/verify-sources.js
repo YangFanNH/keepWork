@@ -612,10 +612,10 @@ const RULES = [
   {
     id: 'inject-token-rate-ratio-cache',
     file: 'inject.js',
-    needle: 'tokenRateRatioCache',
+    needle: 'tokenRateTextStats',
     min: 1,
-    title: '生成速率按消息指纹缓存校准系数并倒序扫描',
-    why: '每秒遍历全部历史消息并递归数字数会让长对话产生持续 CPU 尖峰',
+    title: '生成速率按块缓存字符类型计数，流式时只扫新增后缀',
+    why: '不缓存已扫描长度会在每次 store 更新时重扫整轮思考/正文与历史工具参数，长对话产生持续 CPU 尖峰',
   },
   {
     id: 'daemon-inject-script-cache',
@@ -1132,8 +1132,8 @@ const RULES = [
     file: 'inject.js',
     needle: '// ===== 生成速率（TPS）=====',
     min: 1,
-    title: '生成速率徽标：outputTokens 算均速、正文字符增量算瞬时',
-    why: '官方更新整包覆盖 scripts/ 后徽标会静默消失；outputTokens 只在分段边界跳变，改成直接差分它会长期显示 0',
+    title: '生成速率徽标：仅 model_streaming 时显示，窗口回归 + outputTokens 在线校准',
+    why: '官方更新整包覆盖 scripts/ 后徽标会静默消失；回退「本轮均速」会在刚进会话或等工具执行时误报速率',
   },
   {
     id: 'inject-avatar-no-override',

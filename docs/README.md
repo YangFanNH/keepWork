@@ -95,6 +95,7 @@
 | [悬浮球防放大重构-20261225.md](悬浮球防放大重构-20261225.md) | 启动/切号偶发悬浮图标放大复发的根治：弃用 `72px × scale(0.5)` 与一次性 `revealWhenStyled`，改原生 36×36 + 内联 `!important` 几何锁定 + ResizeObserver/MutationObserver 绘制前实测包围盒常驻守护；含吸边纯平移几何公式与真实 Chromium CDP 验证 |
 | [二级弹窗布局与删除备份彻底清理-20261225.md](二级弹窗布局与删除备份彻底清理-20261225.md) | 外观独立性核查（`localStorage` 首屏皮肤残留）、会话二级弹窗提升挂载至 `.wbs-panel` 与滚动隔离、删除备份主动彻底删除、补全 keepWork 彻底删除 8 类文件/附属表/`edge-sync` 映射 |
 | [冗余与无标题会话检测清理-20261225.md](冗余与无标题会话检测清理-20261225.md) | 新增 `session-cleanup.js` 四分类只读检测（预热空壳/空内容/SHA-256 完全重复/含内容待核对）与 `GET /api/sessions/cleanup/scan`、工具栏「清理冗余」常驻入口及秒清/二次确认弹窗、删除后刷新宿主原生列表 |
+| [生成速率误报与流式阶段重构-20261228.md](生成速率误报与流式阶段重构-20261228.md) | 根治速率徽标刚进会话/等工具误报与虚高：只在 `agentPhase === 'model_streaming'` 显示（删除均速回退），计入 `tool.args` 排除 `tool.result`，ASCII/CJK 分类系数 + `outputTokens` 跳变在线校准 + 2.5s 回归斜率 |
 
 ## 审查与历史
 

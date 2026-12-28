@@ -22352,126 +22352,254 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     setBuildInterval(pollLiveCredit, 2000);
 
     // ===== 生成速率（TPS）=====
-    // 唯一数据源是 messageStore 里当前这条 assistant 消息（5.13.1 实测，2026-12-15）：
-    //   usage.outputTokens          精确，但只在分段/工具调用边界跳变（实测 5~10s 一次），
-    //                               做不了瞬时值，只能算「本轮均速」并校准字符系数。
-    //   content 字数                平滑增长（实测约 300 字/秒），瞬时值只能靠它。
-    //   extra.executorStartedAt     真实开始执行时刻，均速的分母；拿轮询起点当分母会算低。
-    // 全程只读：不改宿主状态、不点击、不发送。
-    // 字/token 系数不写死：每轮用已完成消息的「字数 ÷ outputTokens」实测校准（实测约 3.3），
-    // 所以即便正文里混了工具 JSON、思考片段，估算也会自动对齐到真实 token 口径。
-    var TOKEN_RATE_INTERVAL = 1000;
-    var TOKEN_RATE_WINDOW_MS = 4000;   // 瞬时值窗口：最近 4s 的字符增量
-    var TOKEN_RATE_KEEP_MS = 5000;     // 结束后继续显示最终均速 5s
-    var TOKEN_RATE_STALL_MS = 8000;    // 8s 没有新增字符即视为停止（防宿主漏发 complete 卡住徽标）
-    var tokenRateCharsPerToken = 3.3;
-    var tokenRateState = { badge: null, samples: [], requestId: '', lastGrowthAt: 0, finishedAt: 0, finalTps: null };
+    // 原则：只在「模型正在流式输出 token」时显示速率。预填充（model_requesting）、工具执行/等待、
+    // 权限确认、模型收尾（model_done）与空闲一律直接收起，绝不回退「本轮均速」或历史窗口残留。
+    //
+    // 5.13.2 实测（2026-12-28，store 订阅 + 本地 JSONL rawUsage 逐子调用对照）：
+    //   1) sessionStore.agentPhase 精确给出阶段：model_requesting（预填充/TTFT）→ model_streaming
+    //      （思考/正文/工具参数 args 流式）→ model_done → 工具执行 / idle。tool.result 不算模型输出。
+    //   2) usage.outputTokens 只在每个模型子调用结束（model_done 后约 40ms）跳变，不能差分做瞬时斜率；
+    //      但相邻两次跳变间的精确 ΔoutputTokens 可在线校准估算尺度 scale（按 modelId 缓存）。
+    //   3) 字/token 取决于字符类型而非渠道（近 3000 次真实子调用拟合：ASCII ≈ 4.0 字/token、CJK ≈ 1.22 字/token，
+    //      中位误差 ~7%）。工具调用 envelope 另有约 36 tokens/个固定开销，随 args 前 120 字平滑摊入避免台阶跳变。
+    //   4) 瞬时斜率取最近 2.5s 连续流式窗口内 estRaw 的最小二乘回归斜率，预热 0.8s 才出数、停滞 1s 即隐藏。
+    // 全程只读：只保留字符类别计数与长度，不保存/外传正文，不改宿主状态、不点击、不发送。
+    var TOKEN_RATE_INTERVAL = 500;        // 兜底轮询间隔（正常由 messageStore/sessionStore 订阅事件驱动）
+    var TOKEN_RATE_SUB_THROTTLE_MS = 120; // store 连续更新合并间隔（流式更新实测约 150ms 一次）
+    var TOKEN_RATE_WINDOW_MS = 2500;      // 回归窗口：最近 2.5s
+    var TOKEN_RATE_MIN_SPAN_MS = 800;     // 窗口至少覆盖 0.8s 才显示（刚进会话不猜数）
+    var TOKEN_RATE_STALL_MS = 1000;       // 1s 没有新增估算 token 即隐藏（工具/网络停顿不显示旧速率）
+    var TOKEN_RATE_MAX_GAP_MS = 1200;     // 相邻样本间隔超过 1.2s 视为跨段（后台挂起/长暂停），不跨段求斜率
+    var TOKEN_RATE_ASCII_CHARS_PER_TOKEN = 4.0;
+    var TOKEN_RATE_CJK_CHARS_PER_TOKEN = 1.22;
+    var TOKEN_RATE_TOOL_OVERHEAD_TOKENS = 36;
+    var TOKEN_RATE_TOOL_RAMP_CHARS = 120;
+    var tokenRateState = {
+      badge: null,
+      turnKey: '',
+      samples: [],
+      lastEstGrowthAt: 0,
+      growthStartAt: 0,
+      lastOutputTokens: -1,
+      estAtLastTok: 0,
+      tokBaselineReady: false,
+      scales: Object.create(null),
+      blockCache: new Map(),
+      sub: { controller: null, unsubMsg: null, unsubSess: null, timer: null, lastRunAt: 0 },
+    };
 
-    function tokenRateContentLength(content) {
-      if (typeof content === 'string') return content.length;
-      if (!content || typeof content !== 'object') return 0;
-      if (Object.prototype.toString.call(content) === '[object Array]') {
-        var total = 0;
-        for (var i = 0; i < content.length; i += 1) {
-          var part = content[i];
-          total += tokenRateContentLength(part && (part.text || part.content || part));
-        }
-        return total;
+    // 只统计字符类别数量（ASCII / 非 ASCII），不留存任何文本内容。
+    function tokenRateScanChars(str, from, to) {
+      var ascii = 0, cjk = 0;
+      for (var i = from; i < to; i += 1) {
+        if (str.charCodeAt(i) < 128) ascii += 1; else cjk += 1;
       }
-      return tokenRateContentLength(content.text || content.value || '');
+      return { ascii: ascii, cjk: cjk };
     }
 
-    // 读当前会话的流式消息。只取计数与时间戳，绝不读正文内容本身。
-    // 按已完成 assistant 的 requestId+tokens 指纹缓存校准 ratio，避免每秒重复
-    // 遍历全部历史消息并递归数正文。倒序扫描先找最近 assistant/流式 target，
-    // 同时用首条最近的已完成后 assistant 校准；找到 target、last 与 ratio 即停。
-    var tokenRateRatioCache = { key: '', ratio: 0 };
+    // 文本块按「已扫描长度」缓存，流式追加时只扫新增后缀；工具参数在 result 就绪前只重算当前未完成块。
+    function tokenRateTextStats(str, key) {
+      var cache = tokenRateState.blockCache;
+      var entry = cache ? cache.get(key) : null;
+      var len = str.length;
+      // 流式为尾部追加：只扫新增后缀；若末位旧字符被改写（前缀变动/撤回替换）则整段重扫兜底。
+      var prefixIntact = !entry || !entry.len || (len > 0 && str.charCodeAt(entry.len - 1) === entry.lastChar);
+      if (entry && len >= entry.len && prefixIntact) {
+        if (len === entry.len) return entry;
+        var d = tokenRateScanChars(str, entry.len, len);
+        entry = { len: len, ascii: entry.ascii + d.ascii, cjk: entry.cjk + d.cjk, lastChar: str.charCodeAt(len - 1) };
+      } else {
+        var all = tokenRateScanChars(str, 0, len);
+        entry = { len: len, ascii: all.ascii, cjk: all.cjk, lastChar: len > 0 ? str.charCodeAt(len - 1) : 0 };
+      }
+      if (cache) cache.set(key, entry);
+      return entry;
+    }
+
+    function tokenRateToolStats(tool, key) {
+      var cache = tokenRateState.blockCache;
+      var done = !!tool.result || tool.status === 'executed' || tool.status === 'running';
+      var hit = cache ? cache.get(key) : null;
+      if (hit && hit.done) return hit;
+      var argStr = '';
+      try { argStr = typeof tool.args === 'string' ? tool.args : JSON.stringify(tool.args == null ? {} : tool.args); } catch (_) { argStr = '{}'; }
+      if (!argStr) argStr = '{}';
+      var argsStats = tokenRateScanChars(argStr, 0, argStr.length);
+      var nameStr = String(tool.name || '');
+      var nameStats = tokenRateScanChars(nameStr, 0, nameStr.length);
+      var entry = {
+        len: argStr.length,
+        ascii: argsStats.ascii + nameStats.ascii,
+        cjk: argsStats.cjk + nameStats.cjk,
+        done: done,
+      };
+      if (cache) cache.set(key, entry);
+      return entry;
+    }
+
+    function tokenRateBlocksEstRaw(content) {
+      if (!content || Object.prototype.toString.call(content) !== '[object Array]') return 0;
+      var cache = tokenRateState.blockCache;
+      if (cache && cache.size > 800) cache.clear();
+      var estRaw = 0;
+      for (var i = 0; i < content.length; i += 1) {
+        var b = content[i];
+        if (!b || typeof b !== 'object') continue;
+        if (b.type === 'reasoning' || b.type === 'reasoning_text' || b.type === 'thinking') {
+          var text = typeof b.text === 'string' ? b.text : (typeof b.thinking === 'string' ? b.thinking : '');
+          if (!text) continue;
+          var st = tokenRateTextStats(text, 'r:' + (b.id || i));
+          estRaw += st.ascii / TOKEN_RATE_ASCII_CHARS_PER_TOKEN + st.cjk / TOKEN_RATE_CJK_CHARS_PER_TOKEN;
+        } else if (b.type === 'text' || b.type === 'output_text') {
+          var t = typeof b.text === 'string' ? b.text : '';
+          if (!t) continue;
+          var ts = tokenRateTextStats(t, 't:' + (b.id || i));
+          estRaw += ts.ascii / TOKEN_RATE_ASCII_CHARS_PER_TOKEN + ts.cjk / TOKEN_RATE_CJK_CHARS_PER_TOKEN;
+        } else if (b.type === 'tool-call' || b.type === 'tool_use') {
+          var tool = b.tool || b;
+          var tools = tokenRateToolStats(tool, 'tool:' + (tool.id || i));
+          estRaw += tools.ascii / TOKEN_RATE_ASCII_CHARS_PER_TOKEN + tools.cjk / TOKEN_RATE_CJK_CHARS_PER_TOKEN
+            + TOKEN_RATE_TOOL_OVERHEAD_TOKENS * Math.min(1, tools.len / TOKEN_RATE_TOOL_RAMP_CHARS);
+        }
+      }
+      return estRaw;
+    }
+
+    // 读当前打开会话的流式消息与宿主阶段。只返回计数、阶段与 id，绝不返回正文内容。
     function readTokenRate() {
       if (!WBS_COMPAT || typeof WBS_COMPAT.findConversationControllers !== 'function') return null;
       var selected = '';
       if (typeof WBS_COMPAT.getSelectedConversationId === 'function') {
         try { selected = String(WBS_COMPAT.getSelectedConversationId(document) || ''); } catch (_) { selected = ''; }
       }
+      if (!selected) return null;
       var controller = usageController(selected);
-      if (!controller || !controller.messageStore || typeof controller.messageStore.getState !== 'function') return null;
+      if (!controller || String(controller.conversationId || '') !== selected) return null;
+      if (!controller.messageStore || typeof controller.messageStore.getState !== 'function') return null;
       var state = null;
       try { state = controller.messageStore.getState(); } catch (_) { return null; }
       var messages = state && state.messages;
       if (!messages || typeof messages.length !== 'number') return null;
-      var streamingId = String(state.streamingRequestId || state.streamingMessageId || '');
-      var target = null, last = null, ratio = 0;
-      var cachedRatioKey = tokenRateRatioCache.key, cachedRatio = tokenRateRatioCache.ratio;
+      var sessionState = null;
+      try {
+        if (controller.sessionStore && typeof controller.sessionStore.getState === 'function') sessionState = controller.sessionStore.getState();
+      } catch (_) { sessionState = null; }
+      sessionState = sessionState || {};
+      var phase = sessionState.agentPhase ? String(sessionState.agentPhase) : '';
+      var busy = sessionState.isBusy === true || sessionState.isTurnActive === true || sessionState.isRunActive === true || sessionState.state === 'working';
+      var pending = sessionState.isPending === true || sessionState.state === 'pending';
+
+      var streamingReq = String(state.streamingRequestId || '');
+      var streamingMsg = String(state.streamingMessageId || '');
+      var target = null, lastOpen = null, lastAssistant = null;
       for (var i = messages.length - 1; i >= 0; i -= 1) {
         var item = messages[i];
         if (!item || (item.messageType || item.role) !== 'assistant') continue;
-        if (/^timeline:/.test(String(item.id || ''))) continue;
-        if (!last) last = item;
-        if (streamingId && !target && String(item.requestId || '') === streamingId) target = item;
-        // 校准只认已完成消息：流式中 tokens 还在涨，拿它算系数会把系数算小。
-        var usage = item.usage || {};
-        var tokens = Number(usage.outputTokens) || 0;
-        if (item.complete === true && tokens > 0) {
-          var ratioKey = String(item.requestId || item.id || '') + '|' + tokens;
-          var chars = 0;
-          if (cachedRatioKey === ratioKey) {
-            ratio = cachedRatio;
-          } else {
-            chars = tokenRateContentLength(item.content);
-            if (item.complete === true && tokens > 0 && chars > 0) {
-              var candidate = chars / tokens;
-              if (candidate > 0.8 && candidate < 8) ratio = candidate;
-            }
-            // 记住刚遇到的最近一条已完成 assistant（即使系数不在有效范围也记 0），
-            // 后续轮询直接复用，不需重算它的全文；换到另一轮才重新校准。
-            tokenRateRatioCache = { key: ratioKey, ratio: ratio };
-          }
-          if (ratio > 0 && (target || !streamingId)) break;
+        var idStr = String(item.id || '');
+        if (/^timeline:/.test(idStr)) continue;
+        if (!lastAssistant) lastAssistant = item;
+        if (item.complete === true || item.isEnd === true) continue;
+        if (!lastOpen) lastOpen = item;
+        var req = String(item.requestId || '');
+        if ((streamingReq && req === streamingReq) || (streamingMsg && (idStr === streamingMsg || req === streamingMsg))) {
+          target = item;
+          break;
         }
-        if (target && last && ratio > 0) break;
       }
-      if (!target) target = last;
-      if (!target) return { active: false, requestId: '', tokens: 0, chars: 0, startedAt: 0, finishedAt: 0, ratio: ratio };
+      if (!target && lastOpen && (phase === 'model_streaming' || (!streamingReq && !streamingMsg))) target = lastOpen;
+      // 找不到未完成消息时取最后一条 assistant 仅用于读取终值 outputTokens 校准（ended=true 保证徽标不显示）。
+      if (!target) target = lastAssistant;
+      if (!target) return { controller: controller, key: '', phase: phase, streaming: false };
+
       var targetUsage = target.usage || {};
       var extra = target.extra || {};
+      var key = selected + ':' + String(target.id || target.requestId || '');
+      var isNewTurn = key !== tokenRateState.turnKey;
+      if (isNewTurn && tokenRateState.blockCache) tokenRateState.blockCache.clear();
       var ended = target.complete === true || target.isEnd === true;
       return {
-        active: !ended,
+        controller: controller,
+        key: key,
         requestId: String(target.requestId || ''),
+        modelId: String(sessionState.model || extra.modelId || extra.responseModelId || ''),
+        phase: phase,
+        busy: busy,
+        pending: pending,
+        ended: ended,
+        streaming: tokenRateIsStreaming({ phase: phase, busy: busy, pending: pending, ended: ended }),
         tokens: Number(targetUsage.outputTokens) || 0,
-        chars: tokenRateContentLength(target.content),
-        startedAt: Number(extra.executorStartedAt) || Number(extra.processingStartedAt) || 0,
-        finishedAt: Number(target.finishTime) || 0,
-        ratio: ratio,
+        estRaw: tokenRateBlocksEstRaw(target.content),
+        isNewTurn: isNewTurn,
       };
     }
 
-    function tokenRateInstant(sample, now) {
-      var samples = tokenRateState.samples;
-      if (samples.length < 2) return null;
-      var oldest = samples[samples.length - 1];
-      for (var i = samples.length - 1; i >= 0; i -= 1) {
-        if (now - samples[i].at > TOKEN_RATE_WINDOW_MS) break;
-        oldest = samples[i];
-      }
-      var span = (now - oldest.at) / 1000;
-      if (span <= 0.4) return null;
-      var delta = sample.chars - oldest.chars;
-      if (delta <= 0) return { tps: 0, charsPerSec: 0, span: span };
-      return { tps: delta / span / tokenRateCharsPerToken, charsPerSec: delta / span, span: span };
+    function tokenRateIsStreaming(sample) {
+      if (!sample || sample.ended) return false;
+      if (sample.phase) return sample.phase === 'model_streaming';
+      return sample.busy && !sample.pending;
     }
 
-    function tokenRateAverage(sample, now) {
-      if (!sample.tokens || !sample.startedAt) return null;
-      var end = sample.finishedAt > sample.startedAt ? sample.finishedAt : now;
-      var span = (end - sample.startedAt) / 1000;
-      if (span < 1) return null;
-      return sample.tokens / span;
+    // 精确 outputTokens 跳变时在线校准尺度：跳过基线未对齐的第一次跳变（中途进入可能正处子调用中段），
+    // 之后相邻两次跳变间必然是完整的一个模型子调用，dTok / dEst 为精确比例。
+    function tokenRateNoteTokens(modelId, tokens, estRaw) {
+      var prevTok = tokenRateState.lastOutputTokens;
+      if (prevTok < 0 || tokens < prevTok) {
+        tokenRateState.lastOutputTokens = tokens;
+        tokenRateState.estAtLastTok = estRaw;
+        tokenRateState.tokBaselineReady = false;
+        return;
+      }
+      if (tokens === prevTok) return;
+      var dTok = tokens - prevTok;
+      var dEst = estRaw - tokenRateState.estAtLastTok;
+      tokenRateState.lastOutputTokens = tokens;
+      tokenRateState.estAtLastTok = estRaw;
+      if (!tokenRateState.tokBaselineReady) {
+        tokenRateState.tokBaselineReady = true;
+        return;
+      }
+      if (dTok < 20 || dEst < 30) return;
+      var observed = dTok / dEst;
+      if (observed < 0.6 || observed > 1.6) return;
+      var key = String(modelId || '');
+      var old = tokenRateState.scales[key] || 1;
+      var next = old * 0.5 + Math.max(0.8, Math.min(1.25, observed)) * 0.5;
+      tokenRateState.scales[key] = Math.max(0.8, Math.min(1.25, next));
+    }
+
+    // 最近 2.5s 连续段的最小二乘斜率（比首尾差分抗 SSE 突发抖动，也不会因窗口整数秒跳档而跳变）。
+    function tokenRateWindowSlope(now) {
+      var samples = tokenRateState.samples;
+      while (samples.length && now - samples[0].at > TOKEN_RATE_WINDOW_MS) samples.shift();
+      if (samples.length < 2) return null;
+      var startIdx = 0;
+      for (var i = samples.length - 1; i > 0; i -= 1) {
+        if (samples[i].at - samples[i - 1].at > TOKEN_RATE_MAX_GAP_MS) { startIdx = i; break; }
+      }
+      // 长停顿后恢复的流式，只用本次增长段内的样本（不把停顿前的 flat 段算进斜率）。
+      for (var k = samples.length - 1; k > startIdx; k -= 1) {
+        if (samples[k].at < tokenRateState.growthStartAt) { startIdx = k + 1; break; }
+      }
+      var n = samples.length - startIdx;
+      if (n < 2) return null;
+      var tEnd = samples[samples.length - 1].at;
+      var span = (tEnd - samples[startIdx].at) / 1000;
+      if (span * 1000 < TOKEN_RATE_MIN_SPAN_MS) return null;
+      var sx = 0, sy = 0, sxx = 0, sxy = 0;
+      for (var j = startIdx; j < samples.length; j += 1) {
+        var x = (samples[j].at - tEnd) / 1000;
+        var y = samples[j].estRaw;
+        sx += x; sy += y; sxx += x * x; sxy += x * y;
+      }
+      var denom = n * sxx - sx * sx;
+      if (denom <= 1e-9) return null;
+      return { slope: (n * sxy - sx * sy) / denom, span: span, endAt: tEnd };
     }
 
     function formatTokPerSec(value) {
       var number = Number(value);
       if (!isFinite(number) || number < 0) return '—';
-      return number >= 100 ? String(Math.round(number)) : number.toFixed(1);
+      return String(Math.max(1, Math.round(number)));
     }
 
     function ensureTokenRateBadge() {
@@ -22513,60 +22641,123 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function pollTokenRate() {
       if (!alive || WBS_PROFILE_IS_AI) return;
-      // 页面切到后台/最小化时暂停 DOM/store 采样（回到前台立即由同一 tick 恢复）。
-      if (document.hidden) return;
       var now = Date.now();
+      if (document.hidden) {
+        // 后台时不采样；samples 清空以便回到前台重新预热，不跨后台空白段算斜率。
+        tokenRateState.samples = [];
+        tokenRateState.lastEstGrowthAt = 0;
+        tokenRateState.growthStartAt = 0;
+        tokenRateState.sub.lastRunAt = now;
+        return;
+      }
       var sample = null;
       try { sample = readTokenRate(); } catch (_) { sample = null; }
-      if (!sample || !sample.requestId) { tokenRateHide(); return; }
-      if (sample.ratio) tokenRateCharsPerToken = sample.ratio;
-
-      if (sample.active) {
-        if (tokenRateState.requestId !== sample.requestId) {
-          tokenRateState.requestId = sample.requestId;
-          tokenRateState.samples = [];
-          tokenRateState.lastGrowthAt = 0;
-          tokenRateState.finishedAt = 0;
-          tokenRateState.finalTps = null;
-        }
-        var previous = tokenRateState.samples[tokenRateState.samples.length - 1];
-        if (!previous || sample.chars > previous.chars) tokenRateState.lastGrowthAt = now;
-        tokenRateState.samples.push({ at: now, tokens: sample.tokens, chars: sample.chars });
-        while (tokenRateState.samples.length > 12) tokenRateState.samples.shift();
-        // 停止判定：宿主偶尔不发 complete，靠「多久没有新字符」兜底，否则徽标会一直挂着。
-        if (tokenRateState.lastGrowthAt && now - tokenRateState.lastGrowthAt > TOKEN_RATE_STALL_MS) {
-          if (!tokenRateState.finishedAt) {
-            tokenRateState.finishedAt = now;
-            tokenRateState.finalTps = tokenRateAverage(sample, now);
-          }
-        } else {
-          var instant = tokenRateInstant(sample, now);
-          var average = tokenRateAverage(sample, now);
-          var primary = instant && instant.charsPerSec > 0 ? instant.tps : average;
-          var detail = [];
-          if (instant && instant.span) {
-            detail.push('瞬时 ' + (instant.charsPerSec > 0 ? formatTokPerSec(instant.tps) : '等待输出') + ' tok/s（近 ' + Math.round(instant.span) + 's）');
-          }
-          if (average) detail.push('本轮均速 ' + formatTokPerSec(average) + ' tok/s');
-          if (sample.tokens) detail.push('已输出 ' + sample.tokens + ' tokens');
-          tokenRateRender(formatTokPerSec(primary) + ' tok/s', detail.join(' · ') || '生成速率', true);
-          return;
-        }
-      } else if (!tokenRateState.requestId || tokenRateState.requestId !== sample.requestId) {
-        // 没跟踪过这轮（或已切到别的轮次）：直接收起。打开旧会话不该凭空冒出「本轮 xx」。
+      tokenRateSyncSubscription(sample && sample.controller ? sample.controller : null);
+      tokenRateState.sub.lastRunAt = now;
+      if (!sample) {
+        tokenRateState.samples = [];
+        tokenRateState.lastEstGrowthAt = 0;
+        tokenRateState.growthStartAt = 0;
         tokenRateHide();
         return;
-      } else if (!tokenRateState.finishedAt) {
-        tokenRateState.finishedAt = now;
-        tokenRateState.finalTps = tokenRateAverage(sample, now);
       }
-
-      if (tokenRateState.finishedAt && tokenRateState.finalTps && now - tokenRateState.finishedAt <= TOKEN_RATE_KEEP_MS) {
-        tokenRateRender('本轮 ' + formatTokPerSec(tokenRateState.finalTps) + ' tok/s',
-          '本轮平均生成速率（按 executorStartedAt 到结束计算）· 共 ' + sample.tokens + ' tokens', false);
+      // outputTokens 常在 model_done（非流式）边界跳变，校准记账必须先于显隐分支执行。
+      if (sample.key && (sample.isNewTurn || tokenRateState.turnKey !== sample.key)) {
+        tokenRateState.turnKey = sample.key;
+        tokenRateState.samples = [];
+        tokenRateState.lastEstGrowthAt = 0;
+        tokenRateState.growthStartAt = 0;
+        tokenRateState.lastOutputTokens = sample.tokens;
+        tokenRateState.estAtLastTok = sample.estRaw;
+        tokenRateState.tokBaselineReady = false;
+      } else if (sample.key && tokenRateState.turnKey) {
+        tokenRateNoteTokens(sample.modelId, sample.tokens, sample.estRaw);
+      }
+      if (!sample.streaming) {
+        tokenRateState.samples = [];
+        tokenRateState.lastEstGrowthAt = 0;
+        tokenRateState.growthStartAt = 0;
+        tokenRateHide();
         return;
       }
-      tokenRateHide();
+      var prev = tokenRateState.samples[tokenRateState.samples.length - 1];
+      if (!prev || sample.estRaw > prev.estRaw + 1e-6) {
+        if (!tokenRateState.lastEstGrowthAt || now - tokenRateState.lastEstGrowthAt > TOKEN_RATE_STALL_MS) {
+          tokenRateState.growthStartAt = prev ? prev.at : now;
+        }
+        tokenRateState.lastEstGrowthAt = now;
+      }
+      tokenRateState.samples.push({ at: now, estRaw: sample.estRaw });
+      while (tokenRateState.samples.length > 80) tokenRateState.samples.shift();
+
+      if (!tokenRateState.lastEstGrowthAt || now - tokenRateState.lastEstGrowthAt > TOKEN_RATE_STALL_MS) {
+        tokenRateHide();
+        return;
+      }
+      var win = tokenRateWindowSlope(now);
+      if (!win || now - win.endAt > 300) { tokenRateHide(); return; }
+      var scale = tokenRateState.scales[String(sample.modelId || '')] || 1;
+      var tps = win.slope * scale;
+      if (tps < 0.5) { tokenRateHide(); return; }
+      tokenRateRender(formatTokPerSec(tps) + ' tok/s',
+        '流式生成速率 ' + tps.toFixed(1) + ' tok/s（近 ' + win.span.toFixed(1) + 's，含思考/正文/工具参数）· 已输出 ' + sample.tokens + ' tokens', true);
+    }
+
+    // store 订阅驱动：阶段切换/停止输出即时反映（≤120ms），长流式时只在没有定时器时安排尾随更新。
+    function tokenRateOnStoreChange() {
+      if (!alive) return;
+      var sub = tokenRateState.sub;
+      var now = Date.now();
+      // 阶段离开 model_streaming 时不走节流，立刻收起徽标（工具开始执行/模型结束零延迟停显）。
+      try {
+        var c = sub.controller;
+        if (c && c.sessionStore && typeof c.sessionStore.getState === 'function') {
+          var ph = c.sessionStore.getState().agentPhase;
+          if (ph && ph !== 'model_streaming') {
+            if (sub.timer) { clearTimeout(sub.timer); sub.timer = null; }
+            pollTokenRate();
+            return;
+          }
+        }
+      } catch (_) {}
+      if (now - sub.lastRunAt >= TOKEN_RATE_SUB_THROTTLE_MS) { pollTokenRate(); return; }
+      if (sub.timer) return;
+      sub.timer = setBuildTimeout(function () {
+        sub.timer = null;
+        pollTokenRate();
+      }, Math.max(10, TOKEN_RATE_SUB_THROTTLE_MS - (now - sub.lastRunAt)));
+    }
+
+    function tokenRateUnsubStores() {
+      var sub = tokenRateState.sub;
+      if (sub.unsubMsg) { try { sub.unsubMsg(); } catch (_) {} }
+      if (sub.unsubSess) { try { sub.unsubSess(); } catch (_) {} }
+      sub.unsubMsg = null;
+      sub.unsubSess = null;
+      sub.controller = null;
+    }
+
+    function tokenRateSyncSubscription(controller) {
+      var sub = tokenRateState.sub;
+      if (sub.controller === controller && (sub.unsubMsg || sub.unsubSess || !controller)) return;
+      tokenRateUnsubStores();
+      if (!controller) return;
+      sub.controller = controller;
+      try {
+        if (controller.messageStore && typeof controller.messageStore.subscribe === 'function') {
+          sub.unsubMsg = controller.messageStore.subscribe(tokenRateOnStoreChange);
+        }
+        if (controller.sessionStore && typeof controller.sessionStore.subscribe === 'function') {
+          sub.unsubSess = controller.sessionStore.subscribe(tokenRateOnStoreChange);
+        }
+      } catch (_) {}
+    }
+
+    if (typeof registerDisposer === 'function') {
+      registerDisposer(function () {
+        tokenRateUnsubStores();
+        if (tokenRateState.sub.timer) { clearTimeout(tokenRateState.sub.timer); tokenRateState.sub.timer = null; }
+      });
     }
     setBuildInterval(pollTokenRate, TOKEN_RATE_INTERVAL);
 
@@ -22587,10 +22778,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       get sessionHealth() { return { sessionId: sessionHealth.sessionId, observed: sessionHealth.observed, result: sessionHealth.result }; },
       get tokenRate() {
         return {
-          charsPerToken: tokenRateCharsPerToken,
+          scales: tokenRateState.scales,
           samples: tokenRateState.samples.length,
-          requestId: tokenRateState.requestId,
-          finalTps: tokenRateState.finalTps,
+          turnKey: tokenRateState.turnKey,
+          lastEstGrowthAt: tokenRateState.lastEstGrowthAt,
           badge: (function () { var n = document.querySelector('.wbs-token-rate'); return n ? { text: n.textContent, title: n.getAttribute('title'), visible: n.style.display !== 'none' } : null; })(),
         };
       },

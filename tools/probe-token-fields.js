@@ -47,12 +47,26 @@ const SAMPLE = String.raw`(function () {
     if (content && typeof content === 'object') return textLength(content.text || content.value || '');
     return 0;
   }
+  var phase = '';
+  try { phase = (controller.sessionStore && controller.sessionStore.getState().agentPhase) || ''; } catch (_) {}
+  var argsChars = 0;
+  if (Array.isArray(target.content)) {
+    for (var bi = 0; bi < target.content.length; bi += 1) {
+      var blk = target.content[bi];
+      if (blk && (blk.type === 'tool-call' || blk.type === 'tool_use')) {
+        var a = blk.tool ? blk.tool.args : null;
+        try { argsChars += typeof a === 'string' ? a.length : JSON.stringify(a || {}).length; } catch (_) {}
+      }
+    }
+  }
   return {
     at: Date.now(),
+    phase: String(phase),
     requestId: String(target.requestId || ''),
     complete: target.complete === true,
     isEnd: target.isEnd === true,
     chars: textLength(target.content),
+    argsChars: argsChars,
     inputTokens: Number(usage.inputTokens) || 0,
     outputTokens: Number(usage.outputTokens) || 0,
     lastTokens: Number(usage.lastTokens) || 0,
@@ -227,8 +241,8 @@ async function main() {
     const intervalMs = Math.max(200, Math.min(5000, Number(argv[at + 2]) || 1000));
     let previous = null;
     let lastRow = null;
-    console.log(`采样 ${times} 次，间隔 ${intervalMs}ms（只读 usage 计数与正文长度）`);
-    console.log('  序号   完成  输出token   字符  增量TPS  字TPS   均速TPS');
+    console.log(`采样 ${times} 次，间隔 ${intervalMs}ms（只读 usage 计数、阶段与字符长度）`);
+    console.log('  序号   阶段              完成  输出token   正文+思考字  工具args字  字TPS');
     for (let index = 0; index < times; index += 1) {
       const sample = await session.evaluate(SAMPLE);
       if (sample && sample.error) {
@@ -237,14 +251,10 @@ async function main() {
         process.exit(3);
       }
       const delta = previous && sample.at > previous.at ? (sample.at - previous.at) / 1000 : 0;
-      const tps = previous && delta > 0 ? (sample.outputTokens - previous.outputTokens) / delta : null;
-      const charRate = previous && delta > 0 ? (sample.chars - previous.chars) / delta : null;
-      const avg = sample.executorStartedAt && sample.at > sample.executorStartedAt
-        ? sample.outputTokens / ((sample.at - sample.executorStartedAt) / 1000) : null;
-      lastRow = { ...sample, tps, charRate, avg };
-      console.log(`  ${String(index + 1).padStart(3)}  ${sample.complete ? '是' : '否'}   ${String(sample.outputTokens).padStart(8)}  ` +
-        `${String(sample.chars).padStart(6)}  ${tps == null ? '     -' : tps.toFixed(1).padStart(7)}  ` +
-        `${charRate == null ? '    -' : charRate.toFixed(1).padStart(6)}  ${avg == null ? '     -' : avg.toFixed(1).padStart(7)}`);
+      const charRate = previous && delta > 0 ? ((sample.chars + (sample.argsChars || 0)) - (previous.chars + (previous.argsChars || 0))) / delta : null;
+      lastRow = { ...sample, charRate };
+      console.log(`  ${String(index + 1).padStart(3)}  ${(sample.phase || '-').padEnd(16)}  ${sample.complete ? '是' : '否'}   ${String(sample.outputTokens).padStart(8)}  ` +
+        `${String(sample.chars).padStart(10)}  ${String(sample.argsChars || 0).padStart(10)}  ${charRate == null ? '    -' : charRate.toFixed(1).padStart(6)}`);
       previous = sample;
       if (index < times - 1) await new Promise((resolve) => setTimeout(resolve, intervalMs));
     }
