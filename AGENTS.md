@@ -182,10 +182,15 @@ zip —— 改完代码重编这一份、重启即可。
 双击 `pull-or-push.bat` 会弹编号菜单（`1` 拉取 / `2` 推送 / `Q` 退出）；也支持参数
 `pull` / `build` / `--no-push`（拉取模式）、`push`（推送模式）与第二个参数 `nopause`
 （结束不暂停）。拉取模式：查分支与远程 → 扫隐私 → 处理未提交改动 → 拉取 `main` →
-`npm run ci` → 打包 `release\windows\keepWork-<版本>-win64.zip`，不推送；推送模式在其后
-再探测连通性 → 校验对象格式 → 推 `main` → 按 `package.json` 版本自动打 `vX.Y.Z` 标签并
-推送（触发 GitHub Actions 自动发版）。标签幂等：同版本重跑只跳过；版本号没升导致标签
-指向不一致时脚本要求先 `bump-version`，不会静默改标签。双模式都带单实例锁
+`npm run ci` → 打包 `release\windows\keepWork-<版本>-win64.zip`，不推送。推送模式在
+拉取后先比较本地与远端 `main` 的**内容差异**（`git diff --quiet HEAD origin/main`），
+没有差异就直接取消退出，不继续测试/打包/推送。有差异时进入标签确认：询问「是否打 tag」，
+选打 tag 会推荐一个未被占用的 `vX.Y.Z`（当前版本标签已占用则修订号加一），提示里可直接
+改成其他版本号（格式 `x.y.z`；低于当前源码版本或标签已指向旧提交会被要求重输）。
+所选版本等于当前版本直接使用；高于当前版本会自动执行 `node tools\bump-version.js`
+并提交 `chore(release)`（`CHANGELOG.md` 插入占位，需手工补全）。之后跑 `npm run ci`、
+本地打包、校验对象格式、推 `main`，再按所选标签创建并推送（触发 GitHub Actions 发版）；
+选不打 tag 则只推分支，幂等标记只在真正推了 tag 时写入。双模式都带单实例锁
 `%TEMP%\keepwork-push.lock`、隐私两遍检查（工作树 + 历史，只认 Git for Windows bash）与
 GBK + CRLF 编码；打包前若 `KEEPWORK_PYTHON` 未设，脚本会回落 `~/.workbuddy/binaries/python`
 自带的 Python（本机没有系统 Python 时 `build-win-zip.sh` 需要它）。

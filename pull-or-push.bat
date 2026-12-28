@@ -6,7 +6,7 @@ chcp 936 >nul 2>&1
 rem keepWork 拉取 / 推送 GitHub（合并版：拉取 + 测试 + 打包 + 推送 + 标签）
 rem   双击运行   ：弹出编号菜单，1 拉取 / 2 推送 / Q 退出
 rem   pull       ：拉取 - 拉取最新代码 + 跑测试 + 本地打包，不推送
-rem   push       ：推送 - 拉取最新 + 跑测试 + 打包 + 推 main + 打 tag 并触发 GitHub Actions 发版
+rem   push       ：推送 - 拉取最新 + 询问是否打 tag/可改版号 + 跑测试 + 打包 + 推 main
 rem   unlock     ：清除单实例锁与发布标记
 rem   第二个参数 nopause ：结束时不暂停（给自动化调用）
 
@@ -25,10 +25,10 @@ set "NO_PAUSE="
 if /i "%~2"=="nopause" set "NO_PAUSE=1"
 set "DIRTY="
 set "TAG="
+set "TAGPUSHED="
 set "VER="
 set "LOCKED="
 set "BUILT="
-set "SKIPTAG="
 set "HEADTIP="
 set "THISTAG="
 set "GITBASH="
@@ -52,7 +52,7 @@ rem ================= 选择模式 =================
 if not defined MODE (
   echo   请选择要执行的操作：
   echo     1  拉取 - 拉取最新代码 + 跑测试 + 本地打包，不推送
-  echo     2  推送 - 拉取最新 + 跑测试 + 打包 + 推 main + 打 tag
+  echo     2  推送 - 拉取最新 + 跑测试 + 打包 + 推 main + 可选打 tag
   echo     Q  退出
   echo.
   choice /c 12Q /n /m "   请输入编号 [1/2/Q]："
@@ -69,7 +69,7 @@ echo.
 if /i "%MODE%"=="pull" (
   echo   本次操作：拉取（拉取最新 + 测试 + 打包，不推送）
 ) else (
-  echo   本次操作：推送（拉取最新 + 测试 + 打包 + 推 main + 打 tag）
+  echo   本次操作：推送（拉取最新 + 是否打 tag + 测试 + 打包 + 推 main）
 )
 echo.
 
@@ -87,8 +87,8 @@ if errorlevel 1 (
 set "LOCKED=1"
 echo   单实例锁已获取
 
-rem ================= 0/7 环境 =================
-echo [0/7] 检查环境
+rem ================= 0/8 环境 =================
+echo [0/8] 检查环境
 where git >nul 2>&1
 if errorlevel 1 (
   echo   [X] 找不到 git，请先安装 Git for Windows 并加入 PATH
@@ -156,9 +156,9 @@ if not defined KEEPWORK_PYTHON (
   if defined KEEPWORK_PYTHON echo   Python：!KEEPWORK_PYTHON!
 )
 
-rem ================= 1/7 隐私 =================
+rem ================= 1/8 隐私 =================
 echo.
-echo [1/7] 检查隐私残留
+echo [1/8] 检查隐私残留
 node tools\scrub-history.js --check >nul 2>&1
 if errorlevel 1 (
   echo   [X] 工作树里还有本机标识，先修掉再继续：
@@ -179,9 +179,9 @@ if errorlevel 1 (
   echo   历史与工作树都干净
 )
 
-rem ================= 2/7 未提交改动 =================
+rem ================= 2/8 未提交改动 =================
 echo.
-echo [2/7] 检查未提交改动
+echo [2/8] 检查未提交改动
 for /f "delims=" %%s in ('git status --porcelain') do set "DIRTY=1"
 if defined DIRTY (
   git status --short
@@ -206,9 +206,9 @@ if defined DIRTY (
   echo   工作区干净
 )
 
-rem ================= 3/7 拉取最新代码 =================
+rem ================= 3/8 拉取最新代码 =================
 echo.
-echo [3/7] 拉取远程最新代码
+echo [3/8] 拉取远程最新代码
 for /f "delims=" %%h in ('git rev-parse HEAD') do set "OLDHEAD=%%h"
 git fetch origin --tags --prune > "%LOG%" 2>&1
 if errorlevel 1 (
@@ -240,6 +240,12 @@ if not defined VER (
   echo   版本：!VER!
 )
 
+rem 推送模式：拉取后本地与远端没有内容差异，直接取消，不继续测试/打包/推送
+if /i "%MODE%"=="push" (
+  git diff --quiet HEAD origin/%BRANCH% >nul 2>&1
+  if not errorlevel 1 goto :done_nodiff
+)
+
 rem ================= 幂等：同一提交 + 同一标签已发布过则跳过 =================
 if /i "%MODE%"=="push" (
   for /f "delims=" %%h in ('git rev-parse HEAD') do set "HEADTIP=%%h"
@@ -253,9 +259,93 @@ if /i "%MODE%"=="push" if defined VER if exist "%DONEMARK%" (
   )
 )
 
-rem ================= 4/7 测试 =================
+rem ================= 4/8 标签确认（仅推送模式） =================
 echo.
-echo [4/7] 跑测试（npm run ci）
+echo [4/8] 标签确认
+if /i not "%MODE%"=="push" (
+  echo   拉取模式，跳过
+  goto :after_tag
+)
+choice /c YN /n /m "   本次推送是否打 tag 并触发 GitHub Actions 发版 [Y/N] "
+if errorlevel 2 goto :no_tag
+
+if not defined VER (
+  echo   [X] 读不到 package.json 的版本号，无法确认 tag 版本，已中止
+  goto :abort
+)
+
+rem 推荐一个未被占用的 tag 版本：当前版本标签未占用就沿用，否则修订号加一继续找
+set "REC=!VER!"
+git rev-parse -q --verify "refs/tags/v!REC!" >nul 2>&1
+if errorlevel 1 goto :rec_ok
+for /f "tokens=1-3 delims=." %%a in ("!VER!") do (
+  set "RV_MAJ=%%a"
+  set "RV_MIN=%%b"
+  set "RV_PAT=%%c"
+)
+:rec_loop
+set /a "RV_PAT=RV_PAT+1"
+set "REC=!RV_MAJ!.!RV_MIN!.!RV_PAT!"
+git rev-parse -q --verify "refs/tags/v!REC!" >nul 2>&1
+if errorlevel 1 goto :rec_ok
+goto :rec_loop
+
+:rec_ok
+:ask_tag_ver
+set "INPUT="
+set /p "INPUT=   请输入 tag 版本号（推荐 v!REC!；直接回车沿用，可输入其他 x.y.z）: "
+if not defined INPUT set "INPUT=!REC!"
+for /f "tokens=1" %%x in ("!INPUT!") do set "TV=%%x"
+if /i "!TV:~0,1!"=="v" set "TV=!TV:~1!"
+node -e "process.exit(/^[0-9]+\.[0-9]+\.[0-9]+$/.test(process.argv[1])?0:1)" "!TV!"
+if errorlevel 1 (
+  echo   [注意] 版本号格式应为 x.y.z（例如 !REC!），请重新输入。
+  goto :ask_tag_ver
+)
+node -e "const a=process.argv[1].split('.').map(Number),b=process.argv[2].split('.').map(Number);for(let i=0;i<3;i++){if(a[i]<b[i])process.exit(1);if(a[i]>b[i])process.exit(0)}process.exit(0)" "!TV!" "!VER!"
+if errorlevel 1 (
+  echo   [注意] tag 版本 !TV! 低于当前源码版本 !VER!，请重新输入。
+  goto :ask_tag_ver
+)
+set "TAG=v!TV!"
+git rev-parse -q --verify "refs/tags/!TAG!" >nul 2>&1
+if errorlevel 1 goto :tag_free
+for /f "delims=" %%t in ('git rev-list -n 1 "!TAG!"') do set "TAGTIP=%%t"
+for /f "delims=" %%h in ('git rev-parse HEAD') do set "HEADTIP=%%h"
+if /i "!TAGTIP!"=="!HEADTIP!" goto :tag_free
+echo   [注意] 标签 !TAG! 已指向旧提交 !TAGTIP!，请换一个版本号（推荐 v!REC!）。
+goto :ask_tag_ver
+
+:tag_free
+echo   已选择 tag：!TAG!
+if /i "!TV!"=="!VER!" goto :tag_ready
+echo   源码版本 !VER! 将升级为 !TV!，执行 node tools\bump-version.js !TV!
+chcp 65001 >nul 2>&1
+node tools\bump-version.js !TV!
+set "BUMP_ERR=%ERRORLEVEL%"
+chcp 936 >nul 2>&1
+if not "%BUMP_ERR%"=="0" (
+  echo   [X] 版本升级失败，已中止
+  goto :abort
+)
+git add -A
+git commit -m "chore(release): !TV!"
+if errorlevel 1 (
+  echo   [X] 提交版本升级失败，已中止
+  goto :abort
+)
+set "VER=!TV!"
+echo   [注意] CHANGELOG.md 已插入 !TV! 小节占位，记得手工补全变更说明后再发布。
+:tag_ready
+goto :after_tag
+
+:no_tag
+echo   本次不打 tag，仅推送分支。
+:after_tag
+
+rem ================= 5/8 测试 =================
+echo.
+echo [5/8] 跑测试（npm run ci）
 call npm run ci > "%LOG%" 2>&1
 if errorlevel 1 (
   echo   [X] 校验或回归失败，已中止（完整输出见 "%LOG%"）：
@@ -264,9 +354,9 @@ if errorlevel 1 (
 )
 echo   测试通过（源码不变量 + 回归）
 
-rem ================= 5/7 本地打包 =================
+rem ================= 6/8 本地打包 =================
 echo.
-echo [5/7] 打包 %PROFILE% 便携版
+echo [6/8] 打包 %PROFILE% 便携版
 rem build-win-zip.sh 输出的是 UTF-8 中文；本 bat 与 cmd 默认是 GBK(936)，
 rem 不切码页的话打包日志会整片乱码。只在打包期间切 65001，结束立刻切回 936，
 rem 且 chcp 之间只放 ASCII 行（cmd 按字节读 GBK 批处理，夹中文会切错行）。
@@ -298,14 +388,14 @@ set "BUILT=1"
 rem ================= 拉取模式到此为止 =================
 if /i "%MODE%"=="pull" (
   echo.
-  echo [6/7] 推送到 GitHub：拉取模式，跳过
-  echo [7/7] 打标签并触发自动发版：拉取模式，跳过
+  echo [7/8] 推送到 GitHub：拉取模式，跳过
+  echo [8/8] 打标签并触发自动发版：拉取模式，跳过
   goto :done_local
 )
 
-rem ================= 6/7 连通性 + 推送分支 =================
+rem ================= 7/8 连通性 + 推送分支 =================
 echo.
-echo [6/7] 连接 GitHub 并推送 %BRANCH%
+echo [7/8] 连接 GitHub 并推送 %BRANCH%
 echo   首次连接若弹出 GitHub 登录窗口，请在浏览器里完成授权
 git ls-remote --heads origin > "%LOG%" 2>&1
 if errorlevel 1 (
@@ -325,18 +415,20 @@ git push -u origin %BRANCH%
 if errorlevel 1 goto :push_failed
 echo   分支已推送
 
-rem ================= 7/7 标签 + 自动发版 =================
+rem ================= 8/8 标签 + 自动发版 =================
 echo.
-echo [7/7] 打标签并触发自动发版
-if not defined VER (
-  echo   [注意] 读不到 package.json 的版本号，跳过打标签
+echo [8/8] 打标签并触发自动发版
+if not defined TAG (
+  echo   本次未选择打 tag，跳过；分支已更新
   goto :done
 )
-set "TAG=v!VER!"
+if not defined VER (
+  echo   [注意] 读不到版本号，跳过打标签
+  goto :done
+)
 
 git rev-parse -q --verify "refs/tags/!TAG!" >nul 2>&1
 if not errorlevel 1 goto :tag_exists
-
 git tag -a "!TAG!" -m "keepWork !VER!"
 if errorlevel 1 (
   echo   [X] 创建标签 !TAG! 失败
@@ -348,36 +440,38 @@ if errorlevel 1 (
   echo         git push origin :refs/tags/!TAG!
   goto :abort
 )
+set "TAGPUSHED=1"
 echo   已创建并推送标签 !TAG!
 goto :done
 
 :tag_exists
 for /f "delims=" %%t in ('git rev-list -n 1 "!TAG!"') do set "TAGTIP=%%t"
 for /f "delims=" %%h in ('git rev-parse HEAD') do set "HEADTIP=%%h"
-if /i "!TAGTIP!"=="!HEADTIP!" (
-  echo   标签 !TAG! 已存在且指向当前提交，跳过创建
-  rem 本地 tag 可能还没推到远端：补推一次，远端已有同一提交的 tag 时无副作用
-  git push origin "refs/tags/!TAG!"
-  if errorlevel 1 (
-    echo   [X] 标签 !TAG! 推送失败。远程已有同名标签时先删掉再重试：
-    echo         git push origin :refs/tags/!TAG!
-    goto :abort
-  )
-  echo   已确保标签 !TAG! 在远端
-  goto :done
-)
-echo   [注意] 标签 !TAG! 已指向 !TAGTIP!，当前提交是 !HEADTIP!
-echo       版本号没升。两种处理：
-echo         要发新版本 - 先 node tools\bump-version.js x.y.z 再重跑
-echo         只推这次提交 - 选 Y，标签保持指向原发布点
-choice /c YN /n /m "   只推送分支、标签保持不动吗 [Y/N] "
-if errorlevel 2 (
-  echo   已取消：先升版本再重跑。
+if /i not "!TAGTIP!"=="!HEADTIP!" (
+  echo   [X] 标签 !TAG! 已指向 !TAGTIP!，当前提交是 !HEADTIP!，已中止
   goto :abort
 )
-set "SKIPTAG=1"
-echo   已跳过标签推送，分支已更新
+echo   标签 !TAG! 已存在且指向当前提交，跳过创建
+rem 本地 tag 可能还没推到远端：补推一次，远端已有同一提交的 tag 时无副作用
+git push origin "refs/tags/!TAG!"
+if errorlevel 1 (
+  echo   [X] 标签 !TAG! 推送失败。远程已有同名标签时先删掉再重试：
+  echo         git push origin :refs/tags/!TAG!
+  goto :abort
+)
+set "TAGPUSHED=1"
+echo   已确保标签 !TAG! 在远端
 goto :done
+
+rem ================= 无内容差异取消 =================
+:done_nodiff
+if exist "%LOCKDIR%" rmdir /s /q "%LOCKDIR%" >nul 2>&1
+set "LOCKED="
+echo.
+echo ==============================================================
+echo   已取消：本地与远端 %BRANCH% 没有内容差异，无需推送。
+echo ==============================================================
+exit /b 0
 
 rem ================= 仅拉取打包的收尾 =================
 :done_local
@@ -397,11 +491,10 @@ exit /b 0
 
 rem ================= 推送收尾 =================
 :done
-if /i "%MODE%"=="push" (
+if /i "%MODE%"=="push" if defined TAGPUSHED (
   for /f "delims=" %%h in ('git rev-parse HEAD') do set "HEADTIP=%%h"
+  > "%DONEMARK%" echo !HEADTIP!^|!TAG!
 )
-if /i "%MODE%"=="push" if defined VER set "THISTAG=v!VER!"
-if /i "%MODE%"=="push" if defined HEADTIP if defined THISTAG >"%DONEMARK%" echo !HEADTIP!^|!THISTAG!
 if exist "%LOCKDIR%" rmdir /s /q "%LOCKDIR%" >nul 2>&1
 set "LOCKED="
 echo.
@@ -412,10 +505,13 @@ echo   仓库 %REMOTE_URL%
 echo   分支 %BRANCH%
 if defined TAG echo   标签 !TAG!
 if defined BUILT echo   本地便携包：%CD%\!ZIP!
-if defined SKIPTAG echo   已跳过标签推送，仅更新了分支
 echo.
-echo   推标签后 GitHub Actions 会自动打包并发布 Release（Windows Setup/Portable、Linux deb）
-echo   查看进度：https://github.com/YangFanNH/keepWork/actions
+if defined TAG (
+  echo   已推标签后 GitHub Actions 会自动打包并发布 Release（Windows Setup/Portable、Linux deb）
+  echo   查看进度：https://github.com/YangFanNH/keepWork/actions
+) else (
+  echo   本次未打 tag，未触发 GitHub Actions 发版；如需发版请重新推送并选择打 tag。
+)
 echo ==============================================================
 echo.
 if not defined NO_PAUSE pause
