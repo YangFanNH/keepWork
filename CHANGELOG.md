@@ -7,6 +7,23 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.8.0] - 2026-12-29
+
+### 新增
+
+- **独立控制台模式兼容 WorkBuddy 5.14.2+**：WorkBuddy 5.14.2 主进程主动剔除 `--remote-debugging-port` 等调试参数并启用 `app.asar` 完整性校验。遵循不修改官方安装包的原则，新增 `scripts/standalone-console.js`，在 WorkBuddy 5.14+ 上自动切换独立控制台模式（也支持 `--standalone` / `--browser` 命令行参数与 `WBSWITCH_STANDALONE=1/0` 环境变量覆盖；5.13.2 及更早版本与 CodeBuddy 保持原有内嵌面板流程不变）。启动器优先以 Edge/Chrome `--app=` 独立窗口（独立用户数据目录）打开本机控制台并无调试参数拉起宿主，且不打断已在运行的 WorkBuddy。
+- **单份前端复用与本地安全边界**：`daemon.js` 新增 `/`、`/index.html`、`/console` 与 `/console-app.js?n=<nonce>` 路由，直接复用现有 `buildInjectScript()` 渲染独立控制台界面（自动居中展开、支持深浅色主题切换与「打开 WorkBuddy」按钮 `POST /api/client/launch`，跳过依赖宿主 DOM 的悬浮球、右侧对话栏、侧边栏分组、输入框注入与生成速率轮询）。所有控制台响应严格校验本机 `Host`、`Sec-Fetch-Site`、`Origin` 并下发防嵌入与防嗅探安全头，`/console-app.js` 使用 30 秒 TTL 一次性 nonce 防跨站重放窃取令牌。
+- **无 CDP 模式切号自动停启宿主**：`POST /api/switch` 在无 CDP 模式下切号时，先校验忙碌会话与分叉冲突（存在冲突直接返回 `409`，绝不误关正在使用的宿主），确认安全后再退出 WorkBuddy、切换账号凭据与共享会话投影并无调试参数重启宿主。
+
+### 修复
+
+- **自动从提交记录生成更新日志小节并补全 2.7.5 说明**：`tools/bump-version.js` 改为按上一发布标签至 `HEAD` 的提交记录自动归类生成「新增/修复/性能优化/变更」小节（按本地时区日期写入，过滤内部提交，无可用提交时才保留占位符），避免自动升版本推送时 GitHub Release 说明为空；同步补全 2.7.5 变更说明并更新 `pull-or-push.bat` 提示。
+- **收敛 WorkBuddy 5.14+ 无 CDP 误报与轮询开销**：`daemon.js` 检测到 5.14+ 宿主封禁 CDP 后不再标记 `needsDebugRelaunch`，仅记录一次提示并将探测退避至 60 秒；`relaunchWorkBuddy()` 在 5.14+ 上不再附加 `--remote-debugging-port` 与 `--inspect`。
+
+### 变更
+
+- 新增 `tools/test-standalone-console.js` 回归测试与 4 条 `tools/verify-sources.js` 源码不变量；`scripts/build-mac-dmg.sh` 运行时拷贝清单纳入 `standalone-console.js`；新增架构与功能兼容矩阵文档 `docs/WorkBuddy5142独立控制台模式-20261229.md` 并同步更新 `docs/README.md` 与 `AGENTS.md`。
+
 ## [2.7.5] - 2026-12-29
 
 ### 新增
