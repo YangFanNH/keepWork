@@ -1415,6 +1415,38 @@ const RULES = [
     title: '会话工具栏常驻「清理冗余」入口与检测弹窗',
     why: '缺少入口后用户无法一键检测并清除无标题或冗余会话',
   },
+  {
+    id: 'daemon-standalone-console',
+    file: 'daemon.js',
+    needle: "reqPath === '/console-app.js'",
+    min: 1,
+    title: '守护进程提供独立控制台页面与受保护脚本入口',
+    why: 'WorkBuddy 5.14+ 禁用 CDP 后缺少独立控制台入口将无法操作 keepWork',
+  },
+  {
+    id: 'daemon-nocdp-switch-restart',
+    file: 'daemon.js',
+    needle: 'function shouldRestartClientForNoCdpSwitch(',
+    min: 1,
+    title: '无 CDP 切号自动执行「检查冲突→停止宿主→切凭据→重启宿主」',
+    why: '5.14+ 无 CDP 刷新通道，切号时不先停后启宿主会导致新账号不生效或文件锁冲突',
+  },
+  {
+    id: 'win-launcher-standalone-mode',
+    file: 'win-launcher.js',
+    needle: 'shouldUseStandaloneMode(',
+    min: 2,
+    title: '启动器自动识别 5.14+ 并切换独立控制台模式',
+    why: '缺失自动识别会让启动器继续死等 CDP 端口 60 秒后报错误码 3',
+  },
+  {
+    id: 'inject-standalone-mode',
+    file: 'inject.js',
+    needle: 'var WBS_STANDALONE = Boolean(WBS_STANDALONE_CFG);',
+    min: 1,
+    title: '面板脚本支持独立控制台模式并跳过宿主 DOM 专属轮询',
+    why: '缺失独立模式开关会导致控制台页面无法自动展开或误挂宿主输入区监听器',
+  },
 ];
 
 function readSource(file) {

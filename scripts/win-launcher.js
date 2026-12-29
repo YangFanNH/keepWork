@@ -72,6 +72,7 @@ const { getClientLaunchArgs } = require('./client-launch-settings.js');
 const { getWorkBuddyLaunchEnv } = require('./workbuddy-launch-env.js');
 const { runPendingClientTempCleanup } = require('./client-temp.js');
 const { checkLogRotation } = require('./log-rotate.js');
+const { shouldUseStandaloneMode, openStandaloneConsole } = require('./standalone-console.js');
 
 const SCRIPTS_DIR = __dirname;
 const KEEPWORK_APP_DIR = path.resolve(SCRIPTS_DIR, '..');
@@ -1343,6 +1344,26 @@ function launchWorkBuddy(wb) {
   return state;
 }
 
+// 独立控制台模式下启动 WorkBuddy：不附加 --remote-debugging-port / --inspect 参数，避免触发 5.14+ 拦截告警。
+async function launchWorkBuddyStandalone(wb, isStoppedFn) {
+  try {
+    await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
+      isStopped: isStoppedFn,
+      auto: true,
+    });
+  } catch (_) {}
+  const args = [...getClientLaunchArgs(DATA_DIR, PROFILE.id, process.platform)];
+  const env = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env);
+  const child = spawn(wb, args, {
+    cwd: path.dirname(wb), detached: true, stdio: 'ignore', windowsHide: false, env,
+  });
+  child.once('error', (e) => {
+    log('独立模式启动 WorkBuddy 失败: ' + e.message);
+  });
+  child.unref();
+  return child.pid || null;
+}
+
 async function waitForWorkBuddyCdp(binary) {
   // Automatic cleanup must never block a launch: a lock conflict or a scan
   // failure just means the backlog waits for the next run.
@@ -2101,6 +2122,33 @@ async function nativeStartupMain() {
   if (!daemonReady) return 3;
   writeStartupProgress(52, '后台服务已就绪…');
 
+  // WorkBuddy 5.14+ 官方已移除命令行 CDP 调试参数，或用户显式传入 --standalone：
+  // 跳过 CDP 注入与强杀重启，保留正在运行的 WorkBuddy 并打开独立控制台窗口。
+  if (!wb) wb = findWorkBuddyNative();
+  const launchMode = shouldUseStandaloneMode({
+    profile: PROFILE,
+    binaryPath: wb,
+    argv: process.argv,
+    env: process.env,
+  });
+  if (launchMode.standalone) {
+    log('检测到独立控制台模式 reason=' + launchMode.reason + ' hostVersion=' + (launchMode.hostVersion || 'unknown') + '，跳过 CDP 注入并打开独立控制台');
+    if (wb && !nativeWorkBuddyRunning()) {
+      writeStartupProgress(68, '正在启动 WorkBuddy…');
+      await launchWorkBuddyStandalone(wb, () => !nativeWorkBuddyRunning() && getWorkBuddyProcesses().length === 0);
+    }
+    writeStartupProgress(88, '正在打开 keepWork 独立控制台…');
+    const opened = openStandaloneConsole({
+      url: 'http://' + HOST + ':' + UI_PORT + '/',
+      dataDir: DATA_DIR,
+      preferBrowser: process.argv.includes('--browser'),
+      log,
+    });
+    log('已打开独立控制台 method=' + (opened && opened.method || 'unknown') + ' url=http://' + HOST + ':' + UI_PORT + '/');
+    finishStartupProgress('已打开独立控制台');
+    return 0;
+  }
+
   // 管理员模式：运行中的宿主若**明确**仍是普通权限（此前按标准模式启动过），即使它
   // 已经带 CDP 也要精确停止并升级为管理员权限——否则「全部管理员」不成立，
   // 而且提权后的 keepWork/daemon 与普通权限宿主之间存在跨完整性限制。
@@ -2274,6 +2322,29 @@ if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
   await configureUiPort();
 
   await ensureDaemon(nodeBin);
+
+  // 独立控制台模式（legacy 入口同等支持）：WorkBuddy 5.14+ 或显式 --standalone。
+  const legacyWb = findWorkBuddy();
+  const legacyMode = shouldUseStandaloneMode({
+    profile: PROFILE,
+    binaryPath: legacyWb,
+    argv: process.argv,
+    env: process.env,
+  });
+  if (legacyMode.standalone) {
+    log('检测到独立控制台模式 reason=' + legacyMode.reason + ' hostVersion=' + (legacyMode.hostVersion || 'unknown') + '，跳过 CDP 注入并打开独立控制台');
+    if (legacyWb && !workBuddyRunning(legacyWb)) {
+      await launchWorkBuddyStandalone(legacyWb, () => getWorkBuddyProcesses().length === 0);
+    }
+    openStandaloneConsole({
+      url: 'http://' + HOST + ':' + UI_PORT + '/',
+      dataDir: DATA_DIR,
+      preferBrowser: process.argv.includes('--browser'),
+      log,
+    });
+    console.log(WBS_BRAND + '：已打开独立控制台 http://' + HOST + ':' + UI_PORT + '/');
+    process.exit(0);
+  }
 
   // 已在 CDP 模式 → 幂等注入
   if (await isWorkBuddyCdp()) {

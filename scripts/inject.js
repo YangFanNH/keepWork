@@ -2183,6 +2183,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   var WBS_AVATAR_LOGO = '__WBS_AVATAR_LOGO__';
   var WBS_COMPAT = window.__wbsWorkBuddyCompat;
   if (!WBS_COMPAT) throw new Error('WorkBuddy 兼容层未加载');
+  // 独立控制台模式开关：WorkBuddy 5.14+ 官方禁用 CDP 调试参数后，由 daemon 提供独立 Web 控制台页面复用同一份面板逻辑。
+  var WBS_STANDALONE_CFG = (typeof window !== 'undefined' && window.__WBS_STANDALONE__ && window.__WBS_STANDALONE__.enabled) ? window.__WBS_STANDALONE__ : null;
+  var WBS_STANDALONE = Boolean(WBS_STANDALONE_CFG);
   // WorkBuddy 基于 Electron，持续会话模块在 macOS/Windows 使用同一套 CDP 逻辑。
   var AC_SUPPORTED = true;
   // 客户端身份只控制真实的 profile 差异；DOM 与队列能力由 WBS_COMPAT 独立判断。
@@ -3214,6 +3217,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '保留「': 'Keep "',
     '融合成一条': 'Merge into one',
     '都保留并改名': 'Keep both and rename',
+    '打开 WorkBuddy': 'Open WorkBuddy',
+    '切换浅色/深色': 'Toggle light/dark theme',
+    'WorkBuddy 已在运行中': 'WorkBuddy is already running',
+    '已启动 WorkBuddy': 'WorkBuddy launched',
+    '启动 WorkBuddy 失败: ': 'Failed to launch WorkBuddy: ',
+    '独立控制台无法直接跳转宿主窗口，请在 WorkBuddy 左侧列表打开该会话': 'Standalone console cannot jump directly into the host window. Open this session from WorkBuddy sidebar.',
+    '独立控制台模式下，依赖宿主输入区的开关已禁用；快捷短语仍可在此编辑和导出。': 'In standalone console mode, switches tied to the host composer are disabled; quick phrases can still be edited and exported here.',
+    '」，正在重启 WorkBuddy 生效': '". Restarting WorkBuddy to apply',
   };
   function wbsSystemLanguage() {
     var value = String((navigator && (navigator.language || navigator.userLanguage)) || '').toLowerCase();
@@ -3415,12 +3426,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   // 读不到版本、或宿主在实测范围内时什么也不显示——常驻提示必须只在真对不上时出现。
   function wbsHostCompatApply(scope) {
     if (!scope || typeof scope.querySelector !== 'function') return null;
+    if (WBS_STANDALONE && WBS_STANDALONE_CFG && WBS_STANDALONE_CFG.cdpBlocked) {
+      var saVersion = String(WBS_STANDALONE_CFG.hostVersion || '').trim();
+      var saLabel = (WBS_LANGUAGE === 'en' ? 'Standalone' : '独立模式') + (saVersion ? ' · ' + saVersion : '');
+      var saTitle = WBS_LANGUAGE === 'en'
+        ? 'Running in standalone console mode (WorkBuddy ' + (saVersion || '5.14+') + ' removed command-line CDP debugging flags. Account switching, shared sessions, backup/cleanup, credit stats, check-in and Buddy travel work via the local daemon).'
+        : '当前以独立控制台模式运行（WorkBuddy ' + (saVersion || '5.14+') + ' 官方已移除命令行 CDP 调试参数，多账号切换、共享会话、会话备份/清理、额度统计、每日签到与 Buddy 旅行均通过本机守护进程正常工作）。';
+      var saChip = scope.querySelector('#wbs-host-compat');
+      if (saChip) {
+        saChip.textContent = saLabel;
+        saChip.title = saTitle;
+        saChip.setAttribute('aria-label', saTitle);
+        saChip.className = 'wbs-host-compat is-standalone';
+        saChip.style.display = 'inline-flex';
+      }
+      var saNote = scope.querySelector('#wbs-about-host');
+      if (saNote) {
+        saNote.textContent = saTitle;
+        saNote.className = 'wbs-about-host is-standalone';
+        saNote.style.display = 'block';
+      }
+      return { level: 'standalone', label: saLabel, title: saTitle };
+    }
     var compatApi = typeof window !== 'undefined' ? window.__wbsHostCompat : null;
     if (!compatApi || typeof compatApi.classifyHostVersion !== 'function') return null;
     var text = null;
     try {
+      var detectedVersion = WBS_STANDALONE && WBS_STANDALONE_CFG && WBS_STANDALONE_CFG.hostVersion
+        ? String(WBS_STANDALONE_CFG.hostVersion)
+        : wbsClientVersion(navigator.userAgent);
       text = compatApi.describeHostCompat(
-        compatApi.classifyHostVersion(wbsClientVersion(navigator.userAgent)),
+        compatApi.classifyHostVersion(detectedVersion),
         WBS_LANGUAGE === 'en' ? 'en' : 'zh'
       );
     } catch (_) { return null; }
@@ -5428,6 +5464,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 首次就绪后由 createFabSizeGuard 解除且不再改动 root；此后悬浮球由 fab 级守护独立接管。
     root.style.setProperty('visibility', 'hidden', 'important');
     root.setAttribute('data-wbs-profile', PROFILE_ID);
+    if (WBS_STANDALONE) root.classList.add('wbs-standalone');
     if (CAPS.panelAppearance === 'light') root.classList.add('wbs-panel-light');
     if (!CAPS.theme) root.classList.add('wbs-no-theme');
     if (!CAPS.stashPrompt) root.classList.add('wbs-no-stash');
@@ -5455,6 +5492,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '</div></div>',
       '</div>',
       '<div class="wbs-head-actions">',
+      (WBS_STANDALONE
+        ? '<button class="wbs-btn-icon wbs-standalone-action" id="wbs-standalone-theme-toggle" type="button" title="切换浅色/深色" aria-label="切换浅色/深色">' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>' +
+          '<button class="wbs-standalone-launch-btn" id="wbs-standalone-launch-wb" type="button" title="打开 WorkBuddy">打开 WorkBuddy</button>'
+        : ''),
       '<button class="wbs-btn-icon" type="button" data-act="maximize" title="最大化 / 还原（也可双击标题栏）" aria-label="最大化或还原面板">' +
       '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>',
       '<button class="wbs-btn-close" type="button" data-act="close" title="关闭">✕</button>',
@@ -5478,24 +5520,58 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 悬浮球防放大新方案（替换旧 revealWhenStyled）：原生 36px 无 scale + 内联 !important 几何 +
     // 常驻实测包围盒守护。RO/MO 均在绘制前同步介入，root 重挂、<head> 样式表替换、宿主后到 CSS
     // 覆盖、切号提前注入等场景全生命周期受保护；2.5s 兜底只放开 root，不放水 fab 尺寸。
-    var fabSizeGuard = createFabSizeGuard({
-      root: root,
-      fab: root.querySelector('.wbs-fab'),
-      panel: root.querySelector('.wbs-panel'),
-      styleNode: css,
-      document: document,
-      window: window,
-    });
+    if (WBS_STANDALONE) {
+      fabSizeGuard = { destroy: function () {}, sync: function () {} };
+      root.style.removeProperty('visibility');
+    } else {
+      var fabSizeGuard = createFabSizeGuard({
+        root: root,
+        fab: root.querySelector('.wbs-fab'),
+        panel: root.querySelector('.wbs-panel'),
+        styleNode: css,
+        document: document,
+        window: window,
+      });
+    }
     registerDisposer(function () { fabSizeGuard.destroy(); });
-    if (CAPS.apiTransport === 'cdp') {
+    if (WBS_STANDALONE) {
+      var saThemeBtn = root.querySelector('#wbs-standalone-theme-toggle');
+      if (saThemeBtn) {
+        saThemeBtn.addEventListener('click', function () {
+          var nextTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+          document.documentElement.setAttribute('data-theme', nextTheme);
+          try { localStorage.setItem('keepwork.console.theme', nextTheme); } catch (_) {}
+        });
+      }
+      var saLaunchBtn = root.querySelector('#wbs-standalone-launch-wb');
+      if (saLaunchBtn) {
+        saLaunchBtn.addEventListener('click', function () {
+          if (saLaunchBtn.disabled) return;
+          saLaunchBtn.disabled = true;
+          api('/api/client/launch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+            .then(function (result) {
+              toast(result && result.alreadyRunning ? 'WorkBuddy 已在运行中' : '已启动 WorkBuddy', false, root);
+            })
+            .catch(function (err) {
+              toast('启动 WorkBuddy 失败: ' + (err && err.message || err), true, root);
+            })
+            .finally(function () { saLaunchBtn.disabled = false; });
+        });
+      }
+    }
+    if (!WBS_STANDALONE && CAPS.apiTransport === 'cdp') {
       nativePanelMount = preserveNativePanelMount(document, root, MutationObserver);
       registerDisposer(nativePanelMount);
     }
     var versionLine = root.querySelector('#wbs-version-line');
     if (versionLine) {
-      var wbVersion = wbsClientVersion(navigator.userAgent);
+      var wbVersion = (WBS_STANDALONE && WBS_STANDALONE_CFG && WBS_STANDALONE_CFG.hostVersion)
+        ? String(WBS_STANDALONE_CFG.hostVersion)
+        : wbsClientVersion(navigator.userAgent);
       var pluginVersion = WBS_VERSION && WBS_VERSION.indexOf('__WBS_') !== 0 ? WBS_VERSION : '';
-      versionLine.textContent = CAPS.apiTransport === 'cdp' ? '(v' + pluginVersion + ' for ' + WBS_BRAND + ')' : wbVersion ? wbVersion + (pluginVersion ? ' (' + pluginVersion + ')' : '') : (pluginVersion ? '(' + pluginVersion + ')' : '');
+      versionLine.textContent = WBS_STANDALONE
+        ? (wbVersion ? 'WorkBuddy ' + wbVersion + (pluginVersion ? ' (v' + pluginVersion + ')' : '') : (pluginVersion ? 'v' + pluginVersion : ''))
+        : (CAPS.apiTransport === 'cdp' ? '(v' + pluginVersion + ' for ' + WBS_BRAND + ')' : wbVersion ? wbVersion + (pluginVersion ? ' (' + pluginVersion + ')' : '') : (pluginVersion ? '(' + pluginVersion + ')' : ''));
     }
     // 宿主版本对不上时，标题右侧常驻一枚角标；关于页再给一段完整说明。
     // 面板的选择器与 aria-label 判定是按实测版本写的，宿主动了次版本不会报错，
@@ -7389,9 +7465,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 用 0ms 延后，避免在 store 通知栈里 unsubscribe 自己。
       onConversationChanged: function () { setBuildTimeout(restartFallbackClock, 0); },
     });
-    if (nativeHistoryNavPresent) setFallbackVisible(false);
+    if (WBS_STANDALONE || nativeHistoryNavPresent) setFallbackVisible(false);
     else restartFallbackClock();
-    setBuildInterval(function () {
+    if (!WBS_STANDALONE) setBuildInterval(function () {
       // 页面不可见时省掉布局读取与 querySelector；恢复可见后最多 500ms 内补测。
       if (document.hidden) return;
       var present = hasNativeHistoryNavigation();
@@ -12569,6 +12645,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         toast('「' + name + '」的会话需要先切换到该账号才能打开', true, root);
         return;
       }
+      if (WBS_STANDALONE) {
+        toast('独立控制台无法直接跳转宿主窗口，请在 WorkBuddy 左侧列表打开该会话', false, root);
+        return;
+      }
       if (typeof window.__wbsOpenSessionById !== 'function') {
         toast('当前版本无法从面板打开会话，请在 WorkBuddy 左侧列表里点击', true, root);
         return;
@@ -14986,6 +15066,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return;
       }
       wireEnhancePane();
+      if (WBS_STANDALONE) {
+        var acCard = enhancePane.querySelector('#wbs-ac-card');
+        if (acCard) {
+          var noteEl = document.createElement('div');
+          noteEl.className = 'wbs-standalone-note';
+          noteEl.textContent = '独立控制台模式下，依赖宿主输入区的开关已禁用；快捷短语仍可在此编辑和导出。';
+          acCard.insertBefore(noteEl, acCard.querySelector('.wbs-nd-row'));
+        }
+        ['#wbs-ac-switch', '#wbs-sess-stash', '#wbs-sess-usage-summary', '#wbs-sess-phrase'].forEach(function (sel) {
+          var sw = enhancePane.querySelector(sel);
+          if (sw) {
+            sw.disabled = true;
+            var row = sw.closest('.wbs-nd-row');
+            if (row) row.classList.add('is-standalone-disabled');
+          }
+        });
+      }
     }
 
     // 电脑 pane：休眠设置（从增强页迁出，单独 Tab)
@@ -16096,6 +16193,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function setOpen(open, options) {
+      if (WBS_STANDALONE && !open) return;
       if (open && typeof closeRotationNotice === 'function') closeRotationNotice();
       if (open) {
         // 打开 keepWork 面板时，复制会话进度提示会遮挡面板入口区域，立即收起并停止后续轮询。
@@ -21297,6 +21395,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function openCopiedSession(sessionId, startedAt) {
+      if (WBS_STANDALONE) {
+        toast('独立控制台无法直接跳转宿主窗口，请在 WorkBuddy 左侧列表打开该会话', false, root);
+        return;
+      }
       var id = String(sessionId || '').trim();
       var started = Number(startedAt) || Date.now();
       var attempt = Number(arguments[2]) || 0;
@@ -21580,7 +21682,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               // 兜底文案优先用 daemon 返回的 hint：codebuddy 走原生会话替换，切换即时生效
               // （无需重启/刷新），"重启后生效"只适用于 WorkBuddy 文件替换且 CDP 刷新失败的场景。
               toast(
-                automationError ? '已切换为「' + (r.nickname || r.uid) + '」，' + automationError : r.reloaded
+                automationError ? '已切换为「' + (r.nickname || r.uid) + '」，' + automationError
+                  : (r && r.restarted) ? '已切换为「' + (r.nickname || r.uid) + '」，正在重启 WorkBuddy 生效'
+                  : r.reloaded
                   ? (automationChanged ? '已切换为「' + (r.nickname || r.uid) + '」，' + t('已同步定时任务') : autoCopy && autoCopy.jobId ? '已切换为「' + (r.nickname || r.uid) + '」，正在同步已标记会话…' : '已切换为「' + (r.nickname || r.uid) + '」，开始领取积分…')
                   : (r.hint || '已切换为「' + (r.nickname || r.uid) + '」，重启后生效'),
                 !!automationError,
@@ -21884,7 +21988,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         requestAccountSwitch({ uid: candidate.uid, reload: true, currentConversationId: currentConversationId || '' }, { targetName: candidate.nickname || candidate.uid })
           .then(function (result) {
             closeRotationNotice();
-            toast('已切换为「' + (result.nickname || candidate.nickname || candidate.uid) + '」', false, root);
+            toast(
+              result && result.restarted
+                ? '已切换为「' + (result.nickname || candidate.nickname || candidate.uid) + '」，正在重启 WorkBuddy 生效'
+                : '已切换为「' + (result.nickname || candidate.nickname || candidate.uid) + '」',
+              false,
+              root
+            );
             setBuildTimeout(refresh, 1200);
           })
           .catch(function (error) {
@@ -22695,7 +22805,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function pollTokenRate() {
-      if (!alive || WBS_PROFILE_IS_AI) return;
+      if ((typeof WBS_STANDALONE !== 'undefined' && WBS_STANDALONE) || !alive || WBS_PROFILE_IS_AI) return;
       var now = Date.now();
       if (document.hidden) {
         // 后台时不采样；samples 清空以便回到前台重新预热，不跨后台空白段算斜率。
@@ -22814,7 +22924,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (tokenRateState.sub.timer) { clearTimeout(tokenRateState.sub.timer); tokenRateState.sub.timer = null; }
       });
     }
-    setBuildInterval(pollTokenRate, TOKEN_RATE_INTERVAL);
+    if (!(typeof WBS_STANDALONE !== 'undefined' && WBS_STANDALONE)) setBuildInterval(pollTokenRate, TOKEN_RATE_INTERVAL);
 
     // ===== 调试：暴露内部状态到 window.__wbsDiag（控制台可调） =====
     // Alt+D 切换调试面板可见。诊断期临时功能，确认修复后可移除。
@@ -22977,47 +23087,53 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     });
 
-    var modelRateLimitObserver = createModelRateLimitObserver({
-      discover: function () {
-        return CAPS.accounts && WBS_COMPAT && typeof WBS_COMPAT.findConversationControllers === 'function'
-          ? WBS_COMPAT.findConversationControllers(document) : [];
-      },
-      record: acRecordModelRateLimit,
-      recordHealthy: acRecordHealthyModel,
-      setInterval: setBuildInterval,
-      clearInterval: function (timer) { clearInterval(timer); },
-    });
-    registerDisposer(function () { modelRateLimitObserver.destroy(); });
-
-    // 注入完成即按开关状态启动/停止监控（不依赖打开增强面板）
-    try { ensureAutoContinueMonitor(); } catch (e) {}
-    // 注入完成即同步会话模块状态（暂存/快捷短语开关 + 短语列表）并应用到输入框按钮显隐
-    try { syncSessionModule(); } catch (e) {}
-    // 打开面板时校验指令块是否丢失，丢失则自动关闭开关（不弹 toast）
-    try { acCheckPromptOnOpen(); } catch (e) {}
-    // 按钮背景和图标始终跟随发送按钮的主题变量
-    try { applyThemeButtonColors(); } catch (e) {}
-
-    // 侧边栏索引分组：在工作目录之上再加一层纯索引，只收窄可见行，不动宿主数据
-    try {
-      if (PROFILE_ID.indexOf('codebuddy-') === 0) throw new Error('sidebar groups unavailable');
-      var sidebarGroups = createSidebarGroups({
-        document: document,
-        api: api,
-        openSession: openCopiedSession,
-        normalize: canonicalWorkspaceUI,
-        escape: esc,
-        escapeAttr: escAttr,
-        translate: function (value) {
-          return typeof wbsTranslateString === 'function' ? wbsTranslateString(value, WBS_LANGUAGE) : value;
+    if (!WBS_STANDALONE) {
+      var modelRateLimitObserver = createModelRateLimitObserver({
+        discover: function () {
+          return CAPS.accounts && WBS_COMPAT && typeof WBS_COMPAT.findConversationControllers === 'function'
+            ? WBS_COMPAT.findConversationControllers(document) : [];
         },
+        record: acRecordModelRateLimit,
+        recordHealthy: acRecordHealthyModel,
+        setInterval: setBuildInterval,
+        clearInterval: function (timer) { clearInterval(timer); },
       });
-      var stopSidebarGroups = sidebarGroups.start();
-      registerDisposer(function () {
-        if (stopSidebarGroups) stopSidebarGroups();
-        sidebarGroups.destroy();
-      });
-    } catch (e) {}
+      registerDisposer(function () { modelRateLimitObserver.destroy(); });
+
+      // 注入完成即按开关状态启动/停止监控（不依赖打开增强面板）
+      try { ensureAutoContinueMonitor(); } catch (e) {}
+      // 注入完成即同步会话模块状态（暂存/快捷短语开关 + 短语列表）并应用到输入框按钮显隐
+      try { syncSessionModule(); } catch (e) {}
+      // 打开面板时校验指令块是否丢失，丢失则自动关闭开关（不弹 toast）
+      try { acCheckPromptOnOpen(); } catch (e) {}
+      // 按钮背景和图标始终跟随发送按钮的主题变量
+      try { applyThemeButtonColors(); } catch (e) {}
+
+      // 侧边栏索引分组：在工作目录之上再加一层纯索引，只收窄可见行，不动宿主数据
+      try {
+        if (PROFILE_ID.indexOf('codebuddy-') === 0) throw new Error('sidebar groups unavailable');
+        var sidebarGroups = createSidebarGroups({
+          document: document,
+          api: api,
+          openSession: openCopiedSession,
+          normalize: canonicalWorkspaceUI,
+          escape: esc,
+          escapeAttr: escAttr,
+          translate: function (value) {
+            return typeof wbsTranslateString === 'function' ? wbsTranslateString(value, WBS_LANGUAGE) : value;
+          },
+        });
+        var stopSidebarGroups = sidebarGroups.start();
+        registerDisposer(function () {
+          if (stopSidebarGroups) stopSidebarGroups();
+          sidebarGroups.destroy();
+        });
+      } catch (e) {}
+    } else {
+      var saLoading = document.getElementById('wbs-standalone-loading');
+      if (saLoading) saLoading.remove();
+      setBuildTimeout(function () { setOpen(true); }, 0);
+    }
 
     return { destroy: lifecycle.destroy, alive: lifecycle.alive };
   }
@@ -24359,6 +24475,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-shared-stats>div{display:flex;justify-content:space-between;gap:8px}',
     '.wbs-shared-stats span{color:var(--wb-icon-secondary,#666)}',
     '.wbs-shared-note{font-size:11.5px;line-height:1.55;color:var(--wb-icon-secondary,#666)}',
+    'html[data-wbs-standalone="1"] .wbs-root.wbs-standalone{position:fixed;inset:0;right:auto;bottom:auto;display:flex;align-items:stretch;justify-content:center;width:100vw;height:100vh;padding:0;background:var(--wb-bg-primary,#f4f5f7)}',
+    'html[data-wbs-standalone="1"] .wbs-fab,html[data-wbs-standalone="1"] .wbs-resize-handle,html[data-wbs-standalone="1"] [data-act="maximize"],html[data-wbs-standalone="1"] [data-act="close"]{display:none!important}',
+    'html[data-wbs-standalone="1"] .wbs-panel{position:relative!important;inset:auto!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important;display:flex!important;width:100vw!important;max-width:100vw!important;height:100vh!important;max-height:100vh!important;margin:0!important;border-radius:0!important;border:0!important;box-shadow:none!important;background:var(--wb-bg-secondary,#fff)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+    '@media (min-width:1081px){html[data-wbs-standalone="1"] .wbs-panel{width:min(1040px,calc(100vw - 32px))!important;max-width:1040px!important;height:calc(100vh - 32px)!important;max-height:calc(100vh - 32px)!important;margin:16px auto!important;border-radius:16px!important;border:1px solid var(--wb-border-subtle,#e5e7eb)!important;box-shadow:0 16px 48px rgba(0,0,0,.12)!important}}',
+    'html[data-wbs-standalone="1"] .wbs-panel .wbs-head{cursor:default!important}',
+    'html[data-wbs-standalone="1"] .wbs-standalone-launch-btn{height:26px;padding:0 10px;border:1px solid var(--wb-border-default,#dcdfe6);border-radius:7px;background:var(--wb-bg-tertiary,#eff1f5);color:var(--wb-color-text-primary,#1f2329);font:500 11.5px/1 inherit;cursor:pointer;white-space:nowrap}',
+    'html[data-wbs-standalone="1"] .wbs-standalone-launch-btn:hover:not(:disabled){background:var(--wb-bg-hover,#e6e9ef)}',
+    'html[data-wbs-standalone="1"] .wbs-standalone-launch-btn:disabled{opacity:.6;cursor:default}',
+    'html[data-wbs-standalone="1"] .wbs-standalone-action{height:26px;width:26px;padding:0}',
+    '.wbs-host-compat.is-standalone{border-color:rgba(59,130,246,.45);background:rgba(59,130,246,.12);color:var(--wb-color-text-primary,#1f2329)}',
+    '.wbs-host-compat.is-standalone::before{background:#3b82f6}',
+    '.wbs-about-host.is-standalone{border-color:rgba(59,130,246,.35);background:rgba(59,130,246,.08);color:var(--wb-color-text-primary,#1f2329)}',
+    '.wbs-standalone-note{margin:6px 0 8px;padding:7px 10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:8px;background:var(--wb-bg-tertiary,#f3f5f8);font-size:11.5px;line-height:1.5;color:var(--wb-color-text-secondary,#5b6270)}',
+    '.wbs-nd-row.is-standalone-disabled{opacity:.55}',
   ].join('');
   (document.head || document.documentElement).appendChild(css);
 

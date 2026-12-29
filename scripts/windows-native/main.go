@@ -1976,7 +1976,7 @@ func startupFailureMessage(code int) string {
 	var detail string
 	switch code {
 	case 3:
-		detail = "等待 WorkBuddy 调试端口超时。请确认官方更新已完成，并完全退出旧实例后从 keepWork 重试。"
+		detail = "等待 WorkBuddy 调试端口超时。请确认官方更新已完成，并完全退出旧实例后从 keepWork 重试。若 WorkBuddy 5.14+ 已禁用调试端口，可直接打开独立控制台 http://127.0.0.1:47832/ 或以 --standalone 启动。"
 	case exitAccessDenied:
 		detail = "无法以当前权限检查或关闭旧 WorkBuddy 实例。请手动退出旧实例，检查 WorkBuddy 的兼容性设置，取消“以管理员身份运行”后重试。"
 	case exitIdentityMismatch:
@@ -2015,7 +2015,14 @@ func runNodeLauncher(appDir, profile string) int {
 	}
 
 	for {
-		cmd := exec.Command(node, launcher)
+		args := []string{launcher}
+		if hasArgument("--standalone") {
+			args = append(args, "--standalone")
+		}
+		if hasArgument("--browser") {
+			args = append(args, "--browser")
+		}
+		cmd := exec.Command(node, args...)
 		cmd.Dir = filepath.Join(appDir, "scripts")
 		cmd.Env = append(os.Environ(), "WBSWITCH_NATIVE_LAUNCHER=1", "WBSWITCH_PROFILE="+profile, "WBSWITCH_APP_DIR="+appDir)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}

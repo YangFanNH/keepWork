@@ -184,6 +184,7 @@ const {
 } = require('./token-refresh.js');
 const { fetchGrowthTodayActive, activateGrowthAccount, fetchGrowthStreak, claimGrowthStreakReward, createGrowthStreakCache } = require('./growth-active.js');
 const streakSend = require('./streak-send.js');
+const standaloneConsole = require('./standalone-console.js');
 const {
   createDailyProgressCache,
   fetchDailyProgress,
@@ -680,6 +681,37 @@ const { selectRotationCandidate } = require('./credit-rotation.js');
 const WATCH_INTERVAL = 3000; // 文件监听兜底
 const BACKUP_DEBOUNCE = 1500; // CDP 事件触发的备份防抖
 const CDP_RECONNECT_MS = 5000;
+const CDP_BLOCKED_RECHECK_MS = 60000;
+const HOST_VERSION_CACHE_MS = 30000;
+const consoleNonceStore = standaloneConsole.createConsoleNonceStore();
+let hostVersionCache = { at: 0, version: '' };
+let cdpBlockedLoggedVersion = '';
+
+function consoleUrl() {
+  return `http://${HOST}:${ACTUAL_PORT}/`;
+}
+
+// 读取已安装的 WorkBuddy 版本（带 30s 缓存，仅 workbuddy profile 检测）。
+function detectInstalledHostVersion() {
+  if (PROFILE.kind !== 'workbuddy') return '';
+  const now = Date.now();
+  if (hostVersionCache.at > 0 && now - hostVersionCache.at < HOST_VERSION_CACHE_MS) {
+    return hostVersionCache.version;
+  }
+  let version = '';
+  try {
+    const binary = resolveWorkBuddyBinary();
+    if (binary) version = standaloneConsole.readInstalledWorkBuddyVersion(binary);
+  } catch (_) {
+    version = '';
+  }
+  hostVersionCache = { at: now, version };
+  return version;
+}
+
+function isHostCdpBlocked() {
+  return PROFILE.kind === 'workbuddy' && standaloneConsole.isHostCdpBlockedVersion(detectInstalledHostVersion());
+}
 
 // API token 是当前 profile 的本地能力凭证：只注入 WorkBuddy renderer，不写日志、不回传状态接口。
 // 用 wx + 重读避免两个 watchdog 进程启动竞态时各自生成一枚 token。
@@ -3103,6 +3135,19 @@ function startClientRunningMonitor() {
 
 async function cdpLoop() {
   for (;;) {
+    // WorkBuddy 5.14+ 官方在正式版主进程主动移除 --remote-debugging-port，
+    // 这里只记一次日志并退避轮询，不再误报「疑似自动更新丢失调试端口」弹窗警告。
+    const hostVersion = detectInstalledHostVersion();
+    const cdpBlocked = PROFILE.kind === 'workbuddy' && standaloneConsole.isHostCdpBlockedVersion(hostVersion);
+    if (cdpBlocked) {
+      resetClientDebugState();
+      if (cdpBlockedLoggedVersion !== hostVersion) {
+        cdpBlockedLoggedVersion = hostVersion;
+        log(`[cdp] 检测到 ${PROFILE.name} ${hostVersion}（官方已禁用命令行调试端口），请使用独立控制台: ${consoleUrl()}`);
+      }
+      await new Promise((r) => setTimeout(r, CDP_BLOCKED_RECHECK_MS));
+      continue;
+    }
     if (!cdp.connected) {
       try {
         await connectCdp();
@@ -3656,11 +3701,12 @@ function resolveLinuxLaunchTarget() {
 /** 重新启动 WorkBuddy：macOS 优先走 keepWork.app launcher；Windows 直接带 CDP 参数重启 exe */
 function relaunchWorkBuddy() {
   return (async () => {
-    const port = await selectCdpPort(log);
-    // Linux 与 Windows 都支持「直接带 --remote-debugging-port 启动主程序」；
+    const cdpBlocked = isHostCdpBlocked();
+    const port = cdpBlocked ? 0 : await selectCdpPort(log);
+    // Linux 与 Windows 都支持「直接启动主程序」；5.14+ 官方禁用调试开关时不再附加 CDP 参数。
     // 只有 macOS 因为 .app 包与登录自启的限制才需要绕道 keepWork.app launcher。
     if (IS_WIN || IS_LINUX) {
-      const environmentMode = !!(PROFILE.cdp && PROFILE.cdp.mode === 'environment');
+      const environmentMode = !cdpBlocked && !!(PROFILE.cdp && PROFILE.cdp.mode === 'environment');
       let command = '';
       let viaLauncher = false;
       if (IS_LINUX) {
@@ -3673,7 +3719,9 @@ function relaunchWorkBuddy() {
         if (!command) throw new Error('未找到 WorkBuddy 可执行文件（WorkBuddy.exe）（可用环境变量 WBSWITCH_WORKBUDDY_BIN 指定）');
       }
       // 日志用 ASCII 标记（非用户可见文案，无需进 i18n 词典）
-      log(`[logout] 以 ${environmentMode ? '环境变量' : '命令行参数'} CDP=${port} 重启 WorkBuddy: ${command}${viaLauncher ? ' [via launcher]' : ''}`);
+      log(cdpBlocked
+        ? `[logout] 以独立模式启动 WorkBuddy（不附加调试参数）: ${command}${viaLauncher ? ' [via launcher]' : ''}`
+        : `[logout] 以 ${environmentMode ? '环境变量' : '命令行参数'} CDP=${port} 重启 WorkBuddy: ${command}${viaLauncher ? ' [via launcher]' : ''}`);
       // 重启客户端前的自动清理：失败不阻断重启
       if (IS_WIN) {
         try {
@@ -3690,7 +3738,9 @@ function relaunchWorkBuddy() {
         const launcherHome = resolveLauncherHome(command);
         if (launcherHome) childEnv.HOME = launcherHome;
       }
-      const args = environmentMode ? [] : [`--remote-debugging-port=${port}`, ...(PROFILE.nativeDebugPort ? [`--inspect=127.0.0.1:${PROFILE.nativeDebugPort}`] : [])];
+      const args = (cdpBlocked || environmentMode)
+        ? []
+        : [`--remote-debugging-port=${port}`, ...(PROFILE.nativeDebugPort ? [`--inspect=127.0.0.1:${PROFILE.nativeDebugPort}`] : [])];
       args.push(...getClientLaunchArgs(DATA_DIR, PROFILE.id, process.platform));
       const child = spawn(command, args, {
         detached: true,
@@ -12305,6 +12355,29 @@ function scheduleSessionReconcile(previousUid, targetUid) {
 }
 
 
+// 无 CDP 模式下切换账号时，若 WorkBuddy 正在运行且前端要求生效，需先安全停止宿主再改写凭据并重启。
+function shouldRestartClientForNoCdpSwitch(body) {
+  return Boolean(
+    body &&
+    body.reload &&
+    !cdp.connected &&
+    !codeBuddyNative &&
+    PROFILE.kind === 'workbuddy' &&
+    safeClientRunning() === true
+  );
+}
+
+// 停止宿主之前先复核冲突闸门（非共享模式下），避免存在分叉冲突时误关正在使用的 WorkBuddy。
+async function assertSwitchPrechecksForNoCdp(sourceUid, uid) {
+  const sharedSettings = PROFILE.kind === 'workbuddy' ? sharedSessions.readSharedSessionSettings(DATA_DIR) : null;
+  const useSharedProjection = sharedSettings && sharedSettings.mode === 'shared' &&
+    sharedSessions.isMemberAccount(sharedSettings, uid) &&
+    (sharedSessions.isMemberAccount(sharedSettings, sourceUid) || sharedSessions.isMemberAccount(sharedSettings, sharedSettings.activeUid));
+  if (!useSharedProjection) {
+    await assertNoAccountSwitchConflict(String(sourceUid || '').trim(), uid);
+  }
+}
+
 function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || HOST}`);
   const p = url.pathname;
@@ -12898,12 +12971,16 @@ function handleApi(req, res) {
 
   if (req.method === 'GET' && p === '/api/status') {
     const authenticated = hasApiToken(req);
+    const hostVersion = detectInstalledHostVersion();
+    const cdpBlockedByHost = PROFILE.kind === 'workbuddy' && standaloneConsole.isHostCdpBlockedVersion(hostVersion);
+    const activeConsoleUrl = consoleUrl();
     const status = {
       ok: true,
       version: DAEMON_VERSION,
       buildId: DAEMON_BUILD_ID,
       pid: process.pid,
       privilege: daemonPrivilege(),
+      consoleUrl: activeConsoleUrl,
       profile: { id: PROFILE.id, name: PROFILE.name, kind: PROFILE.kind, mode: PROFILE.mode, capabilities: PROFILE.capabilities },
       cdp: {
         connected: cdp.connected,
@@ -12914,8 +12991,11 @@ function handleApi(req, res) {
         // 客户端进程是否在跑 / 调试端口是否可达 / 是否命中"更新后丢失调试端口"状态
         // running 由后台定时刷新（refreshClientRunning），请求线程直读缓存，不再同步探测
         running: clientRunningState.value,
+        hostVersion: hostVersion || null,
+        cdpBlockedByHost,
+        consoleUrl: activeConsoleUrl,
         cdpReachable: cdp.connected || cdp.endpointReachable,
-        needsDebugRelaunch: clientDebugState.needsDebugRelaunch,
+        needsDebugRelaunch: cdpBlockedByHost ? false : clientDebugState.needsDebugRelaunch,
         debugStateUpdatedAt: clientDebugState.updatedAt || null,
       },
       batch: {
@@ -12959,6 +13039,17 @@ function handleApi(req, res) {
       log('[cdp] 用户通过一键恢复重启了客户端，等待调试端口恢复');
       return json(res, 202, { ok: true, pending: true });
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
+  }
+
+  // 独立控制台「打开 WorkBuddy」按钮专用：仅在未运行时启动宿主（受 API_TOKEN 鉴权保护）。
+  if (req.method === 'POST' && p === '/api/client/launch') {
+    const clientRunning = safeClientRunning();
+    if (clientRunning === true) {
+      return json(res, 200, { ok: true, alreadyRunning: true });
+    }
+    return relaunchWorkBuddy()
+      .then(() => json(res, 200, { ok: true, launched: true }))
+      .catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
   }
 
   if (req.method === 'GET' && p === '/api/client-temp') {
@@ -15459,14 +15550,19 @@ function handleApi(req, res) {
       }
     } catch (_) { /* 解析失败忽略 */ }
     updateDebug('about-version', { daemonVersion: DAEMON_VERSION, packageVersion: build.packageVersion || null, appVersion, shownVersion: DAEMON_VERSION });
+    const aboutHostVersion = detectInstalledHostVersion();
+    const aboutCdpBlocked = PROFILE.kind === 'workbuddy' && standaloneConsole.isHostCdpBlockedVersion(aboutHostVersion);
     return json(res, 200, {
       ok: true,
       name: KEEPWORK_INSTALL_NAME,
       tagline: PROFILE.name + ' 的多账号 · 主题 · 增强工具集',
       version: DAEMON_VERSION,
       appVersion: appVersion,
+      hostVersion: aboutHostVersion || null,
+      cdpBlockedByHost: aboutCdpBlocked,
+      consoleUrl: consoleUrl(),
       license: 'MIT',
-      principle: '本机回环 CDP 注入 · 不改官方安装包',
+      principle: aboutCdpBlocked ? '独立控制台模式 · 不改官方安装包' : '本机回环 CDP 注入 · 不改官方安装包',
       platform: IS_WIN ? 'Windows 10+（x64）' : IS_MAC ? 'macOS 11+' : 'Linux',
       author: KEEPWORK_INSTALL_NAME,
       nodeVersion: process.version,
@@ -15737,6 +15833,7 @@ function handleApi(req, res) {
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       const releaseRendererReload = body.reload ? beginRendererReloadPriority() : null;
       let releaseAccountSwitch = null;
+      let stoppedForSwitch = false;
       try {
         // 只记录源账号；自动复制队列会在 renderer 刷新并完成组件注入后重新规划。
         // 不在这里预规划，否则大量会话的同步 SQLite/文件扫描会让切换界面长时间无响应。
@@ -15779,6 +15876,13 @@ function handleApi(req, res) {
             });
           }
         }
+        if (sourceUid !== uid && shouldRestartClientForNoCdpSwitch(body)) {
+          await assertSwitchPrechecksForNoCdp(sourceUid, uid);
+          await quitWorkBuddy();
+          await sleep(600);
+          stoppedForSwitch = true;
+          log('[switch] 无 CDP 模式：已安全停止 WorkBuddy，准备写入新账号凭据');
+        }
         if (sourceUid !== uid) await preserveAccountSwitchTheme(uid);
         const acct = await switchAccountForProfile(uid);
         const hint = acct.nativeSwitched ? '原生登录态已切换，无需重启客户端' : '登录文件已切换，请刷新窗口使新账号生效';
@@ -15801,28 +15905,39 @@ function handleApi(req, res) {
           }
         }
         let reloaded = false;
+        let restarted = false;
         if (body.reload) {
-          try {
-            pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
-            // The user-facing switch must not wait for the injected panel's
-            // readiness promise (which can take the full 5s timeout on a slow
-            // renderer). The pending injection remains in place and the copy
-            // worker will yield on it before touching session files.
-            await reloadWorkBuddyPage({ waitForInjection: false, account: acct });
-            reloaded = true;
-            log('[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
-            // 某些 renderer 不发送 Page.loadEventFired；给正常 load 事件
-            // 留出时间后再兜底派发，避免在空白页面上启动自动化任务。
-            const fallbackNavigationSerial = mainFrameNavigationSerial;
-            setTimeout(() => {
-              if (!pendingAutomationAccountSwitch) return;
-              const switchEvent = pendingAutomationAccountSwitch;
+          if (stoppedForSwitch) {
+            try {
+              await relaunchWorkBuddy();
+              restarted = true;
+              log('[switch] 无 CDP 模式：已重启 WorkBuddy 使新账号生效');
+            } catch (e) {
+              log(`[switch] 无 CDP 模式重启 WorkBuddy 失败: ${e.message}`);
+            }
+          } else {
+            try {
+              pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
+              // The user-facing switch must not wait for the injected panel's
+              // readiness promise (which can take the full 5s timeout on a slow
+              // renderer). The pending injection remains in place and the copy
+              // worker will yield on it before touching session files.
+              await reloadWorkBuddyPage({ waitForInjection: false, account: acct });
+              reloaded = true;
+              log('[switch] 已通过 CDP 刷新 WorkBuddy 窗口');
+              // 某些 renderer 不发送 Page.loadEventFired；给正常 load 事件
+              // 留出时间后再兜底派发，避免在空白页面上启动自动化任务。
+              const fallbackNavigationSerial = mainFrameNavigationSerial;
+              setTimeout(() => {
+                if (!pendingAutomationAccountSwitch) return;
+                const switchEvent = pendingAutomationAccountSwitch;
+                pendingAutomationAccountSwitch = null;
+                dispatchAutomationEvent('pageReady', { navigationSerial: fallbackNavigationSerial, source: 'account-switch-fallback', account: switchEvent.account });
+                }, 1500);
+            } catch (e) {
               pendingAutomationAccountSwitch = null;
-              dispatchAutomationEvent('pageReady', { navigationSerial: fallbackNavigationSerial, source: 'account-switch-fallback', account: switchEvent.account });
-              }, 1500);
-          } catch (e) {
-            pendingAutomationAccountSwitch = null;
-            log(`[switch] CDP 刷新失败: ${e.message}`);
+              log(`[switch] CDP 刷新失败: ${e.message}`);
+            }
           }
         }
         // 空间规则可能因切换前后的会话索引时序暂时无法生成初始计划，但规则本身仍需触发复制任务；
@@ -15847,12 +15962,15 @@ function handleApi(req, res) {
           uid: acct.uid,
           nickname: acct.nickname,
           reloaded,
+          restarted,
           sharedSessionMode: sharedSwitched,
           remappedConversationId,
           autoCopy: autoCopyJob ? { jobId: autoCopyJob.id, total: autoCopyJob.total, openSessionId: autoCopyJob.openSessionId || '' } : { total: 0 },
           automationSync,
           officialAutomationSync,
-          hint: reloaded ? (sharedSwitched ? '已切换账号并完成共享会话投影' : '已切换并触发窗口刷新') : hint,
+          hint: restarted
+            ? (sharedSwitched ? '已切换账号、完成共享会话投影并重启 WorkBuddy' : '已切换账号并重启 WorkBuddy，新账号正在加载')
+            : (reloaded ? (sharedSwitched ? '已切换账号并完成共享会话投影' : '已切换并触发窗口刷新') : hint),
         });
       } catch (e) {
         // 会话分叉闸门：切换没有执行，前端据此弹出必须先处理的冲突面板。
@@ -15863,6 +15981,10 @@ function handleApi(req, res) {
             error: e.message,
             conflicts: Array.isArray(e.conflicts) ? e.conflicts : [],
           });
+        }
+        if (stoppedForSwitch) {
+          log(`[switch] 无 CDP 模式切号中断（宿主已停止，状态已回滚）: ${e.message}`);
+          return json(res, 500, { ok: false, error: `${e.message}（WorkBuddy 已停止且切换已回滚，可重新打开 WorkBuddy）` });
         }
         return json(res, 500, { ok: false, error: e.message });
       } finally {
@@ -15899,35 +16021,45 @@ function startServer() {
         return res.end('error: ' + e.message);
       }
     }
-    if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
-      // web/ 调试界面已移除（web 目录不再打包），根路径返回自包含的状态提示页
-      const c = currentAccount();
-      const needRelaunch = clientDebugState.needsDebugRelaunch;
-      const targetMismatch = !cdp.connected && cdp.endpointReachable;
-      const warnBlock = targetMismatch
-        ? '<p style="max-width:420px;margin:18px auto 0;color:#f0b35e;font-size:13px;line-height:1.6">调试端口可达，但未找到与当前配置匹配的客户端页面。请检查所选客户端路径与 profile 配置。</p>'
-        : needRelaunch
-        ? '<div style="max-width:420px;margin:18px auto 0;padding:14px 16px;border:1px solid #7a4a1f;border-radius:10px;background:#2a1c0e;text-align:left">' +
-          '<p style="margin:0 0 8px;color:#f0b35e;font-weight:600">⚠ 检测到客户端需要恢复</p>' +
-          '<p style="margin:0 0 12px;color:#d8c9b0;font-size:13px;line-height:1.6">WorkBuddy 正在运行，但未以调试模式启动（通常是官方自动更新后自行重启导致），keepWork 无法注入面板。点击下方按钮将以调试模式重启客户端，恢复右下角机器人按钮。</p>' +
-          '<button id="wbs-relaunch" style="padding:8px 18px;border:0;border-radius:8px;background:#1f8a4c;color:#fff;font-size:14px;cursor:pointer">重新启动客户端并恢复</button>' +
-          '<p id="wbs-relaunch-msg" style="margin:8px 0 0;color:#9a9aa0;font-size:12px"></p></div>' +
-          '<script>(function(){var b=document.getElementById("wbs-relaunch"),m=document.getElementById("wbs-relaunch-msg");' +
-          'b.onclick=function(){b.disabled=true;m.textContent="正在重启客户端…";' +
-          'fetch("/api/client/relaunch",{method:"POST"}).then(function(r){return r.json();}).then(function(j){' +
-          'm.textContent=j.ok?"已发送重启指令，请等待客户端重新出现":"恢复失败："+(j.error||"未知错误");b.disabled=false;}).catch(function(e){' +
-          'm.textContent="请求失败："+e.message;b.disabled=false;});};})();</script>'
-        : '';
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(
-        '<!doctype html><html lang="zh"><meta charset="utf-8"><title>' + KEEPWORK_INSTALL_NAME + '</title>' +
-        '<body style="font-family:-apple-system,sans-serif;background:#0f1115;color:#e6e6e8;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">' +
-        '<div style="text-align:center"><h1 style="margin:0 0 8px">' + KEEPWORK_INSTALL_NAME + ' v' + DAEMON_VERSION + '</h1>' +
-        '<p style="color:#9a9aa0;margin:0">面板入口：' + PROFILE.name + ' 右下角机器人按钮</p>' +
-        '<p style="color:#555;font-size:12px;margin-top:16px">守护进程运行中 · CDP ' + (cdp.connected ? '已连接' : '未连接') +
-        (c && c.nickname ? ' · 当前账号：' + String(c.nickname).replace(/</g, '&lt;') : '') + '</p>' + warnBlock +
-        '</div></body></html>'
-      );
+    const reqUrl = new URL(req.url, `http://${req.headers.host || HOST}`);
+    const reqPath = reqUrl.pathname;
+    if (req.method === 'GET' && (reqPath === '/' || reqPath === '/index.html' || reqPath === '/console')) {
+      if (!standaloneConsole.isAllowedConsoleRequest(req, ACTUAL_PORT)) {
+        res.writeHead(403, standaloneConsole.consoleSecurityHeaders('text/plain; charset=utf-8'));
+        return res.end('forbidden');
+      }
+      const hostVersion = detectInstalledHostVersion();
+      const cdpBlocked = PROFILE.kind === 'workbuddy' && standaloneConsole.isHostCdpBlockedVersion(hostVersion);
+      const scriptNonce = consoleNonceStore.issue();
+      let logoDataUrl = '';
+      try {
+        logoDataUrl = 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'keepwork-logo.svg')).toString('base64');
+      } catch (_) {}
+      const html = standaloneConsole.renderStandaloneConsoleHtml({
+        brand: KEEPWORK_INSTALL_NAME,
+        version: DAEMON_VERSION,
+        profileId: PROFILE.id,
+        profileName: PROFILE.name,
+        port: ACTUAL_PORT,
+        hostVersion,
+        cdpBlocked,
+        cdpConnected: cdp.connected,
+        needsDebugRelaunch: clientDebugState.needsDebugRelaunch,
+        targetMismatch: !cdp.connected && cdp.endpointReachable,
+        logoDataUrl,
+        scriptNonce,
+      });
+      res.writeHead(200, standaloneConsole.consoleSecurityHeaders('text/html; charset=utf-8'));
+      return res.end(html);
+    }
+    if (req.method === 'GET' && reqPath === '/console-app.js') {
+      const nonce = reqUrl.searchParams.get('n') || '';
+      if (!standaloneConsole.isAllowedConsoleRequest(req, ACTUAL_PORT) || !consoleNonceStore.consume(nonce)) {
+        res.writeHead(403, standaloneConsole.consoleSecurityHeaders('text/plain; charset=utf-8'));
+        return res.end('forbidden');
+      }
+      res.writeHead(200, standaloneConsole.consoleSecurityHeaders('application/javascript; charset=utf-8'));
+      return res.end(buildInjectScript());
     }
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('not found');
