@@ -659,18 +659,9 @@ const RULES = [
   {
     id: 'inject-automation-poll-gate',
     file: 'inject.js',
-    needle: 'function canRefreshAutomations()',
-    min: 1,
-    title: '自动化面板轮询门控（面板关闭/后台/切走时不请求）',
-    why: 'pane 懒构建且永不销毁，无门控会整个应用生命周期每 2.5s 请求并重建列表',
-  },
-  {
-    id: 'inject-automation-signature',
-    file: 'inject.js',
-    needle: 'automationListSignature',
-    min: 2,
-    title: '自动化列表按签名比对，数据未变不重建 DOM',
-    why: '每 2.5s 全量 innerHTML 重建会打断键盘焦点、hover 与按下态',
+    needle: 'if (!automationStop || state.open || document.hidden) return',
+    title: '自动化常驻轮询门控（面板打开/后台时不请求；原已删自动化页的 canRefreshAutomations 退役）',
+    why: '自动化页已随原生功能裁剪删除，剩余自动化常驻轮询是悬浮停止按钮；缺 hidden/state.open 门控会后台每 2.5s 空转请求',
   },
   {
     id: 'inject-session-copy-label-single',
