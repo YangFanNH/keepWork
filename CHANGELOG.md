@@ -7,6 +7,71 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.9.0] - 2026-12-30
+
+### 新增
+
+- **Windows 系统托盘图标与面板入口**
+  - 原生 `keepWork.exe --tray`：隐藏顶层窗口 + Shell_NotifyIconW，TaskbarCreated 自愈，纯 Win32 无第三方依赖
+  - daemon 拉起并每 15s 巡检托盘进程，按 `tray.pid` 新鲜度 + PID 存活双重判断
+  - 托盘菜单：打开面板 / 打开 WorkBuddy / 退出 keepWork（走 `--stop-lifecycle` 精确清理）
+  - 新增 `POST /api/console/open`（需 token）：CDP 已注入优先展开宿主面板，否则打开独立控制台
+- **彻底退出与关闭独立控制台**
+  - 托盘菜单末项改为「关闭 keepWork」，彻底结束 watchdog/daemon/托盘/启动器（不动 WorkBuddy）
+  - 新增 `keepWork.exe --tray-quit`：FindWindow + PostMessage 通知托盘完成同一退出流程
+  - 独立控制台建立 `/console-presence` WS 心跳（token + 同源校验）；最后一个窗口关闭 1.5s 后通知托盘退出，刷新重连取消；2.5s 未退/无托盘回退 `--stop-lifecycle`
+- **强制停止 keepWork 进程脚本**
+  - 仓库根 `Stop-keepWork-Force.cmd` + `scripts/stop-keepwork-force.ps1`：按精确入口脚本路径结束本安装目录 keepWork.exe（托盘/启动器）、win-launcher.js、watchdog.js、daemon.js
+  - 复用 `scripts/windows-process-boundary.ps1` 的 `Stop-VerifiedProcess`，不按 node.exe 批量结束、不碰 WorkBuddy；清理已退出 PID 的 `tray.pid` / `watchdog.pid` / `.daemon.lock`
+- **独立控制台复用与窗口聚焦**
+  - 重复双击 `keepWork.exe` 不再新开控制台：优先 `POST /api/console/open` 聚焦已有窗口
+  - 关闭 keepWork 时一并关闭独立控制台窗口：按精确窗口标题 + msedge/chrome 进程校验后投递 WM_CLOSE
+  - 已在线（presence WS）时打开面板只聚焦已有控制台；宿主窗口仅在最小化时 SW_RESTORE，已最大化只 SetForegroundWindow
+
+### 修复
+
+- **独立控制台精简增强页并移除暂存便签**
+  - 独立模式整卡移除「会话」（继续异常中断/暂存提示词/会话用量汇总/快捷短语），不再绑定宿主相关控件
+  - 增强页独立模式只保留不依赖宿主输入区的卡片：每日签到 / Buddy 旅行 / Command Code 代理
+  - 移除暂存便签前端卡片与逻辑、`/api/stash-notes` 与持久化字段及对应单测
+  - 注入模式（5.14.2 之外仍走 CDP 的老宿主）保留原增强页与快捷短语，按 `WBS_STANDALONE` 分流
+- **修复 buildInjectScript 缓存永不生效（不可达语句）**
+  - 旧实现把 `injectScriptCache` 写在 `return` 之后且缓存未替换占位符的 `source`，每次注入重建 ~1.95MB、9 次读盘耗 28–34ms
+  - 改为先完成全部占位符替换到 `finalScript`，再写缓存并返回；命中缓存 0 读盘（实测 ~0.1ms/次）
+  - 新增 `tools/test-inject-script-cache.js` 行为测试（18 项），`verify-sources` 增补缓存生效不变量
+
+### 性能优化
+
+- **英文词典 / Markdown / Toast / 拾取器按需懒加载，默认注入串降至 1.40MB**
+  - 抽出 `scripts/i18n-en.js`（1,816 个唯一键，逐字迁移、幂等写 `window.__wbsI18nEnDict`）
+  - `buildInjectScript` 默认不再同步内嵌 markdown(89KB) / toast(160KB) / i18n(91KB) / picker(23KB)，默认产物由 1,950.1KB 降至 1,400.7KB（-549.4KB / -28.2%），首次构建 32ms→15.85ms
+  - 新增鉴权 `POST /api/runtime-module`（不在 `PUBLIC_API_PATHS`）：CDP 用 `Runtime.evaluate`、CodeBuddy 用 `ideSend`（校验 `exceptionDetails`）；独立控制台返回源码由前端 Blob `<script>` 注入；daemon 按 mtime/size 缓存源码
+  - `inject.js` 统一 `ensureRuntimeModule`（Promise 去重、失败可重试）：弹通知排队补弹 + 轻量 DOM 兜底、Markdown 未就绪先纯文本再原地替换、英文模式词典加载后重建匹配器并补扫
+  - 保留 `KEEPWORK_INLINE_RUNTIME_ASSETS=1` 一键回退全内联
+- **日志尾读改 64KB 窗口，rendererLog 微批 + 级别过滤，revision 收敛单真源**
+  - `readLogTail` 从整份 `readFileSync` 改为尾部 64KB 窗口读取，窗口落在行中时丢弃残行；脱敏正则保持不变
+  - `rendererLog` 从每条 console 同步写盘改为 250ms 合并落盘（缓冲上限 64KB）、退出/SIGTERM/SIGINT 同步 flush；默认只采集 error/warning/assert（`KEEPWORK_RENDERER_LOG_ALL=1` 可恢复全量）
+  - `sessionCwdRepairTimer` 外层包环境变量判断，默认环境不再每 5s 空转 Promise
+  - 会话副本 revision 计算统一由 `lib.js` 提供，`daemon.js` 既有函数名仅委托
+  - 新增 `tools/test-log-tail.js`（19 项）
+- **清理已裁页签遗留的死函数岛**
+  - `inject.js` 三批删除 64 个死函数岛（自动化页 46KB、模型页簇、主题/壁纸页簇、旧 IDE 模式 15.7KB、免打扰等，共 ~152KB），文件由 1,637.1KB 降至 1,359.1KB
+  - `daemon.js` 删除 12 个死函数（8.1KB）
+  - 退役过时测试 `test-automation-list-signature.js`，`verify-sources` 门控不变量改到仍活跃的悬浮停止按钮门控
+
+### 变更
+
+- **打包资产去重与 staging 裁剪**
+  - 删除 `builtin-overrides/wallpaper-06.webp` 与第三份 `nebula/background.webp`；构建时由 `wallpaper-06` 生成背景，daemon 去除 override 分支
+  - 合并三份同字节品牌 SVG 为 `keepwork-logo.svg`；daemon 头像与 logo 占位符共读该真源
+  - `build-win-zip.sh`：WorkBuddy profile（`theme/themeTakeover=false`）不再预置 12 张壁纸，CodeDaddy profile 保留完整主题资产；staging 排除 `windows-native`（Go 源码/.syso）、本地强停脚本与 Linux/macOS 构建脚本
+  - 实测 workbuddy-cn 便携包由 38.28MiB/199 条目降至 35.86MiB/156 条目（-2.43MiB）
+  - 新增 `tools/test-packaging-assets.js`（15 项）与打包/资产相关不变量
+- **移除独立控制台面板头部的关闭 keepWork 按钮**
+  - `inject.js` 删除关闭按钮与点击处理；`daemon.js` 删除 `POST /api/console/quit`（关闭统一走托盘或关窗触发 presence 断开）
+- **测试与不变量**：回归 43 → 46 套，`verify-sources` 200 → 206 项，全部通过。
+
+
 ## [2.8.2] - 2026-12-30
 
 ### 新增
