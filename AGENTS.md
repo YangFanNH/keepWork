@@ -95,7 +95,7 @@ zip —— 改完代码重编这一份、重启即可。
 
 **本地改动做完后的收尾（照做，不要让用户去跑安装程序）：**
 
-1. `npm run ci` —— 源码不变量与 40 套回归必须全过（项数以 `node tools/verify-sources.js` 实际输出为准）
+1. `npm run ci` —— 源码不变量与 43 套回归必须全过（项数以 `node tools/verify-sources.js` 实际输出为准）
 2. 改动关键/量大时**先问用户是否升版本**；同意后 `node tools/bump-version.js x.y.z`，
    并手工补 `CHANGELOG.md` 条目（bump 只写「（待补充…）」占位符）
 3. `pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe`
