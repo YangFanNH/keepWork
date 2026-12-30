@@ -171,14 +171,14 @@ console.log('场景 3：源码接线检查');
     trayGo.includes('"关闭 "+t.brand') &&
     mainGo.includes('if hasArgument("--tray-quit")') &&
     mainGo.includes('return true, requestTrayQuit(appDir, profile)'));
-  check('独立控制台窗口关闭/点关闭按钮 = 彻底退出 keepWork（presence + /api/console/quit）',
+  check('独立控制台窗口关闭 = 彻底退出 keepWork（presence + --tray-quit）；面板不再放「关闭 keepWork」按钮',
     daemon.includes("pathname === '/console-presence'") &&
-    daemon.includes("p === '/api/console/quit'") &&
+    !daemon.includes("p === '/api/console/quit'") &&
     daemon.includes('requestKeepWorkQuitFromConsole') &&
     daemon.includes('--tray-quit') &&
-    inject.includes('id="wbs-standalone-quit-btn"') &&
-    inject.includes('/console-presence?token=') &&
-    inject.includes("api('/api/console/quit'"));
+    !inject.includes('wbs-standalone-quit-btn') &&
+    !inject.includes("api('/api/console/quit'") &&
+    inject.includes('/console-presence?token='));
   check('macOS 打包清单包含 tray-manager.js', macList.includes('tray-manager.js'));
 }
 

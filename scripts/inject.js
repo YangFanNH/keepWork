@@ -5503,8 +5503,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       (WBS_STANDALONE
         ? '<button class="wbs-btn-icon wbs-standalone-action" id="wbs-standalone-theme-toggle" type="button" title="切换浅色/深色" aria-label="切换浅色/深色">' +
           '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>' +
-          '<button class="wbs-standalone-launch-btn" id="wbs-standalone-launch-wb" type="button" title="打开 WorkBuddy">打开 WorkBuddy</button>' +
-          '<button class="wbs-standalone-launch-btn wbs-standalone-quit-btn" id="wbs-standalone-quit-btn" type="button" title="彻底关闭 keepWork（结束后台服务）">关闭 keepWork</button>'
+          '<button class="wbs-standalone-launch-btn" id="wbs-standalone-launch-wb" type="button" title="打开 WorkBuddy">打开 WorkBuddy</button>'
         : ''),
       '<button class="wbs-btn-icon" type="button" data-act="maximize" title="最大化 / 还原（也可双击标题栏）" aria-label="最大化或还原面板">' +
       '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>',
@@ -5565,24 +5564,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               toast('启动 WorkBuddy 失败: ' + (err && err.message || err), true, root);
             })
             .finally(function () { saLaunchBtn.disabled = false; });
-        });
-      }
-      var saQuitBtn = root.querySelector('#wbs-standalone-quit-btn');
-      if (saQuitBtn) {
-        saQuitBtn.addEventListener('click', function () {
-          if (saQuitBtn.disabled) return;
-          saQuitBtn.disabled = true;
-          saQuitBtn.textContent = '正在关闭…';
-          api('/api/console/quit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
-            .then(function () {
-              toast('正在关闭 keepWork…', false, root);
-              setTimeout(function () { try { window.close(); } catch (_) {} }, 300);
-            })
-            .catch(function (err) {
-              saQuitBtn.disabled = false;
-              saQuitBtn.textContent = '关闭 keepWork';
-              toast('关闭失败: ' + (err && err.message || err), true, root);
-            });
         });
       }
       // 独立控制台窗口关闭 = 彻底关闭 keepWork：保持一条 WebSocket 在线心跳；

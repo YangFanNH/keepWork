@@ -1580,8 +1580,8 @@ const RULES = [
     file: 'daemon.js',
     needle: "pathname === '/console-presence'",
     min: 1,
-    title: '独立控制台关闭（WS 断开或关闭按钮）彻底退出 keepWork',
-    why: '用户要求关闭弹窗即彻底关闭 keepWork；用 token+同源校验的 WebSocket 在线心跳 + 1.5s 宽限避免刷新误退出',
+    title: '独立控制台关闭（WS 断开）彻底退出 keepWork',
+    why: '用户要求关闭弹窗即彻底关闭 keepWork；用 token+同源校验的 WebSocket 在线心跳 + 1.5s 宽限避免刷新误退出；面板头不再放关闭按钮，统一由托盘或关闭窗口触发',
   },
   {
     id: 'daemon-console-open-dedupe',

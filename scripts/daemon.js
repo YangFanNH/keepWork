@@ -701,7 +701,7 @@ function consoleUrl() {
 
 // ===== 独立控制台窗口存在性 & 关闭即彻底退出 keepWork =====
 // 独立控制台页面（WBS_STANDALONE）通过 WebSocket /console-presence 保持连接；
-// 最后一个窗口关闭（或点击面板「关闭」按钮 /api/console/quit）后，通知托盘执行
+// 最后一个窗口关闭后，通知托盘执行
 // 与托盘菜单「关闭 keepWork」相同的彻底退出（watchdog + daemon + 托盘 + 启动器）。
 // 刷新/重连有 1.5s 宽限窗口，新连接到达会取消退出计时，避免 F5 误退出。
 const CONSOLE_CLOSE_QUIT_GRACE_MS = 1500;
@@ -13273,12 +13273,6 @@ function handleApi(req, res) {
         browser: (opened && opened.browser) || null,
       });
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
-  }
-
-  // 独立控制台面板「关闭」按钮：彻底退出 keepWork（与托盘菜单「关闭 keepWork」一致）。
-  if (req.method === 'POST' && p === '/api/console/quit') {
-    setTimeout(() => requestKeepWorkQuitFromConsole('quit-button'), 80);
-    return json(res, 200, { ok: true, quitting: true });
   }
 
   // 独立控制台「打开 WorkBuddy」按钮专用：仅在未运行时启动宿主（受 API_TOKEN 鉴权保护）。
