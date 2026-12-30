@@ -626,6 +626,13 @@ const RULES = [
     why: '每次注入同步读盘并执行十遍全串正则替换，1.8 MB 字符串重新解析会明显拖慢首屏注入',
   },
   {
+    id: 'daemon-inject-script-cache-effective',
+    file: 'daemon.js',
+    needle: 'injectScriptCache = { key: cacheKey, script: finalScript };',
+    title: '注入缓存写入的是替换后的最终脚本，且在函数返回前执行',
+    why: '旧实现把缓存写在 return 之后（不可达）并缓存未替换占位符的 source，needle 只查字面量导致假绿；行为回归见 tools/test-inject-script-cache.js',
+  },
+  {
     id: 'daemon-devtools-frame-fast-path',
     file: 'daemon.js',
     needle: "msg.indexOf('screencastVisibilityChanged') >= 0",

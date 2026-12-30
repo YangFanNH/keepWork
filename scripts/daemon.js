@@ -5431,7 +5431,7 @@ function buildInjectScript() {
   let source = (PROFILE.kind === 'codebuddy' ? rendererBridgeSource() : '') + toastScript + '\n' + compatScript + '\n' + hostCompatScript + '\n' + injectScript;
   if (PROFILE.kind === 'codebuddy') source = source.replace(/\.innerHTML\b/g, '.__wbsHTML').replace(/\binnerHTML\s*:/g, '__wbsHTML:').replace(/\.outerHTML\b/g, '.__wbsOuterHTML').replace(/\.insertAdjacentHTML\b/g, '.__wbsInsertAdjacentHTML');
   // Keep the sanitizer outside the legacy innerHTML sink rewrite.
-  return (trustedTypesBootstrap + markdownScript + '\n' + source)
+  const finalScript = (trustedTypesBootstrap + markdownScript + '\n' + source)
     .replace(/__WBS_API__/g, `http://${HOST}:${ACTUAL_PORT}`)
     .replace(/__WBS_VERSION__/g, DAEMON_VERSION)
     // 注入本地 API 能力凭证；旧版面板不会携带该 header，但新版 daemon 会在启动时重新注入新版面板。
@@ -5443,9 +5443,11 @@ function buildInjectScript() {
     .replace(/__WBS_LOGO__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'keepwork-logo.svg')).toString('base64'))
     .replace(/__WBS_BUDDY_MARK__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'workbuddy-buddy-mark.svg')).toString('base64'))
     .replace(/__WBS_PLATFORM__/g, JSON.stringify(process.platform));
-  // 只在完整返回后写入缓存；不要把让出后的半成品放进缓存。
-  injectScriptCache = { key: cacheKey, script: source };
-  return source;
+  // 必须先把所有占位符替换完并落到局部变量，再写缓存并返回最终串：
+  // 旧实现 `return (...)` 之后才写 injectScriptCache，导致缓存永不执行，
+  // 且即便执行也会把未替换占位符的 source 半成品写进缓存。
+  injectScriptCache = { key: cacheKey, script: finalScript };
+  return finalScript;
 }
 let injectScriptCache = null;
 
