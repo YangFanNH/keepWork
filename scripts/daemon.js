@@ -5415,7 +5415,6 @@ function buildInjectScript() {
     statFile(path.join(__dirname, 'workbuddy-compat.js')), statFile(path.join(__dirname, 'host-compat.js')),
     statFile(path.join(__dirname, 'inject.js')), statFile(path.join(__dirname, 'automation-picker.js')),
     statFile(path.join(__dirname, 'i18n-en.js')),
-    statFile(path.join(__dirname, 'assets', 'keepwork-app-icon-source.svg')),
     statFile(path.join(__dirname, 'assets', 'keepwork-logo.svg')),
     statFile(path.join(__dirname, 'assets', 'workbuddy-buddy-mark.svg')),
   ].join('|');
@@ -5468,7 +5467,7 @@ function buildInjectScript() {
     .replace(/__WBS_DIAGNOSTICS_ENABLED__/g, 'true')
     .replace(/__WBS_PROFILE__/g, PROFILE.id)
     .replace(/__WBS_CAPS__/g, () => JSON.stringify({...PROFILE.capabilities, appName: PROFILE.appName}))
-    .replace(/__WBS_AVATAR_LOGO__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'keepwork-app-icon-source.svg')).toString('base64'))
+    .replace(/__WBS_AVATAR_LOGO__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'keepwork-logo.svg')).toString('base64'))
     .replace(/__WBS_LOGO__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'keepwork-logo.svg')).toString('base64'))
     .replace(/__WBS_BUDDY_MARK__/g, 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, 'assets', 'workbuddy-buddy-mark.svg')).toString('base64'))
     .replace(/__WBS_PLATFORM__/g, JSON.stringify(process.platform));
@@ -9637,8 +9636,9 @@ function builtinAssetsDir() {
 }
 
 function builtinWallpaperSource(baseDir, fileName) {
-  const override = path.join(__dirname, 'builtin-overrides', fileName);
-  return fs.existsSync(override) ? override : path.join(baseDir, 'wallpapers', fileName);
+  // 历史 builtin-overrides 目录只剩与内置 wallpapers 字节相同的重复文件，已合并删除；
+  // 所有平台统一从 builtin/wallpapers 取源（nebula/background.webp 打包时由 wallpaper-06 生成）。
+  return path.join(baseDir, 'wallpapers', fileName);
 }
 
 /** 内置资产同步：官方壁纸 + keepWork 主题 + 默认蒙版 10%

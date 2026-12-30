@@ -71,9 +71,9 @@ done
 # Theme tokens are source code too; the reusable shell may contain older colors.
 mkdir -p "$APP/Contents/Resources/scripts/builtin/nebula"
 cp scripts/builtin/nebula/theme.json "$APP/Contents/Resources/scripts/builtin/nebula/theme.json"
-# Injection reads the wordmark at runtime; keep brand assets in both profiles.
+# 品牌图标三份同字节文件已合并为 keepwork-logo.svg；注入读取该真源。
 mkdir -p "$APP/Contents/Resources/scripts/assets"
-cp scripts/assets/keepwork-logo.svg scripts/assets/keepwork-app-icon.svg scripts/assets/keepwork-app-icon-source.svg scripts/assets/workbuddy-buddy-mark.svg "$APP/Contents/Resources/scripts/assets/"
+cp scripts/assets/keepwork-logo.svg scripts/assets/workbuddy-buddy-mark.svg "$APP/Contents/Resources/scripts/assets/"
 # Presets are runtime source, independent of the reusable wallpaper/theme shell.
 mkdir -p "$APP/Contents/Resources/scripts/builtin/automations"
 cp scripts/builtin/automations/*.json "$APP/Contents/Resources/scripts/builtin/automations/"
@@ -81,11 +81,12 @@ if [ "$(find "$APP/Contents/Resources/scripts/builtin/automations" -type f -name
   echo "错误：缺少内置自动化任务定义或未写入应用包" >&2
   exit 1
 fi
-WALLPAPER_OVERRIDE="scripts/builtin-overrides/wallpaper-06.webp"
-if [ -f "$WALLPAPER_OVERRIDE" ]; then
-  mkdir -p "$APP/Contents/Resources/scripts/builtin/wallpapers" "$APP/Contents/Resources/scripts/builtin/nebula"
-  cp "$WALLPAPER_OVERRIDE" "$APP/Contents/Resources/scripts/builtin/wallpapers/wallpaper-06.webp"
-  cp "$WALLPAPER_OVERRIDE" "$APP/Contents/Resources/scripts/builtin/nebula/background.webp"
+# nebula 背景图与 wallpaper-06 字节相同，不再单独存第三份；优先用当前源码的 wallpaper-06 生成。
+mkdir -p "$APP/Contents/Resources/scripts/builtin/nebula"
+if [ -f scripts/builtin/wallpapers/wallpaper-06.webp ]; then
+  cp scripts/builtin/wallpapers/wallpaper-06.webp "$APP/Contents/Resources/scripts/builtin/nebula/background.webp"
+elif [ -f "$APP/Contents/Resources/scripts/builtin/wallpapers/wallpaper-06.webp" ]; then
+  cp "$APP/Contents/Resources/scripts/builtin/wallpapers/wallpaper-06.webp" "$APP/Contents/Resources/scripts/builtin/nebula/background.webp"
 fi
 # 恢复这些文件的壳权限（与 1.0.3 壳内一致：sh/lib/daemon 755，inject/theme-patches 644）
 chmod 755 "$APP/Contents/Resources/scripts/daemon.js" \

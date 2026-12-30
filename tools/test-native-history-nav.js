@@ -16,8 +16,9 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const inject = fs.readFileSync(path.join(ROOT, 'scripts', 'inject.js'), 'utf8');
 const logo = fs.readFileSync(path.join(ROOT, 'scripts', 'assets', 'keepwork-logo.svg'), 'utf8');
-const appIcon = fs.readFileSync(path.join(ROOT, 'scripts', 'assets', 'keepwork-app-icon.svg'), 'utf8');
-const sourceIcon = fs.readFileSync(path.join(ROOT, 'scripts', 'assets', 'keepwork-app-icon-source.svg'), 'utf8');
+// 2026-12-30：三份同字节图标已合并为 keepwork-logo.svg；保留变量别名复用原有断言。
+const appIcon = logo;
+const sourceIcon = logo;
 
 let passed = 0;
 let failed = 0;

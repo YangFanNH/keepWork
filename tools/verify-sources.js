@@ -654,6 +654,27 @@ const RULES = [
     why: '词典从 inject.js 抽出后若被官方更新覆盖丢失，英文模式翻译整体失效',
   },
   {
+    id: 'daemon-builtin-wallpaper-no-override',
+    file: 'daemon.js',
+    needle: "return path.join(baseDir, 'wallpapers', fileName);",
+    title: '内置壁纸单一来源（重复的 builtin-overrides 已合并删除）',
+    why: '历史覆盖目录与内置壁纸字节相同却三处重复；恢复 override 分支会重新引入重复资产',
+  },
+  {
+    id: 'build-win-zip-profile-theme-prune',
+    file: 'build-win-zip.sh',
+    needle: 'workbuddy-ai) PROFILE_HAS_THEME=0 ;;',
+    title: 'Windows 便携包按 profile 裁剪主题壁纸（WorkBuddy 不预置 ~1.8MB 壁纸）',
+    why: 'WorkBuddy theme/themeTakeover 为 false 时 daemon initBuiltinAssets 早退，打包壁纸纯属浪费',
+  },
+  {
+    id: 'build-win-zip-staging-excludes',
+    file: 'build-win-zip.sh',
+    needle: 'rm -rf "$STAGE/scripts/windows-native"',
+    title: 'Windows 包 staging 排除原生源码/开发与跨平台脚本',
+    why: 'cp -R scripts 会把已链入 exe 的 Go 源码/.syso 与 Linux/macOS 脚本带入发行包',
+  },
+  {
     id: 'daemon-devtools-frame-fast-path',
     file: 'daemon.js',
     needle: "msg.indexOf('screencastVisibilityChanged') >= 0",

@@ -55,6 +55,12 @@ esac
 echo "==> profile: ${PROFILE}"
 echo "==> 版本: ${VERSION}"
 echo "==> 产物: ${OUT}"
+# WorkBuddy profiles 的 theme/themeTakeover 能力均为 false（daemon initBuiltinAssets 会早退），
+# 不预置官方壁纸；CodeDaddy profiles 保留完整主题壁纸。
+case "$PROFILE" in
+  workbuddy-cn|workbuddy-ai) PROFILE_HAS_THEME=0 ;;
+  *) PROFILE_HAS_THEME=1 ;;
+esac
 
 # 发行包必须自带固定 Node 运行时；不能把 WorkBuddy 的私有运行时目录当成用户环境依赖。
 # 版本、下载地址和校验值与 Dream Skin 的 Windows 打包策略一致，允许通过
@@ -150,7 +156,11 @@ fi
 #    优先使用 staging/源码目录，其次使用仓库内的 macOS app 壳；显式工作目录
 #    兼容从外部 app 产物构建。缺失或为空时硬失败，禁止生成坏包。
 has_builtin_assets() {
-  [ -f "$1/nebula/theme.json" ] && [ -d "$1/wallpapers" ]
+  if [ "$PROFILE_HAS_THEME" = "1" ]; then
+    [ -f "$1/nebula/theme.json" ] && [ -d "$1/wallpapers" ]
+  else
+    [ -f "$1/nebula/theme.json" ]
+  fi
 }
 BUILTIN_SRC="$DIR/scripts/builtin"
 if ! has_builtin_assets "$BUILTIN_SRC"; then
@@ -160,16 +170,23 @@ if ! has_builtin_assets "$BUILTIN_SRC" && [ -n "${WBSWITCH_DIR:-}" ]; then
   BUILTIN_SRC="$WBSWITCH_DIR/keepWork.app/Contents/Resources/scripts/builtin"
 fi
 if ! has_builtin_assets "$BUILTIN_SRC"; then
-  echo "错误：未找到内置资产（需要 builtin/nebula/theme.json 和 builtin/wallpapers）" >&2
+  if [ "$PROFILE_HAS_THEME" = "1" ]; then
+    echo "错误：未找到内置资产（需要 builtin/nebula/theme.json 和 builtin/wallpapers）" >&2
+  else
+    echo "错误：未找到内置资产（需要 builtin/nebula/theme.json）" >&2
+  fi
   exit 2
 fi
-WALLPAPER_COUNT="$(find "$BUILTIN_SRC/wallpapers" -type f -name '*.webp' | wc -l | tr -d '[:space:]')"
-if [ "${WALLPAPER_COUNT:-0}" -le 0 ]; then
-  echo "错误：内置官方壁纸为空：$BUILTIN_SRC/wallpapers" >&2
-  exit 2
+if [ "$PROFILE_HAS_THEME" = "1" ]; then
+  WALLPAPER_COUNT="$(find "$BUILTIN_SRC/wallpapers" -type f -name '*.webp' | wc -l | tr -d '[:space:]')"
+  if [ "${WALLPAPER_COUNT:-0}" -le 0 ]; then
+    echo "错误：内置官方壁纸为空：$BUILTIN_SRC/wallpapers" >&2
+    exit 2
+  fi
+  echo "==> 内置资产来源: ${BUILTIN_SRC}（${WALLPAPER_COUNT} 张壁纸 + 主题）"
+else
+  echo "==> 内置资产来源: ${BUILTIN_SRC}（WorkBuddy profile 仅打包主题配置，不预置官方壁纸）"
 fi
-echo "==> 内置资产来源: ${BUILTIN_SRC}（${WALLPAPER_COUNT} 张壁纸 + 主题）"
-WALLPAPER_OVERRIDE="$DIR/scripts/builtin-overrides/wallpaper-06.webp"
 
 # 3) 打包：顶层只保留免安装启动入口和便携标记；安装请使用 Setup.exe。
 #    注意 apply-update.ps1 复用本结构（需 zip 内存在 scripts\daemon.js 做 srcRoot 判定）
@@ -191,15 +208,25 @@ cp -R "$BUILTIN_SRC/." "$STAGE/scripts/builtin/"
 # The asset fallback may be an older app shell; always use current task presets.
 mkdir -p "$STAGE/scripts/builtin/automations"
 cp scripts/builtin/automations/*.json "$STAGE/scripts/builtin/automations/"
-if [ -f "$WALLPAPER_OVERRIDE" ]; then
-  mkdir -p "$STAGE/scripts/builtin/wallpapers" "$STAGE/scripts/builtin/nebula"
-  cp "$WALLPAPER_OVERRIDE" "$STAGE/scripts/builtin/wallpapers/wallpaper-06.webp"
-  cp "$WALLPAPER_OVERRIDE" "$STAGE/scripts/builtin/nebula/background.webp"
-fi
-STAGED_WALLPAPER_COUNT="$(find "$STAGE/scripts/builtin/wallpapers" -type f -name '*.webp' | wc -l | tr -d '[:space:]')"
-if [ "${STAGED_WALLPAPER_COUNT:-0}" -le 0 ] || [ ! -s "$STAGE/scripts/builtin/nebula/theme.json" ]; then
-  echo "错误：staging 内置资产不完整（wallpapers=${STAGED_WALLPAPER_COUNT:-0}，缺少 nebula/theme.json）" >&2
-  exit 2
+if [ "$PROFILE_HAS_THEME" = "1" ]; then
+  # nebula 背景与 wallpaper-06 字节相同：统一由 wallpaper-06 生成，不再存第三份。
+  if [ -f "$STAGE/scripts/builtin/wallpapers/wallpaper-06.webp" ]; then
+    mkdir -p "$STAGE/scripts/builtin/nebula"
+    cp "$STAGE/scripts/builtin/wallpapers/wallpaper-06.webp" "$STAGE/scripts/builtin/nebula/background.webp"
+  fi
+  STAGED_WALLPAPER_COUNT="$(find "$STAGE/scripts/builtin/wallpapers" -type f -name '*.webp' | wc -l | tr -d '[:space:]')"
+  if [ "${STAGED_WALLPAPER_COUNT:-0}" -le 0 ] || [ ! -s "$STAGE/scripts/builtin/nebula/theme.json" ]; then
+    echo "错误：staging 内置资产不完整（wallpapers=${STAGED_WALLPAPER_COUNT:-0}，缺少 nebula/theme.json）" >&2
+    exit 2
+  fi
+else
+  # WorkBuddy profile 不预置 12 张官方壁纸（约 2.45MB 压缩体积），仅保留少量主题配置。
+  rm -rf "$STAGE/scripts/builtin/wallpapers"
+  rm -f "$STAGE/scripts/builtin/nebula/background.webp"
+  if [ ! -s "$STAGE/scripts/builtin/nebula/theme.json" ]; then
+    echo "错误：staging 内置资产不完整（缺少 nebula/theme.json）" >&2
+    exit 2
+  fi
 fi
 cp "$NATIVE_LAUNCHER" "$STAGE/keepWork.exe"
 printf '%s\n' "$PROFILE" > "$STAGE/scripts/profile-id.txt"
@@ -344,6 +371,18 @@ fi
 # 3.3) 排除开发/临时文件 + scripts\ 内旧版安装/卸载入口副本。
 rm -rf "$STAGE/scripts/win/probe" "$STAGE/scripts/win/probe/"* 2>/dev/null || true
 rm -f "$STAGE/scripts/Install-keepWork.cmd" "$STAGE/scripts/Start-keepWork.cmd" "$STAGE/scripts/Stop-keepWork.cmd" "$STAGE/scripts/Uninstall-keepWork.cmd" 2>/dev/null || true
+# 3.3b) 排除本地开发/跨平台构建脚本与已链入 exe 的原生源码（运行时不需要；详见打包检查）。
+rm -rf "$STAGE/scripts/windows-native" 2>/dev/null || true
+rm -f "$STAGE/scripts/Stop-keepWork-Force.cmd" "$STAGE/scripts/stop-keepwork-force.ps1" \
+  "$STAGE/scripts/build-linux-deb.sh" "$STAGE/scripts/build-mac-dmg.sh" "$STAGE/scripts/build-win-zip.sh" \
+  "$STAGE/scripts/build-win-release.cmd" "$STAGE/scripts/build-win-release.ps1" \
+  "$STAGE/scripts/build-win-installer.ps1" \
+  "$STAGE/scripts/build-windows-native.ps1" "$STAGE/scripts/make-setup.cmd" "$STAGE/scripts/make-icon.py" \
+  "$STAGE/scripts/install-desktop-linux.sh" "$STAGE/scripts/install-linux.sh" \
+  "$STAGE/scripts/launch-gui-linux.sh" "$STAGE/scripts/relaunch-with-cdp-linux.sh" \
+  "$STAGE/scripts/systemd-install-linux.sh" "$STAGE/scripts/uninstall-linux.sh" \
+  "$STAGE/scripts/workbuddy-ai-linux.sh" "$STAGE/scripts/install.sh" \
+  "$STAGE/scripts/relaunch-with-cdp.sh" "$STAGE/scripts/uninstall.sh" "$STAGE/scripts/apply-update.sh" 2>/dev/null || true
 find "$STAGE" -name '*.log' -delete 2>/dev/null || true
 find "$STAGE" -name '.DS_Store' -delete 2>/dev/null || true
 # 3.3a) AI 包品牌化：cmd 描述/桌面图标/安装目录名跟随工包显示为 keepWork AI。

@@ -110,8 +110,11 @@ tar -xzf "$TEMP/$WS_ARCHIVE_NAME" -C "$COMMON_SCRIPTS/node_modules/ws" --strip-c
 cp scripts/*.js "$COMMON_SCRIPTS/"
 cp scripts/*-linux.sh "$COMMON_SCRIPTS/"
 cp -R scripts/builtin "$COMMON_SCRIPTS/builtin"
-cp -R scripts/builtin-overrides "$COMMON_SCRIPTS/builtin-overrides"
-cp scripts/assets/keepwork-logo.svg scripts/assets/keepwork-app-icon-source.svg \
+if [ -f "$COMMON_SCRIPTS/builtin/wallpapers/wallpaper-06.webp" ]; then
+  mkdir -p "$COMMON_SCRIPTS/builtin/nebula"
+  cp "$COMMON_SCRIPTS/builtin/wallpapers/wallpaper-06.webp" "$COMMON_SCRIPTS/builtin/nebula/background.webp"
+fi
+cp scripts/assets/keepwork-logo.svg \
   scripts/assets/workbuddy-buddy-mark.svg "$COMMON_SCRIPTS/assets/"
 cp scripts/assets/keepwork-icon-foreground.png \
   "$COMMON/usr/share/icons/hicolor/1024x1024/apps/keepwork.png"
