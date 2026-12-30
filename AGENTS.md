@@ -18,8 +18,8 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 200 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
-   `node tools/run-tests.js`（当前 43 套回归）。
+   `node tools/verify-sources.js`（当前 206 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（当前 46 套回归）。
 
 > **特征串不等于生效**：`verify-sources` 的 `needle` 只检查字面量存在（曾把写在 `return` 之后的
 > `injectScriptCache = ...` 判成缓存已落地）。缓存、短路、提前返回逻辑要配行为测试（连续调两次断言第二次副作用为 0）。
@@ -29,7 +29,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
-npm test           # 43 套回归（秒级）
+npm test           # 46 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 pull-or-push.bat pull # 拉取 main + npm run ci + 打包 workbuddy-cn 便携包（不推送）
@@ -95,7 +95,7 @@ zip —— 改完代码重编这一份、重启即可。
 
 **本地改动做完后的收尾（照做，不要让用户去跑安装程序）：**
 
-1. `npm run ci` —— 源码不变量与 43 套回归必须全过（项数以 `node tools/verify-sources.js` 实际输出为准）
+1. `npm run ci` —— 源码不变量与 46 套回归必须全过（项数以 `node tools/verify-sources.js` 实际输出为准）
 2. 改动关键/量大时**先问用户是否升版本**；同意后 `node tools/bump-version.js x.y.z`，
    并手工补 `CHANGELOG.md` 条目（bump 只写「（待补充…）」占位符）
 3. `pwsh -File scripts/build-windows-native.ps1 -OutputPath output/keepWork.exe`
@@ -133,6 +133,7 @@ zip —— 改完代码重编这一份、重启即可。
 | 悬浮球尺寸防放大 | `scripts/inject.js`（`createFabSizeGuard` / `createFabQuietMode` / `.wbs-fab` CSS） | **原生 36×36 1:1 布局，禁止改回 `72px + scale(0.5)`**（transform 丢失/过渡中会翻倍）；关键几何全部写内联 `!important`，`fab` 的 `transform` 只允许 `none` 或纯 `translateX`（吸边），logo/button 额外禁 `scale/rotate/translate` 与 `transition/animation`；守护在 ResizeObserver/MutationObserver 绘制前回调里核对 `logo.getBoundingClientRect()`（容差 0.5px），偏离先藏再修、实测回 36×36 才显示；root 初始隐藏只在首次样式就绪后解除一次，之后只动 fab 的 `visibility` 以免误伤已开面板；2.5s 兜底只放开 root 不放水 fab 尺寸；内联样式幂等写入防自触发死循环。改完跑 `test-fab-size-guard`，现场记录见 `docs/悬浮球防放大重构-20261225.md` |
 | 右侧对话栏 | `inject.js` 的 `fallbackVisible` + `restartFallbackClock` | **没有开关**：默认先隐藏，4.5s 宽限期确认原生栏不出现才补位；原生一挂载 MutationObserver 立即收起；keepWork 栏用品牌蓝区分；改完跑 `test-native-history-nav` |
 | HTTP API | `scripts/daemon.js` 里的 `req.url` 分发 | API 契约在 `inject.js` 与 `tools/test-*.js` 里都有断言 |
+| 运行时大模块懒加载 | `scripts/inject.js`（`ensureRuntimeModule`）+ `daemon.js`（`POST /api/runtime-module`、`RUNTIME_MODULE_SPECS`）+ `scripts/i18n-en.js` + `markdown-preview.js`/`toast-runtime.js`/`automation-picker.js` + `build-mac-dmg.sh` 枚举清单 | 英文词典(91KB)/Markdown(89KB)/Toast(160KB)/拾取器(23KB) 不再随主注入串同步内嵌，默认产物由 1.95MB 降到 1.40MB。按需经带 `X-keepWork-Token` 的 `POST /api/runtime-module`（不在 PUBLIC_API_PATHS）：CDP/CodeBuddy 用 `Runtime.evaluate` 推送，独立控制台返回源码由前端 Blob `<script>` 加载（不用 eval）；失败降级为 markdown 纯文本、toast 同步轻量 DOM 提示、i18n 原文；`KEEPWORK_INLINE_RUNTIME_ASSETS=1` 可一键回退全内联。新增被 `readFileSync(path.join(__dirname,...))` 读取的模块要加进 mac 枚举清单；改完跑 `test-inject-script-cache` / `test-runtime-module-lazy`；打包见 `test-packaging-assets`，日志尾读/微批与整体落地见 `docs/冗余与性能优化落地-20261230.md` |
 | Command Code 本地代理 | `scripts/commandcode-proxy.js` + `daemon.js`（`/api/commandcode-proxy`、`/api/commandcode-proxy-set`）+ `inject.js`（`#wbs-cc-proxy-switch`） | **默认启用**，绑定 `127.0.0.1:8787`（配置在 `DATA_DIR/commandcode-proxy.json`），转发到 `https://api.commandcode.ai/provider`，注入 `CommandCode-Session-Id`（首条 user 消息哈希）、UA 设 `curl/8.10.1`，SSE 流式透传；纯 Node 无 Python 依赖，`EADDRINUSE` 时探测 `/health` 区分旧 Python 代理；改完跑 `test-commandcode-proxy` |
 | 会话内容同步 | `session-sync.js` + `session-sync-cache.js` | 指纹比较的语义见 `test-artifact-index-semantics` |
 | 分组 | `session-space-sync.js` | 三向合并，缺 base 时的规则要守住 |
