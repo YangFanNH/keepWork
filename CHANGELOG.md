@@ -7,6 +7,16 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.9.1] - 2026-12-30
+
+### 变更
+
+- **关闭 keepWork 窗口只收进托盘，托盘退出才彻底退出**
+  - 独立控制台窗口关闭/刷新不再触发退出：`daemon.js` 移除 1.5s 宽限计时与 `--tray-quit` 回退链（`scheduleConsoleCloseQuit` / `requestKeepWorkQuitFromConsole` / `spawnDaemonStopLifecycleFallback`）
+  - `/console-presence` WS 心跳只记录控制台窗口在线数，用于托盘「打开面板」与重复双击时聚焦旧窗口；关窗后在线数归零，点托盘图标可重新打开控制台窗口，watchdog/daemon/托盘继续常驻
+  - 彻底退出仍只由托盘右键「关闭 keepWork」完成；`keepWork.exe --tray-quit` 保留为命令行显式退出入口
+  - 同步更新 `test-tray` / `test-standalone-console` / `verify-sources` 断言与 `AGENTS.md`、`docs/托盘支持-20261230.md`
+
 ## [2.9.0] - 2026-12-30
 
 ### 新增

@@ -235,11 +235,13 @@ console.log('场景 5：源码接线检查');
     !daemon.includes('normalizeStashNotes') &&
     daemon.includes("p === '/api/quick-phrase-add'") &&
     daemon.includes("p === '/api/session-module'"));
-  check('独立控制台窗口关闭 = 彻底退出 keepWork（presence WS + --tray-quit）；面板头部不提供关闭按钮',
+  check('关闭独立控制台窗口只收起界面、不退出 keepWork（后台继续由托盘常驻）；面板头部不提供关闭按钮',
     daemon.includes("pathname === '/console-presence'") &&
-    !daemon.includes("p === '/api/console/quit'") &&
-    daemon.includes('function requestKeepWorkQuitFromConsole(') &&
-    daemon.includes("'--tray-quit'") &&
+    daemon.includes('const consolePresenceState = { sockets: new Set() };') &&
+    !daemon.includes('p === \'/api/console/quit\'') &&
+    !daemon.includes('function requestKeepWorkQuitFromConsole(') &&
+    !daemon.includes('function scheduleConsoleCloseQuit(') &&
+    !daemon.includes("'--tray-quit'") &&
     !inject.includes('wbs-standalone-quit-btn') &&
     !inject.includes("api('/api/console/quit'") &&
     inject.includes("'/console-presence?token='"));

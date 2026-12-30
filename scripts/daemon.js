@@ -580,8 +580,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.3.0：仓库整备 —— 可公开托管、版本号单一真源（tools/bump-version.js）、诊断工具去掉本机路径硬编码；运行行为与 1.2.23 一致。
 // 1.3.1：删除全部遥测与站外链接（Sentry / 匿名统计 / 任务收藏 / 公开任务发现 / 上游更新检查）。
 // 1.3.2：删除五连击隐藏工具（元素拾取、会话监听日志）及其手势入口。
-const DAEMON_VERSION = '2.9.0';
-const DAEMON_BUILD_ID = 'release-2.9.0-public-repo';
+const DAEMON_VERSION = '2.9.1';
+const DAEMON_BUILD_ID = 'release-2.9.1-public-repo';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -694,85 +694,13 @@ function consoleUrl() {
   return `http://${HOST}:${ACTUAL_PORT}/`;
 }
 
-// ===== 独立控制台窗口存在性 & 关闭即彻底退出 keepWork =====
-// 独立控制台页面（WBS_STANDALONE）通过 WebSocket /console-presence 保持连接；
-// 最后一个窗口关闭后，通知托盘执行
-// 与托盘菜单「关闭 keepWork」相同的彻底退出（watchdog + daemon + 托盘 + 启动器）。
-// 刷新/重连有 1.5s 宽限窗口，新连接到达会取消退出计时，避免 F5 误退出。
-const CONSOLE_CLOSE_QUIT_GRACE_MS = 1500;
-const consolePresenceState = { sockets: new Set(), closeTimer: null, stopping: false };
-
-function scheduleConsoleCloseQuit(reason) {
-  if (consolePresenceState.stopping || consolePresenceState.closeTimer) return;
-  consolePresenceState.closeTimer = setTimeout(() => {
-    consolePresenceState.closeTimer = null;
-    if (consolePresenceState.sockets.size > 0 || consolePresenceState.stopping) return;
-    requestKeepWorkQuitFromConsole(reason);
-  }, CONSOLE_CLOSE_QUIT_GRACE_MS);
-  if (consolePresenceState.closeTimer.unref) consolePresenceState.closeTimer.unref();
-}
-
-function spawnDaemonStopLifecycleFallback(reason) {
-  const nativeExe = path.join(KEEPWORK_DIR_WIN, 'keepWork.exe');
-  if (!fs.existsSync(nativeExe)) {
-    log('[console] 找不到 keepWork.exe，无法执行 stop-lifecycle 回退 (' + reason + ')');
-    return false;
-  }
-  try {
-    const child = spawn(nativeExe, [
-      '--stop-lifecycle', '--profile', PROFILE.id, '--app-dir', KEEPWORK_DIR_WIN,
-      '--caller-pid', String(process.pid),
-    ], {
-      cwd: KEEPWORK_DIR_WIN,
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      env: process.env,
-    });
-    child.once('error', (error) => log('[console] stop-lifecycle 启动失败: ' + (error && error.message || error)));
-    child.unref();
-    return true;
-  } catch (error) {
-    log('[console] stop-lifecycle 调用异常: ' + (error && error.message || error));
-    return false;
-  }
-}
-
-function requestKeepWorkQuitFromConsole(reason) {
-  if (consolePresenceState.stopping) return;
-  consolePresenceState.stopping = true;
-  log('[console] 独立控制台关闭，彻底退出 keepWork (' + reason + ')');
-  if (process.platform !== 'win32') {
-    // 非 Windows 无原生托盘可通知：仅结束当前 daemon 进程。
-    setTimeout(() => process.exit(0), 100);
-    return;
-  }
-  const nativeExe = path.join(KEEPWORK_DIR_WIN, 'keepWork.exe');
-  if (fs.existsSync(nativeExe)) {
-    try {
-      const result = spawnSync(nativeExe, ['--tray-quit', '--profile', PROFILE.id, '--app-dir', KEEPWORK_DIR_WIN], {
-        cwd: KEEPWORK_DIR_WIN,
-        windowsHide: true,
-        timeout: 5000,
-        env: process.env,
-      });
-      if (result && result.status === 0) {
-        // 正常情况托盘会立即走 --stop-lifecycle 并退出；若托盘未在 2.5s 内响应
-        // （例如升级前启动的旧托盘不识别 --tray-quit），回退到直接停止生命周期。
-        const fallbackTimer = setTimeout(() => {
-          log('[console] 托盘未在 2.5s 内退出，回退 --stop-lifecycle');
-          spawnDaemonStopLifecycleFallback('tray-timeout');
-        }, 2500);
-        if (fallbackTimer.unref) fallbackTimer.unref();
-        return;
-      }
-      log('[console] --tray-quit 未命中托盘: status=' + (result && result.status));
-    } catch (error) {
-      log('[console] --tray-quit 调用失败: ' + (error && error.message || error));
-    }
-  }
-  spawnDaemonStopLifecycleFallback('tray-unavailable');
-}
+// ===== 独立控制台窗口存在性心跳 =====
+// 独立控制台页面（WBS_STANDALONE）通过 WebSocket /console-presence 保持连接。
+// daemon 只用在线连接数判断控制台窗口是否开着：托盘「打开面板」或再次双击 keepWork.exe 时
+// 据此聚焦旧窗口（standalone-focus），无在线窗口时才新开，避免重复开窗。
+// 关闭控制台窗口只是把界面收进托盘：watchdog/daemon/托盘继续常驻，不再触发任何退出；
+// 彻底退出只由托盘右键「关闭 keepWork」完成（--stop-lifecycle 结束整条生命周期 + 关窗口 + 去图标）。
+const consolePresenceState = { sockets: new Set() };
 
 // 读取已安装的 WorkBuddy 版本（带 30s 缓存，仅 workbuddy profile 检测）。
 function detectInstalledHostVersion() {
@@ -13160,7 +13088,7 @@ function handleApi(req, res) {
         }
       }
       // 独立控制台已打开（presence WS 在线）时不再新开窗口，只聚焦已有窗口，
-      // 避免托盘重复点击「打开面板」打开多个控制台窗口。
+      // 避免托盘重复点击「打开面板」打开多个控制台窗口；关窗后无在线连接时再新开一个。
       if (consolePresenceState.sockets.size > 0) {
         const focused = await focusStandaloneConsoleWindowNow().catch(() => ({ focused: false }));
         if (focused && focused.focused) {
@@ -16326,8 +16254,9 @@ function startServer() {
       let reqUrl = null;
       let pathname = '';
       try { reqUrl = new URL(req.url, 'http://x'); pathname = reqUrl.pathname; } catch (_) { socket.destroy(); return; }
-      // 独立控制台窗口在线心跳：页面关闭/刷新断开 WS；最后一个连接断开 1.5s 内没有
-      // 新连接即彻底退出 keepWork。要求 token + 本机同源控制台来源，防止外部网页探测。
+      // 独立控制台窗口在线心跳：只记录在线连接数（供托盘「打开面板」聚焦已有窗口，避免重复开窗）。
+      // 窗口关闭/刷新断开后仅移出集合，不触发退出：关窗后 keepWork 仍由托盘图标常驻。
+      // 要求 token + 本机同源控制台来源，防止外部网页探测。
       if (pathname === '/console-presence') {
         const supplied = String((reqUrl && reqUrl.searchParams.get('token')) || '');
         const expectedToken = Buffer.from(API_TOKEN, 'utf8');
@@ -16339,19 +16268,12 @@ function startServer() {
           return;
         }
         wss.handleUpgrade(req, socket, head, (presence) => {
-          if (consolePresenceState.closeTimer) {
-            clearTimeout(consolePresenceState.closeTimer);
-            consolePresenceState.closeTimer = null;
-          }
           consolePresenceState.sockets.add(presence);
           let dropped = false;
           const dropPresence = () => {
             if (dropped) return;
             dropped = true;
             consolePresenceState.sockets.delete(presence);
-            if (consolePresenceState.sockets.size === 0 && !consolePresenceState.stopping) {
-              scheduleConsoleCloseQuit('presence-closed');
-            }
           };
           presence.on('close', dropPresence);
           presence.on('error', dropPresence);

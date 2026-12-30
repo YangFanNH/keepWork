@@ -763,8 +763,9 @@ func trayWindowProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			t.refreshTooltip()
 			return 0
 		case trayMsgExternalQuit:
-			// daemon 收到控制台窗口关闭/面板「关闭」按钮后通过 --tray-quit 发来，
-			// 走与托盘菜单「关闭 keepWork」完全相同的彻底退出流程（含 watchdog/daemon）。
+			// 命令行显式触发（keepWork.exe --tray-quit）时走与托盘菜单「关闭 keepWork」
+			// 完全相同的彻底退出流程（含 watchdog/daemon）。关闭控制台窗口不会再调用它：
+			// 关窗只是把界面收进托盘，后台继续常驻。
 			t.quit()
 			return 0
 		case trayMsgDaemonLost, trayMsgQuit:
@@ -784,7 +785,8 @@ func trayWindowProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 
 // requestTrayQuit 实现 keepWork.exe --tray-quit：找到当前 profile 的托盘隐藏窗口并
 // 投递外部退出消息（由托盘自己执行 --stop-lifecycle 并清理图标/PID 文件，避免硬杀
-// 留下托盘残影）。没有运行中的托盘时返回非零，供 daemon 回退到 --stop-lifecycle。
+// 留下托盘残影）。这是命令行显式退出入口，关闭控制台窗口不再调用它；没有运行中的
+// 托盘时返回非零。
 func requestTrayQuit(appDir, profile string) int {
 	title := productName(profile)
 	hwnd, _, _ := trayProcFindWindowW.Call(

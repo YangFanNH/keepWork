@@ -4423,8 +4423,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             .finally(function () { saLaunchBtn.disabled = false; });
         });
       }
-      // 独立控制台窗口关闭 = 彻底关闭 keepWork：保持一条 WebSocket 在线心跳；
-      // 最后一个窗口关闭断开后由 daemon 通知托盘走彻底退出流程；刷新会在 1.5s 宽限内重连取消。
+      // 独立控制台窗口在线心跳：仅用于托盘「打开面板」/ 重复双击 keepWork.exe 时
+      // 判断窗口已打开（聚焦旧窗口而非重复开窗）。关闭窗口只把界面收进托盘，
+      // 后台 daemon/watchdog/托盘继续运行；彻底退出只由托盘右键「关闭 keepWork」触发。
       (function connectConsolePresence() {
         if (typeof WebSocket !== 'function' || !WBS_API_TOKEN) return;
         var presenceDisposed = false;

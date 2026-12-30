@@ -165,17 +165,18 @@ console.log('场景 3：源码接线检查');
   check('tray.go 菜单动作走本地 API 与 --stop-lifecycle', trayGo.includes('/api/console/open') && trayGo.includes('/api/client/activate') && trayGo.includes('--stop-lifecycle'));
   check('tray.go 请求携带 X-KeepWork-Token', trayGo.includes('X-KeepWork-Token'));
   check('tray.go 单实例互斥量按 profile', trayGo.includes('acquireMutex("tray-" + profile)'));
-  check('托盘菜单提供「关闭 keepWork」且通过 --tray-quit 可从 daemon 触发彻底退出',
+  check('托盘菜单提供「关闭 keepWork」；--tray-quit 保留为命令行显式退出入口',
     trayGo.includes('trayMsgExternalQuit') &&
     trayGo.includes('requestTrayQuit') &&
     trayGo.includes('"关闭 "+t.brand') &&
     mainGo.includes('if hasArgument("--tray-quit")') &&
     mainGo.includes('return true, requestTrayQuit(appDir, profile)'));
-  check('独立控制台窗口关闭 = 彻底退出 keepWork（presence + --tray-quit）；面板不再放「关闭 keepWork」按钮',
+  check('关闭独立控制台窗口只收起界面、不退出 keepWork（后台由托盘常驻）；面板不再放「关闭 keepWork」按钮',
     daemon.includes("pathname === '/console-presence'") &&
-    !daemon.includes("p === '/api/console/quit'") &&
-    daemon.includes('requestKeepWorkQuitFromConsole') &&
-    daemon.includes('--tray-quit') &&
+    daemon.includes('const consolePresenceState = { sockets: new Set() };') &&
+    !daemon.includes('p === \'/api/console/quit\'') &&
+    !daemon.includes('requestKeepWorkQuitFromConsole') &&
+    !daemon.includes('--tray-quit') &&
     !inject.includes('wbs-standalone-quit-btn') &&
     !inject.includes("api('/api/console/quit'") &&
     inject.includes('/console-presence?token='));
