@@ -227,6 +227,14 @@ console.log('场景 5：源码接线检查');
     !daemon.includes('normalizeStashNotes') &&
     daemon.includes("p === '/api/quick-phrase-add'") &&
     daemon.includes("p === '/api/session-module'"));
+  check('独立控制台窗口关闭/关闭按钮 = 彻底退出 keepWork（presence WS + /api/console/quit + --tray-quit）',
+    daemon.includes("pathname === '/console-presence'") &&
+    daemon.includes("p === '/api/console/quit'") &&
+    daemon.includes('function requestKeepWorkQuitFromConsole(') &&
+    daemon.includes("'--tray-quit'") &&
+    inject.includes('id="wbs-standalone-quit-btn"') &&
+    inject.includes("'/console-presence?token='") &&
+    inject.includes("api('/api/console/quit'"));
 }
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项`);

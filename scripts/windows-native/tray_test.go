@@ -124,6 +124,9 @@ func TestTraySourceWiring(t *testing.T) {
 		"--stop-lifecycle",
 		"X-KeepWork-Token",
 		"acquireMutex(\"tray-\" + profile)",
+		"trayMsgExternalQuit",
+		"requestTrayQuit",
+		"关闭 \"+t.brand",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("tray.go missing %q", needle)
@@ -136,5 +139,8 @@ func TestTraySourceWiring(t *testing.T) {
 	mainText := string(mainSrc)
 	if !strings.Contains(mainText, "if hasArgument(\"--tray\")") || !strings.Contains(mainText, "return true, runTray(appDir, profile)") {
 		t.Fatal("main.go helperMain must dispatch --tray to runTray")
+	}
+	if !strings.Contains(mainText, "if hasArgument(\"--tray-quit\")") || !strings.Contains(mainText, "return true, requestTrayQuit(appDir, profile)") {
+		t.Fatal("main.go helperMain must dispatch --tray-quit to requestTrayQuit")
 	}
 }

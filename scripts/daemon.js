@@ -699,6 +699,86 @@ function consoleUrl() {
   return `http://${HOST}:${ACTUAL_PORT}/`;
 }
 
+// ===== 独立控制台窗口存在性 & 关闭即彻底退出 keepWork =====
+// 独立控制台页面（WBS_STANDALONE）通过 WebSocket /console-presence 保持连接；
+// 最后一个窗口关闭（或点击面板「关闭」按钮 /api/console/quit）后，通知托盘执行
+// 与托盘菜单「关闭 keepWork」相同的彻底退出（watchdog + daemon + 托盘 + 启动器）。
+// 刷新/重连有 1.5s 宽限窗口，新连接到达会取消退出计时，避免 F5 误退出。
+const CONSOLE_CLOSE_QUIT_GRACE_MS = 1500;
+const consolePresenceState = { sockets: new Set(), closeTimer: null, stopping: false };
+
+function scheduleConsoleCloseQuit(reason) {
+  if (consolePresenceState.stopping || consolePresenceState.closeTimer) return;
+  consolePresenceState.closeTimer = setTimeout(() => {
+    consolePresenceState.closeTimer = null;
+    if (consolePresenceState.sockets.size > 0 || consolePresenceState.stopping) return;
+    requestKeepWorkQuitFromConsole(reason);
+  }, CONSOLE_CLOSE_QUIT_GRACE_MS);
+  if (consolePresenceState.closeTimer.unref) consolePresenceState.closeTimer.unref();
+}
+
+function spawnDaemonStopLifecycleFallback(reason) {
+  const nativeExe = path.join(KEEPWORK_DIR_WIN, 'keepWork.exe');
+  if (!fs.existsSync(nativeExe)) {
+    log('[console] 找不到 keepWork.exe，无法执行 stop-lifecycle 回退 (' + reason + ')');
+    return false;
+  }
+  try {
+    const child = spawn(nativeExe, [
+      '--stop-lifecycle', '--profile', PROFILE.id, '--app-dir', KEEPWORK_DIR_WIN,
+      '--caller-pid', String(process.pid),
+    ], {
+      cwd: KEEPWORK_DIR_WIN,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: process.env,
+    });
+    child.once('error', (error) => log('[console] stop-lifecycle 启动失败: ' + (error && error.message || error)));
+    child.unref();
+    return true;
+  } catch (error) {
+    log('[console] stop-lifecycle 调用异常: ' + (error && error.message || error));
+    return false;
+  }
+}
+
+function requestKeepWorkQuitFromConsole(reason) {
+  if (consolePresenceState.stopping) return;
+  consolePresenceState.stopping = true;
+  log('[console] 独立控制台关闭，彻底退出 keepWork (' + reason + ')');
+  if (process.platform !== 'win32') {
+    // 非 Windows 无原生托盘可通知：仅结束当前 daemon 进程。
+    setTimeout(() => process.exit(0), 100);
+    return;
+  }
+  const nativeExe = path.join(KEEPWORK_DIR_WIN, 'keepWork.exe');
+  if (fs.existsSync(nativeExe)) {
+    try {
+      const result = spawnSync(nativeExe, ['--tray-quit', '--profile', PROFILE.id, '--app-dir', KEEPWORK_DIR_WIN], {
+        cwd: KEEPWORK_DIR_WIN,
+        windowsHide: true,
+        timeout: 5000,
+        env: process.env,
+      });
+      if (result && result.status === 0) {
+        // 正常情况托盘会立即走 --stop-lifecycle 并退出；若托盘未在 2.5s 内响应
+        // （例如升级前启动的旧托盘不识别 --tray-quit），回退到直接停止生命周期。
+        const fallbackTimer = setTimeout(() => {
+          log('[console] 托盘未在 2.5s 内退出，回退 --stop-lifecycle');
+          spawnDaemonStopLifecycleFallback('tray-timeout');
+        }, 2500);
+        if (fallbackTimer.unref) fallbackTimer.unref();
+        return;
+      }
+      log('[console] --tray-quit 未命中托盘: status=' + (result && result.status));
+    } catch (error) {
+      log('[console] --tray-quit 调用失败: ' + (error && error.message || error));
+    }
+  }
+  spawnDaemonStopLifecycleFallback('tray-unavailable');
+}
+
 // 读取已安装的 WorkBuddy 版本（带 30s 缓存，仅 workbuddy profile 检测）。
 function detectInstalledHostVersion() {
   if (PROFILE.kind !== 'workbuddy') return '';
@@ -13134,6 +13214,12 @@ function handleApi(req, res) {
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
   }
 
+  // 独立控制台面板「关闭」按钮：彻底退出 keepWork（与托盘菜单「关闭 keepWork」一致）。
+  if (req.method === 'POST' && p === '/api/console/quit') {
+    setTimeout(() => requestKeepWorkQuitFromConsole('quit-button'), 80);
+    return json(res, 200, { ok: true, quitting: true });
+  }
+
   // 独立控制台「打开 WorkBuddy」按钮专用：仅在未运行时启动宿主（受 API_TOKEN 鉴权保护）。
   if (req.method === 'POST' && p === '/api/client/launch') {
     const clientRunning = safeClientRunning();
@@ -16237,8 +16323,41 @@ function startServer() {
     const { WebSocketServer } = wsLib;
     const wss = new WebSocketServer({ noServer: true });
     server.on('upgrade', (req, socket, head) => {
+      let reqUrl = null;
       let pathname = '';
-      try { pathname = new URL(req.url, 'http://x').pathname; } catch (_) { socket.destroy(); return; }
+      try { reqUrl = new URL(req.url, 'http://x'); pathname = reqUrl.pathname; } catch (_) { socket.destroy(); return; }
+      // 独立控制台窗口在线心跳：页面关闭/刷新断开 WS；最后一个连接断开 1.5s 内没有
+      // 新连接即彻底退出 keepWork。要求 token + 本机同源控制台来源，防止外部网页探测。
+      if (pathname === '/console-presence') {
+        const supplied = String((reqUrl && reqUrl.searchParams.get('token')) || '');
+        const expectedToken = Buffer.from(API_TOKEN, 'utf8');
+        const actualToken = Buffer.from(supplied, 'utf8');
+        const tokenOk = expectedToken.length > 0 && actualToken.length === expectedToken.length &&
+          crypto.timingSafeEqual(actualToken, expectedToken);
+        if (!tokenOk || !standaloneConsole.isAllowedConsoleRequest(req, ACTUAL_PORT)) {
+          socket.destroy();
+          return;
+        }
+        wss.handleUpgrade(req, socket, head, (presence) => {
+          if (consolePresenceState.closeTimer) {
+            clearTimeout(consolePresenceState.closeTimer);
+            consolePresenceState.closeTimer = null;
+          }
+          consolePresenceState.sockets.add(presence);
+          let dropped = false;
+          const dropPresence = () => {
+            if (dropped) return;
+            dropped = true;
+            consolePresenceState.sockets.delete(presence);
+            if (consolePresenceState.sockets.size === 0 && !consolePresenceState.stopping) {
+              scheduleConsoleCloseQuit('presence-closed');
+            }
+          };
+          presence.on('close', dropPresence);
+          presence.on('error', dropPresence);
+        });
+        return;
+      }
       const m = /^\/devtools-proxy\/([A-Za-z0-9]+)$/.exec(pathname);
       if (!m) { socket.destroy(); return; }
       // 与 /api/devtools-url 使用同一套回退顺序：CDP 尚未完成内存连接时，

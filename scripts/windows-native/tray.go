@@ -43,10 +43,11 @@ const (
 	trayWMRButtonUp = 0x0205
 	trayWMApp       = 0x8000
 
-	trayMsgCallback   = trayWMApp + 1
-	trayMsgStatusOK   = trayWMApp + 2
-	trayMsgDaemonLost = trayWMApp + 3
-	trayMsgQuit       = trayWMApp + 4
+	trayMsgCallback     = trayWMApp + 1
+	trayMsgStatusOK     = trayWMApp + 2
+	trayMsgDaemonLost   = trayWMApp + 3
+	trayMsgQuit         = trayWMApp + 4
+	trayMsgExternalQuit = trayWMApp + 5
 
 	trayNIMAdd    = 0x00000000
 	trayNIMModify = 0x00000001
@@ -106,6 +107,7 @@ var (
 	trayProcLoadIconW              = trayUser32.NewProc("LoadIconW")
 	trayProcRegisterWindowMessageW = trayUser32.NewProc("RegisterWindowMessageW")
 	trayProcGetSystemMetrics       = trayUser32.NewProc("GetSystemMetrics")
+	trayProcFindWindowW            = trayUser32.NewProc("FindWindowW")
 	trayProcShellNotifyIconW       = syscall.NewLazyDLL("shell32.dll").NewProc("Shell_NotifyIconW")
 	trayProcGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
 )
@@ -476,8 +478,9 @@ func loadTrayIcon(appDir string) syscall.Handle {
 }
 
 func (t *trayState) showMenu(hwnd uintptr) {
-	menu, _, _ := trayProcCreatePopupMenu.Call()
+	menu, _, createErr := trayProcCreatePopupMenu.Call()
 	if menu == 0 {
+		t.log("create popup menu failed:", createErr)
 		return
 	}
 	defer trayProcDestroyMenu.Call(menu)
@@ -486,20 +489,29 @@ func (t *trayState) showMenu(hwnd uintptr) {
 	appendMenu(menu, trayMFSeparator, 0, "")
 	appendMenu(menu, trayMFString, trayCmdDataDir, "打开数据目录")
 	appendMenu(menu, trayMFSeparator, 0, "")
-	appendMenu(menu, trayMFString, trayCmdQuit, "退出 "+t.brand)
+	appendMenu(menu, trayMFString, trayCmdQuit, "关闭 "+t.brand)
 	trayProcSetMenuDefaultItem.Call(menu, trayCmdOpen, 0)
 
 	var pt trayPoint
-	trayProcGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	curOK, _, curErr := trayProcGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	if curOK == 0 {
+		t.log("get cursor pos failed:", curErr)
+		pt.X, pt.Y = 0, 0
+	}
 	// 前景窗口 + 菜单后补 WM_NULL，是 TrackPopupMenu 关闭后菜单不消失的官方规避法。
-	trayProcSetForegroundWindow.Call(hwnd)
-	cmd, _, _ := trayProcTrackPopupMenuEx.Call(menu,
+	fgOK, _, fgErr := trayProcSetForegroundWindow.Call(hwnd)
+	if fgOK == 0 {
+		t.log("set foreground window failed:", fgErr)
+	}
+	cmd, _, trackErr := trayProcTrackPopupMenuEx.Call(menu,
 		uintptr(trayTPMReturnCmd|trayTPMRightButton),
 		uintptr(int64(pt.X)), uintptr(int64(pt.Y)), hwnd, 0)
 	trayProcPostMessageW.Call(hwnd, trayWMNull, 0, 0)
-	if cmd != 0 {
-		t.handleCommand(int(cmd))
+	if cmd == 0 {
+		t.log("menu dismissed without command: cursor=", pt.X, ",", pt.Y, "err=", trackErr)
+		return
 	}
+	t.handleCommand(int(cmd))
 }
 
 func appendMenu(menu, flags, id uintptr, label string) {
@@ -707,6 +719,11 @@ func trayWindowProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		case trayMsgStatusOK:
 			t.refreshTooltip()
 			return 0
+		case trayMsgExternalQuit:
+			// daemon 收到控制台窗口关闭/面板「关闭」按钮后通过 --tray-quit 发来，
+			// 走与托盘菜单「关闭 keepWork」完全相同的彻底退出流程（含 watchdog/daemon）。
+			t.quit()
+			return 0
 		case trayMsgDaemonLost, trayMsgQuit:
 			trayProcDestroyWindow.Call(hwnd)
 			return 0
@@ -720,6 +737,25 @@ func trayWindowProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	}
 	ret, _, _ := trayProcDefWindowProcW.Call(hwnd, msg, wparam, lparam)
 	return ret
+}
+
+// requestTrayQuit 实现 keepWork.exe --tray-quit：找到当前 profile 的托盘隐藏窗口并
+// 投递外部退出消息（由托盘自己执行 --stop-lifecycle 并清理图标/PID 文件，避免硬杀
+// 留下托盘残影）。没有运行中的托盘时返回非零，供 daemon 回退到 --stop-lifecycle。
+func requestTrayQuit(appDir, profile string) int {
+	title := productName(profile)
+	hwnd, _, _ := trayProcFindWindowW.Call(
+		uintptr(unsafe.Pointer(utf16Ptr("keepWorkTrayWindow"))),
+		uintptr(unsafe.Pointer(utf16Ptr(title))),
+	)
+	if hwnd == 0 {
+		return exitFailure
+	}
+	ok, _, _ := trayProcPostMessageW.Call(hwnd, trayMsgExternalQuit, 0, 0)
+	if ok == 0 {
+		return exitFailure
+	}
+	return 0
 }
 
 func runTray(appDir, profile string) int {

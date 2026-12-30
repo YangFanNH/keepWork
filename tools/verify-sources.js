@@ -1567,6 +1567,22 @@ const RULES = [
     title: '强制停止脚本按精确入口脚本路径结束 keepWork 进程',
     why: '按镜像名结束 node.exe 会误杀其他 Node 服务或宿主相关进程；只能结束本安装目录精确路径的 keepWork.exe / win-launcher.js / watchdog.js / daemon.js',
   },
+  {
+    id: 'native-tray-quit-helper',
+    file: 'windows-native/main.go',
+    needle: 'hasArgument("--tray-quit")',
+    min: 1,
+    title: '原生 helper 支持 --tray-quit：通知托盘走彻底退出流程',
+    why: '独立控制台窗口关闭时由 daemon 触发；没有该入口则关闭面板只关窗口，daemon/watchdog 仍在后台运行',
+  },
+  {
+    id: 'daemon-console-quit-on-close',
+    file: 'daemon.js',
+    needle: "pathname === '/console-presence'",
+    min: 1,
+    title: '独立控制台关闭（WS 断开或关闭按钮）彻底退出 keepWork',
+    why: '用户要求关闭弹窗即彻底关闭 keepWork；用 token+同源校验的 WebSocket 在线心跳 + 1.5s 宽限避免刷新误退出',
+  },
 ];
 
 function readSource(file) {

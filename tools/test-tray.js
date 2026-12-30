@@ -140,6 +140,7 @@ console.log('场景 3：源码接线检查');
   const daemon = read('scripts/daemon.js');
   const mainGo = read('scripts/windows-native/main.go');
   const trayGo = read('scripts/windows-native/tray.go');
+  const inject = read('scripts/inject.js');
   const macList = read('scripts/build-mac-dmg.sh');
 
   check('daemon 引入 tray-manager 并创建管理者', daemon.includes("require('./tray-manager.js')") && daemon.includes('trayManager.createTrayManager('));
@@ -155,6 +156,20 @@ console.log('场景 3：源码接线检查');
   check('tray.go 菜单动作走本地 API 与 --stop-lifecycle', trayGo.includes('/api/console/open') && trayGo.includes('/api/client/activate') && trayGo.includes('--stop-lifecycle'));
   check('tray.go 请求携带 X-KeepWork-Token', trayGo.includes('X-KeepWork-Token'));
   check('tray.go 单实例互斥量按 profile', trayGo.includes('acquireMutex("tray-" + profile)'));
+  check('托盘菜单提供「关闭 keepWork」且通过 --tray-quit 可从 daemon 触发彻底退出',
+    trayGo.includes('trayMsgExternalQuit') &&
+    trayGo.includes('requestTrayQuit') &&
+    trayGo.includes('"关闭 "+t.brand') &&
+    mainGo.includes('if hasArgument("--tray-quit")') &&
+    mainGo.includes('return true, requestTrayQuit(appDir, profile)'));
+  check('独立控制台窗口关闭/点关闭按钮 = 彻底退出 keepWork（presence + /api/console/quit）',
+    daemon.includes("pathname === '/console-presence'") &&
+    daemon.includes("p === '/api/console/quit'") &&
+    daemon.includes('requestKeepWorkQuitFromConsole') &&
+    daemon.includes('--tray-quit') &&
+    inject.includes('id="wbs-standalone-quit-btn"') &&
+    inject.includes('/console-presence?token=') &&
+    inject.includes("api('/api/console/quit'"));
   check('macOS 打包清单包含 tray-manager.js', macList.includes('tray-manager.js'));
 }
 

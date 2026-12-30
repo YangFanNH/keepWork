@@ -2055,6 +2055,10 @@ func runNodeLauncher(appDir, profile string) int {
 }
 
 func helperMain(appDir, profile string) (bool, int) {
+	if hasArgument("--tray-quit") {
+		// daemon 在独立控制台窗口关闭时调用：通知托盘走彻底退出流程。
+		return true, requestTrayQuit(appDir, profile)
+	}
 	if hasArgument("--tray") {
 		// 常驻系统托盘子进程：由 daemon 在后台服务就绪后拉起并巡检，
 		// 不进入正常启动链，也不占用启动锁/提权分支（tray.go）。
