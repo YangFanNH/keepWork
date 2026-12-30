@@ -186,6 +186,7 @@ const {
 const { fetchGrowthTodayActive, activateGrowthAccount, fetchGrowthStreak, claimGrowthStreakReward, createGrowthStreakCache } = require('./growth-active.js');
 const streakSend = require('./streak-send.js');
 const standaloneConsole = require('./standalone-console.js');
+const trayManager = require('./tray-manager.js');
 const {
   createDailyProgressCache,
   fetchDailyProgress,
@@ -13184,6 +13185,36 @@ function handleApi(req, res) {
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
   }
 
+  // 托盘「打开面板」专用：宿主面板（CDP 已注入）优先，等价于点悬浮球展开；
+  // 宿主未连接 / 面板未注入（独立控制台模式）时改为打开独立控制台窗口。
+  if (req.method === 'POST' && p === '/api/console/open') {
+    return (async () => {
+      if (cdp.connected) {
+        const dispatched = await automationPanelSetOpen(true);
+        if (dispatched) {
+          // 等一帧让注入侧 setOpen 完成，再确认面板真的可见；未注入时 dispatch 是空操作。
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          if (await automationPanelIsOpen()) {
+            // 置前宿主窗口用 PowerShell 枚举窗口，耗时较长，不阻塞本次响应。
+            focusWorkBuddyWindowNow().catch(() => {});
+            return json(res, 200, { ok: true, method: 'host-panel', focused: true });
+          }
+        }
+      }
+      const opened = standaloneConsole.openStandaloneConsole({
+        url: consoleUrl(),
+        dataDir: DATA_DIR,
+        platform: process.platform,
+        log,
+      });
+      return json(res, 200, {
+        ok: true,
+        method: (opened && opened.method) || 'standalone',
+        browser: (opened && opened.browser) || null,
+      });
+    })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
+  }
+
   // 独立控制台「打开 WorkBuddy」按钮专用：仅在未运行时启动宿主（受 API_TOKEN 鉴权保护）。
   if (req.method === 'POST' && p === '/api/client/launch') {
     const clientRunning = safeClientRunning();
@@ -16581,6 +16612,19 @@ if (PROFILE.capabilities.builtinAutomations === false) {
   }
 }
 startServer();
+// Windows 系统托盘：原生子进程 keepWork.exe --tray 由 daemon 拉起并每 15s 巡检；
+// 托盘自身每 5s 轮询 /api/status，daemon 消失约 15s 后自动退出（随宿主/服务一起回收）。
+const trayControl = trayManager.createTrayManager({
+  appDir: KEEPWORK_DIR_WIN,
+  dataDir: DATA_DIR,
+  profileId: PROFILE.id,
+  uiPort: () => ACTUAL_PORT,
+  platform: process.platform,
+  log: (...args) => log('[tray]', ...args),
+});
+trayControl.ensure();
+const trayEnsureTimer = setInterval(() => trayControl.ensure(), 15000);
+trayEnsureTimer.unref && trayEnsureTimer.unref();
 // 启动内置 Command Code 转发代理（默认启用；配置 enabled=false 时 applyConfig 不启动，此处检查 config().enabled）
 if (commandCodeProxy.config().enabled) {
   commandCodeProxy.start().catch((e) => log('[commandcode-proxy] 启动异常: ' + (e && e.message || e)));

@@ -18,8 +18,8 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 186 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
-   `node tools/run-tests.js`（当前 42 套回归）。
+   `node tools/verify-sources.js`（当前 191 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（当前 43 套回归）。
 
 > **特征串不等于生效**：`verify-sources` 的 `needle` 只检查字面量存在（曾把写在 `return` 之后的
 > `injectScriptCache = ...` 判成缓存已落地）。缓存、短路、提前返回逻辑要配行为测试（连续调两次断言第二次副作用为 0）。
@@ -29,7 +29,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
-npm test           # 42 套回归（秒级）
+npm test           # 43 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 pull-or-push.bat pull # 拉取 main + npm run ci + 打包 workbuddy-cn 便携包（不推送）
@@ -123,6 +123,7 @@ zip —— 改完代码重编这一份、重启即可。
 | 共享单份会话（WorkBuddy 专用） | `scripts/shared-sessions.js` + `daemon.js`（`/api/sessions/shared/*`）+ `inject.js` | **单份物理文件 + 按账号固定 `idA ↔ idB` 映射 + 切号 O(1) 原子改名**（`.jsonl` 字节零修改，仅重写小 JSON sidecar 的 ID 字段），解决云端 `edge-sync` 锁死创建者 `session_id` 导致另一账号手机端 403 的问题；开启前自动热备份并归档冗余副本（真分叉双留、排除企业号）；写出 `~/.workbuddy/.keepwork-shared-aliases.json` 供 ShareContext 识别等价 ID；配 WAL 日志 `shared-sessions-journal.json` 支持崩溃自愈。改完跑 `test-shared-sessions` |
 | 宿主启动 / 重启 | `win-launcher.js` + `windows-native/main.go` + `windows-process-boundary.js` | **5.13+ 真实进程是 `versions/<ver>/WorkBuddy-app.exe`，`WorkBuddy.exe` 只是 stub**；两边必须都按安装根识别，改完跑 `test-versioned-workbuddy-process`。**启动器请求 `--stop-lifecycle` 必须带 `--caller-pid`**：helper 会结束安装目录里的 `keepWork.exe`，那是启动器的父进程，父进程一死 stdout 管道就 EPIPE（改完跑 `test-native-startup-recovery`） |
 | 独立控制台模式（5.14+） | `scripts/standalone-console.js` + `daemon.js`（`/`、`/console-app.js`、`/api/client/launch`、`/api/client/activate`、签到状态接口、无 CDP 切号）+ `inject.js`（`WBS_STANDALONE`）+ `win-launcher.js` + `windows-native/main.go` | WorkBuddy 5.14+ 官方主进程主动剥离 `--remote-debugging-port`，keepWork 在不改官方包前提下自动切到独立控制台模式（优先 Edge/Chrome `--app=` 窗口，支持 `--standalone`/`--browser` 与 `WBSWITCH_STANDALONE=1/0`）。`GET /console-app.js?n=<nonce>` 校验 Host/Sec-Fetch-Site/Origin 与一次性 nonce 后直接输出 `buildInjectScript()`；无 CDP 切号先过忙碌与分叉闸门再停宿主、切凭据/投影并重启宿主。**签到状态实时刷新**：签到任务本身纯 HTTP 不依赖 CDP，但完成事件 `keepwork:accounts-updated` 只经 CDP 派发，独立页面收不到；独立模式用 `GET /api/accounts/checkin-status`（只读 SQLite+缓存）按 2s/10s 轮询并只调 `applyCheckinBadges` 局部替换签到角标（勿改成重绘整张卡），「立即签到」与开启开关走 `POST /api/accounts/checkin-now` 立即跑内置任务。**会话卡片**：`WBS_STANDALONE` 下短路 `syncAutoContinueMonitor`/`acCheckPromptOnOpen`/`acWeak`（不空转 DOM 监控、不补写指令块）；快捷短语列表强制展开并提供单条「复制」「复制并切窗」（后者走 `POST /api/client/activate` 只置前主窗口、绝不注入按键，`clientRunning === false` 才拉起）。**暂存便签**：独立模式替代「暂存提示词」，独立卡片 `#wbs-stash-notes-card` 持久化在 `settings.json` 的 `wbs.session.stashNotes`（纯函数 `normalizeStashNotes` / `applyStashNoteAction`，`writeSessionState` 必须保留 `prior.stashNotes` 兜底防丢字段），`POST /api/stash-notes` 支持 add/update/toggle/remove/clearDone；复制切窗后不自动删便签，由用户发送后手动勾选完成（防误丢草稿）。改完跑 `test-standalone-console`，详见 `docs/WorkBuddy5142独立控制台模式-20261229.md` |
+| 系统托盘（Windows） | `scripts/windows-native/tray.go` + `scripts/tray-manager.js` + `daemon.js`（`/api/console/open`、`startServer()` 后 `ensure()` 每 15s）+ `main.go`（`helperMain` 分发 `--tray`）+ `build-mac-dmg.sh` 清单 | 托盘由 daemon 拉起独立原生子进程 `keepWork.exe --tray`（隐藏顶层窗口 + `Shell_NotifyIconW`；不是 message-only window，需监听 `TaskbarCreated` 以便 explorer 重启后重加图标）。`NOTIFYICONDATAW` amd64 固定 976 字节，字段顺序不可动。`tray.pid` 由托盘每 5s 重写、daemon 判 >45s 陈旧后重拉（托盘自身有 `Local\keepWork-tray-<profile>` 互斥量兜底）；托盘每 5s `GET /api/status`，连续 3 次失败自退。左键/默认菜单走 `POST /api/console/open`（token 鉴权，不在公开白名单）：CDP 已连接优先 `automationPanelSetOpen(true)` 展开宿主面板并复核 `automationPanelIsOpen()`，否则 `openStandaloneConsole()`；退出走自身 `--stop-lifecycle --caller-pid`。新增 daemon require 的模块要加进 `build-mac-dmg.sh` 枚举清单；测试 `node tools/test-tray.js` + `go test -run TestTray`，详见 `docs/托盘支持-20261230.md` |
 | 品牌图标 | `tools/make-ico.js` | 唯一真源；`node tools/make-ico.js --all` 生成 ICO/ICNS/前景 PNG。关于页与悬浮球都走 `WBS_LOGO`，**别再硬编码 base64 / CSS 机器人** |
 | 悬浮球尺寸防放大 | `scripts/inject.js`（`createFabSizeGuard` / `createFabQuietMode` / `.wbs-fab` CSS） | **原生 36×36 1:1 布局，禁止改回 `72px + scale(0.5)`**（transform 丢失/过渡中会翻倍）；关键几何全部写内联 `!important`，`fab` 的 `transform` 只允许 `none` 或纯 `translateX`（吸边），logo/button 额外禁 `scale/rotate/translate` 与 `transition/animation`；守护在 ResizeObserver/MutationObserver 绘制前回调里核对 `logo.getBoundingClientRect()`（容差 0.5px），偏离先藏再修、实测回 36×36 才显示；root 初始隐藏只在首次样式就绪后解除一次，之后只动 fab 的 `visibility` 以免误伤已开面板；2.5s 兜底只放开 root 不放水 fab 尺寸；内联样式幂等写入防自触发死循环。改完跑 `test-fab-size-guard`，现场记录见 `docs/悬浮球防放大重构-20261225.md` |
 | 右侧对话栏 | `inject.js` 的 `fallbackVisible` + `restartFallbackClock` | **没有开关**：默认先隐藏，4.5s 宽限期确认原生栏不出现才补位；原生一挂载 MutationObserver 立即收起；keepWork 栏用品牌蓝区分；改完跑 `test-native-history-nav` |

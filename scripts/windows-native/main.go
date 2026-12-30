@@ -2055,6 +2055,11 @@ func runNodeLauncher(appDir, profile string) int {
 }
 
 func helperMain(appDir, profile string) (bool, int) {
+	if hasArgument("--tray") {
+		// 常驻系统托盘子进程：由 daemon 在后台服务就绪后拉起并巡检，
+		// 不进入正常启动链，也不占用启动锁/提权分支（tray.go）。
+		return true, runTray(appDir, profile)
+	}
 	if hasArgument("--desktop-token-status") {
 		token, err := openDesktopToken(tokenQuery)
 		if err != nil {

@@ -1503,6 +1503,46 @@ const RULES = [
     title: '增强页「Command Code 代理」开关与接口地址卡片',
     why: '用户无法在增强页查看或关闭 Command Code 本地代理',
   },
+  {
+    id: 'native-tray-support',
+    file: 'windows-native/tray.go',
+    needle: 'Shell_NotifyIconW',
+    min: 1,
+    title: 'Windows 托盘由原生 keepWork.exe --tray 承载（Shell_NotifyIconW）',
+    why: 'workbuddy 5.14+ 独立控制台模式没有宿主注入入口；托盘图标让用户随时回到面板/控制台并退出后台服务',
+  },
+  {
+    id: 'native-tray-taskbar-recreate',
+    file: 'windows-native/tray.go',
+    needle: 'TaskbarCreated',
+    min: 1,
+    title: 'explorer 重启后重新添加托盘图标（TaskbarCreated）',
+    why: '不监听 TaskbarCreated 广播，资源管理器崩溃重启后托盘图标永久消失，只能重启 keepWork',
+  },
+  {
+    id: 'native-tray-helper-dispatch',
+    file: 'windows-native/main.go',
+    needle: 'hasArgument("--tray")',
+    min: 1,
+    title: '原生 helper 入口分发 --tray 子命令到 runTray',
+    why: 'daemon 以 keepWork.exe --tray 拉起托盘进程；helperMain 不提前拦截会掉进正常启动链',
+  },
+  {
+    id: 'daemon-tray-ensure',
+    file: 'daemon.js',
+    needle: 'trayControl.ensure()',
+    min: 2,
+    title: '守护进程拉起并每 15s 巡检托盘进程',
+    why: '托盘进程退出/被结束时需要自动重新拉起，否则后台服务在跑但托盘图标消失',
+  },
+  {
+    id: 'daemon-console-open-api',
+    file: 'daemon.js',
+    needle: "p === '/api/console/open'",
+    min: 1,
+    title: '守护进程提供托盘「打开面板」接口（宿主面板优先，回退独立控制台）',
+    why: '托盘点击不能只知道控制台 URL：CDP 模式下用户在 WorkBuddy 页面内看面板，独立模式才需要新开控制台窗口',
+  },
 ];
 
 function readSource(file) {

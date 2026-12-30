@@ -137,7 +137,7 @@ fills in when it does not.
 1. Download the package for your platform from [Releases](https://github.com/YangFanNH/keepWork/releases/latest)
    (Windows: `Setup.exe` installer or `Portable.zip` portable — **do not mix them up**; Linux: `.deb`)
 2. Run the installer; keepWork starts alongside WorkBuddy afterwards
-3. Open the panel from the tray or the floating ball
+3. Open the panel from the tray or the floating ball (the Windows tray menu can open the panel, open WorkBuddy, open the data folder, or quit keepWork)
 
 To uninstall, run `uninstall-keepwork.cmd` in the repository root: it stops the daemon and watchdog and
 removes shortcuts and the Programs entry, touching only keepWork's own files — not your maintenance

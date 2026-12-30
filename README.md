@@ -131,7 +131,7 @@ keepWork 补上这一块 —— 一个注入在宿主渲染进程里的面板，
 1. 到 [Releases](https://github.com/YangFanNH/keepWork/releases/latest) 下载对应平台安装包
    （Windows：`Setup.exe` 安装版 或 `Portable.zip` 便携版，**不要串包**；Linux：`.deb`）
 2. 按向导安装，装完 keepWork 会随 WorkBuddy 一起启动
-3. 托盘/悬浮球打开面板即可使用
+3. 托盘/悬浮球打开面板即可使用（Windows 托盘菜单可打开面板、打开 WorkBuddy、打开数据目录或退出 keepWork）
 
 卸载用仓库根目录的 `uninstall-keepwork.cmd`：停掉 daemon 与 watchdog、删除快捷方式与
 「程序与功能」条目，只动 keepWork 自己的文件，不碰维护仓库与数据。加 `-RemoveData` 连
