@@ -18,14 +18,18 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 178 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
-   `node tools/run-tests.js`（41 套回归）。
+   `node tools/verify-sources.js`（当前 186 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/run-tests.js`（当前 42 套回归）。
+
+> **特征串不等于生效**：`verify-sources` 的 `needle` 只检查字面量存在（曾把写在 `return` 之后的
+> `injectScriptCache = ...` 判成缓存已落地）。缓存、短路、提前返回逻辑要配行为测试（连续调两次断言第二次副作用为 0）。
+> 已裁页签残留死函数岛、懒加载拆分边界与打包壁纸冗余见 `docs/冗余检测与性能优化方案-20261230.md`。
 
 ## 常用命令
 
 ```bash
 npm run check      # 语法 + 版本号 + 源码不变量 + 打包完整性
-npm test           # 40 套回归（秒级）
+npm test           # 42 套回归（秒级）
 npm run ci         # 上面两个都跑
 
 pull-or-push.bat pull # 拉取 main + npm run ci + 打包 workbuddy-cn 便携包（不推送）
