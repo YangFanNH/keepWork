@@ -31,7 +31,7 @@
 | [提权兼容与跨目录切换自动化-20261215.md](提权兼容与跨目录切换自动化-20261215.md) | UAC 关闭环境首次运行原生风险确认窗自动写许可；许可 v2 多目录列表兼容旧单条；跨目录旧 daemon 确认后自动 stop-lifecycle 切换 |
 | [管理员模式-20261218.md](管理员模式-20261218.md) | WorkBuddy 被设为「以管理员身份运行」（RUNASADMIN）后 keepWork 报错误码 14（EACCES）；原实现会把自己降回普通令牌。新增 opt-in 管理员模式：UAC 自提权 → 风险确认 → 许可 → 全链路管理员，并把普通权限旧宿主升级为提权宿主。含 2026-12-19 实测：该机器上 WorkBuddy 普通权限启动会秒退，宿主 RUNASADMIN 不能撤 |
 | [首次运行与提权-20261219.md](首次运行与提权-20261219.md) | **操作速查**：首次运行的目标配置、UAC 关闭环境的「管理员会话兼容运行」与多目录许可、管理员模式的启用方式与 UAC 流程、免 UAC 启动的目录结构与换目录后的三条恢复路径。原先写在 README 里，2026-12-19 精简 README 时迁出 |
-| [WorkBuddy5142独立控制台模式-20261229.md](WorkBuddy5142独立控制台模式-20261229.md) | WorkBuddy 5.14.2 官方 `stripBlockedDebugLaunchArgs()` 移除 CDP 开关后，在不改官方包前提下实现独立控制台模式（`standalone-console.js` + 一次性 nonce `/console-app.js` + 复用 `inject.js` + 无 CDP 切号先停后切再启） |
+| [WorkBuddy5142独立控制台模式-20261229.md](WorkBuddy5142独立控制台模式-20261229.md) | WorkBuddy 5.14.2 官方 `stripBlockedDebugLaunchArgs()` 移除 CDP 开关后，在不改官方包前提下实现独立控制台模式（`standalone-console.js` + 一次性 nonce `/console-app.js` + 复用 `inject.js` + 无 CDP 切号先停后切再启）；文末 2026-12-30 更新：独立模式增强页整卡移除宿主依赖项与快捷短语/暂存便签并整体删除暂存便签，注入模式兼容保留 |
 | [托盘支持-20261230.md](托盘支持-20261230.md) | Windows 系统托盘图标：`keepWork.exe --tray` 隐藏窗口 + `Shell_NotifyIconW`、`TaskbarCreated` 自愈、daemon 拉起/巡检/自退、`/api/console/open` 宿主面板优先回退独立控制台、退出走 `--stop-lifecycle`；含结构体大小/打包清单/装饰坑位 |
 
 ## 更新与发布
