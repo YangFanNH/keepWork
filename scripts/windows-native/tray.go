@@ -107,6 +107,10 @@ var (
 	trayProcRegisterWindowMessageW = trayUser32.NewProc("RegisterWindowMessageW")
 	trayProcGetSystemMetrics       = trayUser32.NewProc("GetSystemMetrics")
 	trayProcFindWindowW            = trayUser32.NewProc("FindWindowW")
+	trayProcEnumWindows            = trayUser32.NewProc("EnumWindows")
+	trayProcGetWindowTextW         = trayUser32.NewProc("GetWindowTextW")
+	trayProcIsWindowVisible        = trayUser32.NewProc("IsWindowVisible")
+	trayProcGetWindowThreadProcID  = trayUser32.NewProc("GetWindowThreadProcessId")
 	trayProcShellNotifyIconW       = syscall.NewLazyDLL("shell32.dll").NewProc("Shell_NotifyIconW")
 	trayProcGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
 )
@@ -556,6 +560,52 @@ func (t *trayState) openPanel() {
 	}()
 }
 
+// 关闭独立控制台窗口（Edge/Chrome --app 窗口，标题为 `<品牌> 控制台`）。
+// 托盘菜单「关闭 keepWork」只结束后台生命周期，窗口由浏览器进程承载不会自动退出；
+// 这里按精确标题 + 浏览器进程名校验后投递 WM_CLOSE，避免误关普通浏览器窗口。
+var (
+	trayConsoleCloseTitle string
+	trayConsoleCloseHits  int
+)
+
+var trayEnumConsoleWindowProc = syscall.NewCallback(func(hwnd, lparam uintptr) uintptr {
+	if visible, _, _ := trayProcIsWindowVisible.Call(hwnd); visible == 0 {
+		return 1
+	}
+	var buf [256]uint16
+	n, _, _ := trayProcGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return 1
+	}
+	title := strings.TrimSpace(syscall.UTF16ToString(buf[:n]))
+	if trayConsoleCloseTitle == "" || !strings.EqualFold(title, trayConsoleCloseTitle) {
+		return 1
+	}
+	var pid uint32
+	trayProcGetWindowThreadProcID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if pid != 0 {
+		// 普通浏览器窗口标题会带 " - Microsoft Edge"/" - Google Chrome" 后缀，精确标题已基本唯一；
+		// 再校验一次进程名，进一步避免误关其他应用的同名窗口。
+		if path := strings.ToLower(filepath.Base(queryProcessPath(pid))); path != "" && path != "msedge.exe" && path != "chrome.exe" {
+			return 1
+		}
+	}
+	trayProcPostMessageW.Call(hwnd, trayWMClose, 0, 0)
+	trayConsoleCloseHits++
+	return 1
+})
+
+func (t *trayState) closeConsoleWindows() {
+	trayConsoleCloseTitle = t.brand + " 控制台"
+	trayConsoleCloseHits = 0
+	trayProcEnumWindows.Call(trayEnumConsoleWindowProc, 0)
+	hits := trayConsoleCloseHits
+	trayConsoleCloseTitle = ""
+	if hits > 0 {
+		t.log("quit: closed console windows:", hits)
+	}
+}
+
 func (t *trayState) quit() {
 	if !t.quitting.CompareAndSwap(false, true) {
 		return
@@ -568,6 +618,8 @@ func (t *trayState) quit() {
 			t.quitting.Store(false)
 			return
 		}
+		// 先关独立控制台窗口，让用户点击「关闭 keepWork」后窗口与托盘一起消失。
+		t.closeConsoleWindows()
 		args := []string{"--stop-lifecycle", "--profile", t.profile, "--app-dir", t.appDir, "--caller-pid", strconv.Itoa(os.Getpid())}
 		cmd := exec.Command(exe, args...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
@@ -579,6 +631,8 @@ func (t *trayState) quit() {
 			return
 		}
 		t.log("quit: stop-lifecycle ok")
+		// stop-lifecycle 期间可能还有新开的控制台窗口，再扫一次。
+		t.closeConsoleWindows()
 		trayProcPostMessageW.Call(t.hwnd, trayMsgQuit, 0, 0)
 	}()
 }

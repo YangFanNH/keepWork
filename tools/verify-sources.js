@@ -1599,6 +1599,14 @@ const RULES = [
     title: '置前 WorkBuddy 只在窗口最小化时 SW_RESTORE，不缩放已最大化窗口',
     why: 'SW_RESTORE 对最大化窗口会将其缩回普通尺寸；用户已打开 WorkBuddy 时点托盘只应置前',
   },
+  {
+    id: 'tray-quit-closes-console-window',
+    file: 'windows-native/tray.go',
+    needle: 'closeConsoleWindows()',
+    min: 3,
+    title: '托盘「关闭 keepWork」同时关闭独立控制台窗口',
+    why: '控制台窗口由 Edge/Chrome --app 进程承载，结束 daemon/watchdog 不会关闭窗口，只留托盘消失而界面仍在',
+  },
 ];
 
 function readSource(file) {

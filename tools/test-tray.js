@@ -151,6 +151,11 @@ console.log('场景 3：源码接线检查');
   check('置前 WorkBuddy 只在最小化时恢复窗口，不缩放已最大化窗口',
     daemon.includes('if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9)') && !daemon.includes('{ ShowWindowAsync(hWnd, 9); SetForegroundWindow(hWnd); }'));
   check('托盘菜单不再提供「打开数据目录」', !trayGo.includes('打开数据目录') && !trayGo.includes('openDataDir'));
+  check('关闭 keepWork 同时关闭独立控制台窗口（按标题 + 浏览器进程校验后 WM_CLOSE）',
+    trayGo.includes('closeConsoleWindows()') &&
+    trayGo.includes('t.brand + " 控制台"') &&
+    trayGo.includes('trayWMClose') &&
+    trayGo.includes('EnumWindows'));
   const publicStart = daemon.indexOf('const PUBLIC_API_PATHS');
   const publicEnd = publicStart >= 0 ? daemon.indexOf(']);', publicStart) : -1;
   const publicBlock = publicStart >= 0 && publicEnd > publicStart ? daemon.slice(publicStart, publicEnd) : '';

@@ -127,6 +127,9 @@ func TestTraySourceWiring(t *testing.T) {
 		"trayMsgExternalQuit",
 		"requestTrayQuit",
 		"关闭 \"+t.brand",
+		"closeConsoleWindows",
+		"trayConsoleCloseTitle",
+		"trayWMClose",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("tray.go missing %q", needle)
