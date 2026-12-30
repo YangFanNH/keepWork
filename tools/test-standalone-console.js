@@ -174,6 +174,11 @@ console.log('场景 5：源码接线检查');
     daemon.includes('async function assertSwitchPrechecksForNoCdp('));
   check('win-launcher.js 接入 shouldUseStandaloneMode 与 openStandaloneConsole',
     launcher.includes('shouldUseStandaloneMode(') && launcher.includes('openStandaloneConsole('));
+  check('win-launcher.js 独立模式先走 /api/console/open 聚焦已有控制台，避免重复双击开多个窗口',
+    launcher.includes('async function openOrFocusStandaloneConsole()') &&
+    launcher.includes("httpPost(UI_PORT, '/api/console/open'") &&
+    launcher.includes('await openOrFocusStandaloneConsole();') &&
+    (launcher.match(/openStandaloneConsole\(\{/g) || []).length === 1);
   check('inject.js 接入 WBS_STANDALONE 且保留 automation-picker 锚点',
     inject.includes('var WBS_STANDALONE = Boolean(WBS_STANDALONE_CFG);') &&
     inject.includes('return { destroy: lifecycle.destroy, alive: lifecycle.alive };') &&

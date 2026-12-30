@@ -1607,6 +1607,14 @@ const RULES = [
     title: '托盘「关闭 keepWork」同时关闭独立控制台窗口',
     why: '控制台窗口由 Edge/Chrome --app 进程承载，结束 daemon/watchdog 不会关闭窗口，只留托盘消失而界面仍在',
   },
+  {
+    id: 'launcher-console-open-dedupe',
+    file: 'win-launcher.js',
+    needle: "httpPost(UI_PORT, '/api/console/open'",
+    min: 1,
+    title: '启动器独立模式优先请求 /api/console/open 聚焦已有控制台',
+    why: '重复双击 keepWork.exe / 桌面快捷方式时不能每次都新开一个 Edge --app 控制台窗口',
+  },
 ];
 
 function readSource(file) {

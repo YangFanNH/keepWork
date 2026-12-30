@@ -481,6 +481,30 @@ function httpPost(port, p, timeoutMs = INJECT_REQUEST_TIMEOUT_MS, headers = {}) 
   });
 }
 
+// 独立控制台模式打开入口：优先请求 daemon `/api/console/open`。
+// 控制台窗口已打开时（presence WS 在线）daemon 会聚焦已有窗口而不再新开，
+// 避免重复双击 keepWork.exe / 快捷方式时每次都弹出一个新的 Edge --app 窗口。
+async function openOrFocusStandaloneConsole() {
+  const headers = { ...localApiHeaders(), 'Content-Type': 'application/json' };
+  const response = await httpPost(UI_PORT, '/api/console/open', 5000, headers);
+  if (response && response.status === 200) {
+    let payload = null;
+    try { payload = JSON.parse(response.body); } catch (_) {}
+    if (payload && payload.ok) {
+      log('已打开或聚焦独立控制台 method=' + (payload.method || 'unknown') + ' url=http://' + HOST + ':' + UI_PORT + '/');
+      return { ok: true, method: payload.method || 'daemon', alreadyOpen: !!payload.alreadyOpen };
+    }
+  }
+  const opened = openStandaloneConsole({
+    url: 'http://' + HOST + ':' + UI_PORT + '/',
+    dataDir: DATA_DIR,
+    preferBrowser: process.argv.includes('--browser'),
+    log,
+  });
+  log('已打开独立控制台 method=' + (opened && opened.method || 'unknown') + ' url=http://' + HOST + ':' + UI_PORT + '/');
+  return opened || { ok: true };
+}
+
 async function isWorkBuddyCdp() {
   return isWorkBuddyCdpAt(CDP_PORT);
 }
@@ -2138,13 +2162,7 @@ async function nativeStartupMain() {
       await launchWorkBuddyStandalone(wb, () => !nativeWorkBuddyRunning() && getWorkBuddyProcesses().length === 0);
     }
     writeStartupProgress(88, '正在打开 keepWork 独立控制台…');
-    const opened = openStandaloneConsole({
-      url: 'http://' + HOST + ':' + UI_PORT + '/',
-      dataDir: DATA_DIR,
-      preferBrowser: process.argv.includes('--browser'),
-      log,
-    });
-    log('已打开独立控制台 method=' + (opened && opened.method || 'unknown') + ' url=http://' + HOST + ':' + UI_PORT + '/');
+    await openOrFocusStandaloneConsole();
     finishStartupProgress('已打开独立控制台');
     return 0;
   }
@@ -2336,12 +2354,7 @@ if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
     if (legacyWb && !workBuddyRunning(legacyWb)) {
       await launchWorkBuddyStandalone(legacyWb, () => getWorkBuddyProcesses().length === 0);
     }
-    openStandaloneConsole({
-      url: 'http://' + HOST + ':' + UI_PORT + '/',
-      dataDir: DATA_DIR,
-      preferBrowser: process.argv.includes('--browser'),
-      log,
-    });
+    await openOrFocusStandaloneConsole();
     console.log(WBS_BRAND + '：已打开独立控制台 http://' + HOST + ':' + UI_PORT + '/');
     process.exit(0);
   }
