@@ -164,6 +164,8 @@ const {
   setAccountOrder,
   setAccountNote,
   setWdCompatLogSink,
+  autoCopyTargetRowRevision,
+  autoCopyTargetStateRevision,
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
 const { createCommandCodeProxy } = require('./commandcode-proxy.js');
@@ -1953,19 +1955,50 @@ setWdCompatLogSink(log);
 // 渲染进程 console 是宿主噪声（实测 4,574 行 / 18%，其中 183 行 GBK 乱码），
 // 混在 daemon.log 里会把业务日志稀释掉。分流到独立文件，自带 5 MB 滚动。
 const RENDERER_LOG_MAX_BYTES = 5 * 1024 * 1024;
-let rendererLogWrites = 0;
-function rendererLog(line) {
+const RENDERER_LOG_FLUSH_MS = 250;
+const RENDERER_LOG_BUFFER_LIMIT = 64 * 1024;
+let rendererLogFlushCount = 0;
+let rendererLogFlushTimer = null;
+let rendererLogPending = [];
+let rendererLogPendingBytes = 0;
+let rendererLogDropped = 0;
+function rotateRendererLogIfNeeded(file) {
+  if (++rendererLogFlushCount % 20 !== 1) return;
+  try {
+    if (fs.statSync(file).size > RENDERER_LOG_MAX_BYTES) {
+      try { fs.unlinkSync(file + '.1'); } catch (_) {}
+      fs.renameSync(file, file + '.1');
+    }
+  } catch (_) {}
+}
+function flushRendererLog() {
+  if (rendererLogFlushTimer) { clearTimeout(rendererLogFlushTimer); rendererLogFlushTimer = null; }
+  if (!rendererLogPending.length) return;
+  const chunk = rendererLogPending.join('') + (rendererLogDropped ? `[... dropped ${rendererLogDropped} renderer log lines]\n` : '');
+  rendererLogPending = [];
+  rendererLogPendingBytes = 0;
+  rendererLogDropped = 0;
   try {
     const file = path.join(DATA_DIR, 'renderer.log');
-    if (++rendererLogWrites % 200 === 1) {
-      try {
-        if (fs.statSync(file).size > RENDERER_LOG_MAX_BYTES) {
-          try { fs.unlinkSync(file + '.1'); } catch (_) {}
-          fs.renameSync(file, file + '.1');
-        }
-      } catch (_) {}
+    rotateRendererLogIfNeeded(file);
+    fs.appendFileSync(file, chunk);
+  } catch (_) {}
+}
+// 渲染进程 console 逐条同步 appendFileSync 会在宿主日志尖峰时抢 daemon 事件循环；
+// 改为 250ms 窗口内批量合并一次落盘，缓冲上限 64KB 防雪崩，overflow 丢最早缓冲并计数。
+function rendererLog(line) {
+  try {
+    const entry = `[${new Date().toISOString()}] [client=${PROFILE.name}] [profile=${PROFILE.id}] ${line}\n`;
+    if (rendererLogPendingBytes + entry.length > RENDERER_LOG_BUFFER_LIMIT) {
+      rendererLogDropped += 1;
+      return;
     }
-    fs.appendFileSync(file, `[${new Date().toISOString()}] [client=${PROFILE.name}] [profile=${PROFILE.id}] ${line}\n`);
+    rendererLogPending.push(entry);
+    rendererLogPendingBytes += entry.length;
+    if (!rendererLogFlushTimer) {
+      rendererLogFlushTimer = setTimeout(flushRendererLog, RENDERER_LOG_FLUSH_MS);
+      if (rendererLogFlushTimer.unref) rendererLogFlushTimer.unref();
+    }
   } catch (_) {}
 }
 
@@ -2777,15 +2810,20 @@ function onCdpEvent(method, params) {
       break;
     }
     case 'Runtime.consoleAPICalled': {
-      // 持久采集渲染进程 console（含注入脚本 breadcrumb/console.error），崩溃时也能留痕
+      // 持久采集渲染进程 console（含注入脚本 breadcrumb/console.error），崩溃时也能留痕。
+      // 宿主前端 info/log 噪音占绝大多数：默认只落 error/warning/assert（过滤在参数拼接前，
+      // 避免无谓开销）；需要排查渲染问题时设 KEEPWORK_RENDERER_LOG_ALL=1 恢复全量采集。
       const type = params.type || 'log';
+      if (type !== 'error' && type !== 'warning' && type !== 'assert' && process.env.KEEPWORK_RENDERER_LOG_ALL !== '1') {
+        break;
+      }
       let args;
       try {
         args = (params.args || []).map((a) => (a && a.value !== undefined ? String(a.value) : a && a.description !== undefined ? String(a.description) : String(a && a.type)));
       } catch (_) {
         args = [];
       }
-      rendererLog(`[renderer:${type}] ${redactDiagnosticText(args.join(' '))}`);
+      rendererLog(`[renderer:${type}] ${redactDiagnosticText(args.join(' ')).slice(0, 4000)}`);
       break;
     }
     case 'Runtime.exceptionThrown': {
@@ -5462,14 +5500,35 @@ async function readCdpTargets() {
 }
 
 function readLogTail(maxLines = 120) {
+  // 诊断只需最后 120 行；daemon.log 单份上限 10MB，全量 readFileSync 再 split 会把
+  // 数万行和整份文件一次性搬进内存。改为只读文件末尾 64KB 窗口（O(64KB)），
+  // 窗口落在多字节字符或某行中间时丢弃首个残行。
+  const file = logFile(DATA_DIR);
+  const MAX_TAIL_BYTES = 64 * 1024;
+  let fd = null;
+  let text = '';
   try {
-    const text = fs.readFileSync(logFile(DATA_DIR), 'utf8');
-    return text.split(/\r?\n/).filter(Boolean).slice(-maxLines).map((line) => line
-      .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s"']+/ig, '$1<redacted>')
-      .replace(/(["']?(?:accessToken|refreshToken|token)["']?\s*[:=]\s*["']?)[^"'\s,}]+/ig, '$1<redacted>'));
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    if (size > 0) {
+      const start = Math.max(0, size - MAX_TAIL_BYTES);
+      const length = Math.min(MAX_TAIL_BYTES, size - start);
+      const buf = Buffer.alloc(length);
+      const bytes = fs.readSync(fd, buf, 0, length, start);
+      text = buf.toString('utf8', 0, bytes);
+      if (start > 0) {
+        const nl = text.indexOf('\n');
+        text = nl >= 0 ? text.slice(nl + 1) : '';
+      }
+    }
   } catch (_) {
     return [];
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} }
   }
+  return text.split(/\r?\n/).filter(Boolean).slice(-maxLines).map((line) => line
+    .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s"']+/ig, '$1<redacted>')
+    .replace(/(["']?(?:accessToken|refreshToken|token)["']?\s*[:=]\s*["']?)[^"'\s,}]+/ig, '$1<redacted>'));
 }
 
 async function collectDiagnostics(reason) {
@@ -6077,12 +6136,10 @@ function scheduleSessionSyncCacheSave() {
   if (typeof state.timer.unref === 'function') state.timer.unref();
 }
 
+// 会话副本 revision 的唯一实现在 lib.js（autoCopyTarget*Revision），daemon 只保留
+// 既有函数名委托，避免两处重复实现后续各自漂移导致假变更/假冲突。
 function sessionCopyRowRevision(row) {
-  return JSON.stringify([
-    String(row && row.id || ''), String(row && row.user_id || ''),
-    Number(row && row.updated_at || 0), Number(row && row.last_activity_at || 0),
-    String(row && row.status || ''), String(row && row.title || ''), String(row && row.custom_title || ''),
-  ]);
+  return autoCopyTargetRowRevision(row);
 }
 
 // The physical session id and account id intentionally differ between members
@@ -6090,10 +6147,7 @@ function sessionCopyRowRevision(row) {
 // created from another account can still prove that an unchanged member is a
 // no-op without entering the filesystem snapshot path.
 function sessionCopyContentRevision(row) {
-  return JSON.stringify([
-    Number(row && row.updated_at || 0), Number(row && row.last_activity_at || 0),
-    String(row && row.status || ''), String(row && row.title || ''), String(row && row.custom_title || ''),
-  ]);
+  return autoCopyTargetStateRevision(row);
 }
 
 function sessionTitlePair(row) {
@@ -6279,10 +6333,7 @@ async function copySessionUsage(sourceId, targetId) {
 // change the sidebar lifecycle payload, so it is part of the observable
 // session state. The fallback still avoids filesystem snapshots and hashes.
 function sessionCopyStableStateRevision(row) {
-  return JSON.stringify([
-    Number(row && row.updated_at || 0), Number(row && row.last_activity_at || 0), String(row && row.status || ''),
-    String(row && row.title || ''), String(row && row.custom_title || ''),
-  ]);
+  return autoCopyTargetStateRevision(row);
 }
 
 const SESSION_DIRTY_FILE = typeof DATA_DIR !== 'undefined' && typeof path !== 'undefined'
@@ -16578,10 +16629,12 @@ const sessionReconcileSweep = setInterval(async () => {
   }
 }, 15 * 60 * 1000);
 sessionReconcileSweep.unref && sessionReconcileSweep.unref();
-const sessionCwdRepairTimer = setInterval(() => {
-  repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 定时修复失败: ' + error.message));
-}, 5000);
-sessionCwdRepairTimer.unref && sessionCwdRepairTimer.unref();
+if (process.env.KEEPWORK_REPAIR_MISSING_SESSION_WORKSPACES === '1') {
+  const sessionCwdRepairTimer = setInterval(() => {
+    repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 定时修复失败: ' + error.message));
+  }, 5000);
+  sessionCwdRepairTimer.unref && sessionCwdRepairTimer.unref();
+}
 log('WorkBuddy 多账号切换器启动 (CDP 模式)');
 log(`登录信息文件: ${currentAuthFile() || '(未唯一确认)'}`);
 log(`备份目录: ${DATA_DIR}`);
@@ -16644,6 +16697,7 @@ if (!IS_PORTABLE_WIN) {
 
 process.on('SIGTERM', () => {
   log('收到 SIGTERM，退出');
+  flushRendererLog();
   releaseDaemonLock();
   try {
     if (AUTH_FILE) fs.unwatchFile(AUTH_FILE);
@@ -16651,7 +16705,8 @@ process.on('SIGTERM', () => {
   process.exit(0);
 });
 process.on('SIGINT', () => {
+  flushRendererLog();
   releaseDaemonLock();
   process.exit(0);
 });
-process.on('exit', releaseDaemonLock);
+process.on('exit', () => { flushRendererLog(); releaseDaemonLock(); });

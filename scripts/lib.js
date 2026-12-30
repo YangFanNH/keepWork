@@ -2536,6 +2536,8 @@ module.exports = {
   getAutoCopyMapping,
   getAutoCopyMappings,
   migrateAutoCopyTargetRevisions,
+  autoCopyTargetRowRevision,
+  autoCopyTargetStateRevision,
   setAutoCopyMapping,
   deleteAutoCopyMapping,
   backupCurrent,
