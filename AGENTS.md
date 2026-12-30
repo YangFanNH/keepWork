@@ -114,7 +114,7 @@ zip —— 改完代码重编这一份、重启即可。
 > 若改动涉及 `scripts/daemon.js` 且**尚未升版本**（`DAEMON_VERSION` / `DAEMON_BUILD_ID` 未变），
 > 仅关闭 WorkBuddy 不会重启后台旧 `watchdog.js` + `daemon.js`，`win-launcher.js` 会判定版本匹配并直接复用旧 daemon，
 > 导致新增 HTTP 路由返回 404；本地验证前需精准结束旧 `watchdog.js` 与 `daemon.js` 进程（严禁按镜像名 `node.exe` 批量结束），或经用户确认后升版本。
-> **本地快速重启（不升版本）**：运行 `scripts\Stop-keepWork-Force.cmd`（或 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stop-keepwork-force.ps1`）。
+> **本地快速重启（不升版本）**：运行仓库根目录的 `Stop-keepWork-Force.cmd`（或 `scripts\Stop-keepWork-Force.cmd`；底层都是 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stop-keepwork-force.ps1`）。
 > 它只结束当前安装目录的 `keepWork.exe`（托盘 `--tray` / 前台启动器）、`win-launcher.js`、`watchdog.js`、`daemon.js`：
 > 每个 PID 终止前重新校验可执行路径 / 脚本入口绝对路径 / 所属用户，复用 `windows-process-boundary.ps1` 的 `Stop-VerifiedProcess`，
 > **绝不按 `node.exe` 批量结束，也不结束 WorkBuddy**；完成后清理指向已退出进程的残留 `watchdog.pid` / `tray.pid` / `.daemon.lock`。
