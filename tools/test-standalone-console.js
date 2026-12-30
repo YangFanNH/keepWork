@@ -181,6 +181,32 @@ console.log('场景 5：源码接线检查');
   check('main.go 透传 --standalone 与 --browser 参数',
     goMain.includes('hasArgument("--standalone")') && goMain.includes('hasArgument("--browser")'));
   check('build-mac-dmg.sh 清单含 standalone-console.js', macBuild.includes('standalone-console.js'));
+
+  // 签到实时性与「会话」卡片在独立模式下的行为契约（2026-12-30）
+  check('daemon.js 提供轻量签到状态 /checkin-status 与立即签到 /checkin-now 接口',
+    daemon.includes("p === '/api/accounts/checkin-status'") &&
+    daemon.includes("p === '/api/accounts/checkin-now'") &&
+    daemon.includes('containsCheckin: stepsContainCheckin(task.steps)'));
+  check('inject.js 独立模式轮询签到状态并只局部替换签到角标（不重绘积分格）',
+    inject.includes("api('/api/accounts/checkin-status')") &&
+    inject.includes('function applyCheckinBadges(accounts)') &&
+    inject.includes('checkinLive.fastUntil = Date.now() + 45000;'));
+  check('inject.js 签到卡片提供「立即签到」按钮且开启自动签到立即检查一轮',
+    inject.includes('id="wbs-checkin-run-now"') &&
+    inject.includes("action: enabled ? 'enable' : 'disable'") &&
+    inject.includes("triggerCheckinNow({ toast: false, silentBtn: true })"));
+  check('daemon.js 提供 /api/client/activate 仅置前主窗口且明确未运行才拉起',
+    daemon.includes("p === '/api/client/activate'") &&
+    daemon.includes('async function focusWorkBuddyWindowNow()') &&
+    daemon.includes('if (clientRunning === false) {'));
+  check('inject.js 独立模式不启动宿主会话 DOM 监控、不补写 auto-continue 指令块',
+    inject.includes("if (WBS_STANDALONE) {\n        if (acRunning) { acRunning = false; acStopMonitor(); }") &&
+    inject.includes("function acCheckPromptOnOpen() {\n      if (WBS_STANDALONE) return;") &&
+    inject.includes("function acWeak(msg) {\n      if (WBS_STANDALONE) return;"));
+  check('inject.js 独立模式快捷短语列表强制展开并提供单条「复制」「复制并切窗」',
+    inject.includes('(sessState.phrase || WBS_STANDALONE)') &&
+    inject.includes('data-qp-copy-one=') &&
+    inject.includes('data-qp-send-wb='));
 }
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项`);

@@ -5902,7 +5902,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       syncThemeTakeoverVisibility(sessState.themeTakeover);
       // 开关确认和异步设置回填也要启动图库加载，不能只在切换主题页时加载。
       syncWallpaperCardVisibility(currentThemeId);
-      if (area) area.style.display = sessState.phrase ? '' : 'none';
+      // 独立模式下快捷短语不依赖宿主输入框，始终展开列表区供直接复制使用。
+      if (area) area.style.display = (sessState.phrase || WBS_STANDALONE) ? '' : 'none';
       renderQpList();
       renderExploreOptions();
       syncStash(); // 刷新输入框两个按钮的显隐（受开关影响）
@@ -6068,6 +6069,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           cb +
           '<span class="wbs-qp-text" title="' + escAttr(ph.text) + '">' + esc(ph.text) + '</span>' +
           '<span class="wbs-qp-actions">' +
+          (WBS_STANDALONE ? '<button type="button" class="wbs-sess-bbtn" data-qp-copy-one="' + escAttr(ph.id) + '" title="复制这条快捷短语">复制</button><button type="button" class="wbs-sess-bbtn" data-qp-send-wb="' + escAttr(ph.id) + '" title="复制内容并把 WorkBuddy 主窗口切到最前，随后按 Ctrl+V 粘贴">复制并切窗</button>' : '') +
           '<button type="button" class="wbs-qp-icon-btn" data-qp-edit="' + escAttr(ph.id) + '" title="编辑">' + MODEL_EDIT_SVG + '</button>' +
           '<button type="button" class="wbs-qp-icon-btn wbs-qp-del" data-qp-del="' + escAttr(ph.id) + '" title="删除">' + TRASH_SVG + '</button>' +
           '</span>' +
@@ -6098,6 +6100,42 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var dels = listEl.querySelectorAll('[data-qp-del]');
       for (var d2 = 0; d2 < dels.length; d2++) {
         dels[d2].addEventListener('click', function (ev) { ev.stopPropagation(); confirmQpDelete([this.getAttribute('data-qp-del')]); });
+      }
+      function phraseById(id) {
+        for (var i = 0; i < sessState.phrases.length; i++) {
+          if (String(sessState.phrases[i].id) === String(id)) return sessState.phrases[i];
+        }
+        return null;
+      }
+      var copyOneBtns = listEl.querySelectorAll('[data-qp-copy-one]');
+      for (var c1 = 0; c1 < copyOneBtns.length; c1++) {
+        copyOneBtns[c1].addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var ph = phraseById(this.getAttribute('data-qp-copy-one'));
+          if (!ph) return;
+          copyPlainText(ph.text).then(function () {
+            toast('已复制快捷短语，到 WorkBuddy 输入框按 Ctrl+V 粘贴', false, root);
+          }).catch(function (error) { toast(error.message || '复制失败', true, root); });
+        });
+      }
+      var sendWbBtns = listEl.querySelectorAll('[data-qp-send-wb]');
+      for (var s1 = 0; s1 < sendWbBtns.length; s1++) {
+        sendWbBtns[s1].addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var btn = this;
+          var ph = phraseById(btn.getAttribute('data-qp-send-wb'));
+          if (!ph || btn.disabled) return;
+          btn.disabled = true;
+          copyPlainText(ph.text).then(function () {
+            return api('/api/client/activate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+          }).then(function (r) {
+            if (r && r.focused) toast('已复制并切到 WorkBuddy，在输入框按 Ctrl+V 粘贴发送', false, root);
+            else if (r && r.launched) toast('已复制并启动 WorkBuddy，窗口打开后按 Ctrl+V 粘贴', false, root);
+            else toast('已复制，请手动切到 WorkBuddy 按 Ctrl+V 粘贴', false, root);
+          }).catch(function (error) {
+            toast('已复制短语，但切换窗口失败: ' + ((error && error.message) || error), true, root);
+          }).finally(function () { btn.disabled = false; });
+        });
       }
     }
     /** 发送按钮面板选项 = 快捷短语列表；点击项经 CDP 发送该短语（替换式，发完默认关面板） */
@@ -11282,6 +11320,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (state.open && !document.hidden) {
           try { fetchCreditsForAccounts(); } catch (e) {}
           try { fetchActivityForAccounts(); } catch (e) {}
+          try { pollCheckinStatus(); } catch (e) {}
         }
       }
     }
@@ -15039,6 +15078,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<span class="wbs-nd-hint">后台用各账号 token 签到，不切换当前账号，跳过今日已签到</span>' +
         '<label class="wbs-switch" title="开启后由内置「循环账号静默签到」任务定时执行"><input type="checkbox" id="wbs-account-checkin-switch"><span class="wbs-switch-slider"></span></label>' +
         '</div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--wb-border-subtle,#e5e7eb)">' +
+        '<span class="wbs-nd-hint" id="wbs-checkin-status-text">读取签到状态中…</span>' +
+        '<button class="wbs-sess-bbtn" type="button" id="wbs-checkin-run-now" title="立即在后台为所有账号执行一轮静默签到，完成后自动刷新账号卡上的签到状态">立即签到</button>' +
+        '</div>' +
         '</div>' +
         '<div class="wbs-pcard" id="wbs-buddy-card" style="display:none">' +
         '<div class="wbs-pcard-title">Buddy 旅行</div>' +
@@ -15095,10 +15138,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (acCard) {
           var noteEl = document.createElement('div');
           noteEl.className = 'wbs-standalone-note';
-          noteEl.textContent = '独立控制台模式下，依赖宿主输入区的开关已禁用；快捷短语仍可在此编辑和导出。';
+          noteEl.textContent = '官方已封禁宿主调试接口，无法联动宿主输入区：异常中断自动继续、暂存自动发送、输入框快捷短语按钮与宿主内嵌用量条仅注入模式可用。下方快捷短语可直接复制使用。';
           acCard.insertBefore(noteEl, acCard.querySelector('.wbs-nd-row'));
         }
-        ['#wbs-ac-switch', '#wbs-sess-stash', '#wbs-sess-usage-summary', '#wbs-sess-phrase'].forEach(function (sel) {
+        ['#wbs-ac-switch', '#wbs-sess-stash', '#wbs-sess-usage-summary'].forEach(function (sel) {
           var sw = enhancePane.querySelector(sel);
           if (sw) {
             sw.disabled = true;
@@ -15106,6 +15149,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             if (row) row.classList.add('is-standalone-disabled');
           }
         });
+        // 快捷短语开关原本只控制宿主输入框按钮与列表显隐；独立模式下列表始终可用，不再展示灰掉的总开关误导用户。
+        var phraseSwitch = enhancePane.querySelector('#wbs-sess-phrase');
+        if (phraseSwitch) {
+          phraseSwitch.checked = true;
+          var phraseRow = phraseSwitch.closest('.wbs-nd-row');
+          if (phraseRow) {
+            var swLabel = phraseSwitch.closest('.wbs-switch');
+            if (swLabel) swLabel.style.display = 'none';
+            var hint = phraseRow.querySelector('.wbs-nd-hint');
+            if (hint) hint.textContent = '点击右侧「复制」或「复制并切窗」，到 WorkBuddy 粘贴发送';
+          }
+        }
+        var qpArea = enhancePane.querySelector('#wbs-qp-area');
+        if (qpArea) qpArea.style.display = '';
       }
     }
 
@@ -15874,6 +15931,82 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     // 增强页 · 循环账号静默签到开关：读写内置自动化任务 daily-account-checkin 的 enabled
     var ACCOUNT_CHECKIN_TASK_ID = 'daily-account-checkin';
+    var checkinLive = { inFlight: false, lastText: '', fastUntil: 0, tick: 0, runNowBusy: false };
+    function formatCheckinClock(ts) {
+      var d = new Date(Number(ts) || Date.now());
+      var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+      return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    }
+    // 只局部替换账号卡上的「今日已签到」角标，不动积分格与切换按钮，避免高频刷新闪烁或丢焦点。
+    function applyCheckinBadges(accounts) {
+      if (!accountsPane || !Array.isArray(accounts) || !accounts.length) return;
+      var cards = accountsPane.querySelectorAll('.wbs-card');
+      for (var i = 0; i < cards.length; i++) {
+        var uid = cards[i].getAttribute('data-uid');
+        var account = null;
+        for (var j = 0; j < state.accounts.length; j++) {
+          if (String(state.accounts[j].uid) === String(uid)) { account = state.accounts[j]; break; }
+        }
+        if (!account) continue;
+        for (var k = 0; k < accounts.length; k++) {
+          if (String(accounts[k].uid) === String(uid)) { account.checkin = accounts[k].checkin; break; }
+        }
+        var nameGroup = cards[i].querySelector('.wbs-name-group');
+        if (!nameGroup) continue;
+        var checkinSlot = nameGroup.querySelector('.wbs-checkin-slot');
+        var checkinBadge = checkinBadgeHtml(account);
+        if (checkinSlot) {
+          if (checkinBadge) checkinSlot.outerHTML = checkinBadge;
+          else checkinSlot.remove();
+        } else if (checkinBadge) {
+          nameGroup.insertAdjacentHTML('beforeend', checkinBadge);
+        }
+      }
+    }
+    function renderCheckinLiveStatus(d) {
+      var st = enhancePane && enhancePane.querySelector('#wbs-checkin-status-text');
+      if (!st) return;
+      var text = '今日已签 ' + (Number(d.checkedCount) || 0) + '/' + (Number(d.total) || 0);
+      if (d.running) text += ' · 正在后台签到…';
+      else if (d.lastRunAt) text += ' · 上次完成 ' + formatCheckinClock(d.lastRunAt);
+      else text += ' · 可点右侧立即签到';
+      if (checkinLive.lastText !== text) { checkinLive.lastText = text; st.textContent = text; }
+    }
+    function pollCheckinStatus() {
+      if (!alive || WBS_PROFILE_IS_AI || CAPS.checkin === false) return Promise.resolve();
+      if (document.hidden || checkinLive.inFlight) return Promise.resolve();
+      checkinLive.inFlight = true;
+      return api('/api/accounts/checkin-status').then(function (d) {
+        if (!alive || !d || !d.ok) return;
+        applyCheckinBadges(d.accounts || []);
+        renderCheckinLiveStatus(d);
+        if (d.running) checkinLive.fastUntil = Date.now() + 10000;
+      }).catch(function () {}).finally(function () { checkinLive.inFlight = false; });
+    }
+    function triggerCheckinNow(options) {
+      var opts = options || {};
+      checkinLive.fastUntil = Date.now() + 45000;
+      var btn = enhancePane && enhancePane.querySelector('#wbs-checkin-run-now');
+      if (checkinLive.runNowBusy) return Promise.resolve();
+      checkinLive.runNowBusy = true;
+      if (btn && !opts.silentBtn) { btn.disabled = true; btn.textContent = '签到中…'; }
+      return api('/api/accounts/checkin-now', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+        .then(function (r) {
+          if (!alive) return;
+          if (r && r.ok && opts.toast !== false) {
+            toast(r.alreadyRunning ? '签到任务正在后台运行，完成后会自动更新状态' : '已开始后台签到，完成后会自动更新状态', false, root);
+          }
+          checkinLive.inFlight = false;
+          return pollCheckinStatus();
+        })
+        .catch(function (e) {
+          if (opts.toast !== false) toast('触发签到失败: ' + ((e && e.message) || e), true, root);
+        })
+        .finally(function () {
+          checkinLive.runNowBusy = false;
+          if (btn) { btn.disabled = false; btn.textContent = '立即签到'; }
+        });
+    }
     function syncAccountCheckinSwitch() {
       var card = enhancePane && enhancePane.querySelector('#wbs-checkin-card');
       var sw = enhancePane && enhancePane.querySelector('#wbs-account-checkin-switch');
@@ -15889,11 +16022,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         card.style.display = '';
         sw.disabled = task.compatible === false;
         sw.checked = !!task.enabled;
+        pollCheckinStatus();
       }).catch(function () {});
     }
     function wireAccountCheckinSwitch() {
       var sw = enhancePane && enhancePane.querySelector('#wbs-account-checkin-switch');
       if (!sw || WBS_PROFILE_IS_AI || CAPS.checkin === false) return;
+      var runNowBtn = enhancePane.querySelector('#wbs-checkin-run-now');
+      if (runNowBtn) runNowBtn.addEventListener('click', function () { triggerCheckinNow({ toast: true }); });
       sw.addEventListener('change', function () {
         var enabled = !!this.checked;
         sw.disabled = true;
@@ -15902,8 +16038,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ ids: [ACCOUNT_CHECKIN_TASK_ID], action: enabled ? 'enable' : 'disable' }),
         }).then(function () {
-          toast(enabled ? '已开启：将按小时自动签到所有账号' : '已关闭：循环账号静默签到不再自动执行', false, root);
-          return syncAccountCheckinSwitch();
+          toast(enabled ? '已开启：立即检查一轮，之后按小时自动签到所有账号' : '已关闭：循环账号静默签到不再自动执行', false, root);
+          return syncAccountCheckinSwitch().then(function () {
+            // 开启开关立即跑一轮签到检查（复用任务编排），不用干等下一个整点。
+            if (enabled) return triggerCheckinNow({ toast: false, silentBtn: true });
+          });
         }).catch(function (e) {
           toast('设置失败: ' + (e.message || e), true, root);
           return syncAccountCheckinSwitch();
@@ -17755,6 +17894,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     /** 弱提示：复用卡片标题右侧的 wbs-ac-status 小字，4s 后自动清除；若状态常驻显示则暂停，提示结束恢复 */
     function acWeak(msg) {
+      if (WBS_STANDALONE) return;
       var restore = acStatusVisible;
       acStatusVisible = false;
       var st = enhancePane && enhancePane.querySelector('#wbs-ac-status');
@@ -19727,6 +19867,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     /** 按 daemon 状态启动/停止监控（注入后、增强页构建时、开关切换时都会调用） */
     function syncAutoContinueMonitor(d) {
+      // 独立控制台没有宿主会话 DOM 与 controller，不启动空转监控，也不再显示「稍后自动重试」。
+      if (WBS_STANDALONE) {
+        if (acRunning) { acRunning = false; acStopMonitor(); }
+        var st = enhancePane && enhancePane.querySelector('#wbs-ac-status');
+        if (st) st.textContent = '';
+        return;
+      }
       if (CAPS.enhance === false || CAPS.enhance === 'composer') return;
       if (!d) return;
       if (!d.platformSupported || !AC_SUPPORTED) {
@@ -19745,6 +19892,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     /** 每次打开面板时校验：开关开着但本地自定义指令块已丢失（外部重写/误删）→ 请求 daemon 补写（不弹 toast） */
     function acCheckPromptOnOpen() {
+      if (WBS_STANDALONE) return;
       if (CAPS.enhance === false || CAPS.enhance === 'composer') return;
       api('/api/auto-continue').then(function (d) {
         if (!d || !d.ok) return;
@@ -22212,6 +22360,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // Completion events update existing rows without replacing the account list or scroll position.
     var accountRefreshPending = false;
     listen(window, 'keepwork:accounts-updated', function () {
+      try { pollCheckinStatus(); } catch (e) {}
       if (!alive || !state.open || accountRefreshPending) return;
       accountRefreshPending = true;
       setBuildTimeout(function () {
@@ -23234,6 +23383,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var saLoading = document.getElementById('wbs-standalone-loading');
       if (saLoading) saLoading.remove();
       setBuildTimeout(function () { setOpen(true); }, 0);
+      // 独立控制台收不到 CDP 派发的 keepwork:accounts-updated，用轻量签到接口轮询追平后台签到结果。
+      // 打开面板会触发 panelOpened 自动签到，前 45s 每 2s 快轮询，之后每 10s 常速轮询（页面隐藏时暂停）。
+      if (!WBS_PROFILE_IS_AI && CAPS.checkin !== false) {
+        checkinLive.fastUntil = Date.now() + 45000;
+        setBuildInterval(function () {
+          if (!alive || document.hidden) return;
+          checkinLive.tick++;
+          if (Date.now() < checkinLive.fastUntil || checkinLive.tick % 5 === 0) pollCheckinStatus();
+        }, 2000);
+        listen(document, 'visibilitychange', function () { if (!document.hidden) pollCheckinStatus(); });
+        listen(window, 'focus', function () { pollCheckinStatus(); });
+      }
     }
 
     return { destroy: lifecycle.destroy, alive: lifecycle.alive };

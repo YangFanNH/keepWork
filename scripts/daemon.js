@@ -3514,6 +3514,47 @@ async function restoreWorkBuddyWindow(pid) {
   return true;
 }
 
+// 独立控制台「复制并切到 WorkBuddy」：只还原并置前宿主主窗口，绝不模拟键盘或鼠标输入，
+// 避免把剪贴板内容或按键误发到其他窗口。退出码 0=已置前，3=未找到可见主窗口。
+async function focusWorkBuddyWindowNow() {
+  if (!IS_WIN) return { focused: false, unsupported: true };
+  const source = [
+    'using System;',
+    'using System.Diagnostics;',
+    'using System.Runtime.InteropServices;',
+    'public static class KwFocusBridge {',
+    '  delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);',
+    '  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);',
+    '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
+    '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int command);',
+    '  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);',
+    '  public static IntPtr FindMainWindow() {',
+    '    var pids = new System.Collections.Generic.HashSet<uint>();',
+    '    IntPtr preferred = IntPtr.Zero;',
+    '    foreach (var p in Process.GetProcessesByName("WorkBuddy-app")) { pids.Add((uint)p.Id); if (p.MainWindowHandle != IntPtr.Zero && preferred == IntPtr.Zero) preferred = p.MainWindowHandle; }',
+    '    foreach (var p in Process.GetProcessesByName("WorkBuddy")) { pids.Add((uint)p.Id); if (p.MainWindowHandle != IntPtr.Zero && preferred == IntPtr.Zero) preferred = p.MainWindowHandle; }',
+    '    if (preferred != IntPtr.Zero) return preferred;',
+    '    IntPtr found = IntPtr.Zero;',
+    '    EnumWindows((hWnd, lParam) => { uint owner; GetWindowThreadProcessId(hWnd, out owner);',
+    '      if (!pids.Contains(owner) || !IsWindowVisible(hWnd) || GetWindowTextLength(hWnd) <= 0) return true;',
+    '      found = hWnd; return false; }, IntPtr.Zero);',
+    '    return found;',
+    '  }',
+    '  public static void Activate(IntPtr hWnd) { ShowWindowAsync(hWnd, 9); SetForegroundWindow(hWnd); }',
+    '}',
+  ].join('\n');
+  const command = `Add-Type -TypeDefinition @'\n${source}\n'@ -ReferencedAssemblies @('System.dll','System.Core.dll'); $h = [KwFocusBridge]::FindMainWindow(); if ($h -ne [IntPtr]::Zero) { [KwFocusBridge]::Activate($h); exit 0 } else { exit 3 }`;
+  const encoded = Buffer.from(command, 'utf16le').toString('base64');
+  const result = await runCommand('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { timeoutMs: 10000 });
+  if (result.error || result.code !== 0) {
+    log('[console] 置前 WorkBuddy 窗口未成功: ' + (result.error ? result.error.message : 'powershell exit ' + result.code));
+    return { focused: false };
+  }
+  return { focused: true };
+}
+
 function verifiedWindowsWorkBuddyProcesses(binary) {
   if (!binary) throw new Error('未找到 WorkBuddy 可执行文件，无法验证运行中的进程');
   const processes = queryWindowsWorkBuddyProcesses();
@@ -4488,7 +4529,7 @@ function startAutomationRun(task, event = null) {
     }
   }
   const id = 'run_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex');
-  const run = { id, taskId: task.id, status: 'running', startedAt: Date.now(), finishedAt: 0, error: '', logs: [], result: null, navigationSerial: event && event.navigationSerial, pageSessionId: event && event.pageSessionId };
+  const run = { id, taskId: task.id, status: 'running', startedAt: Date.now(), finishedAt: 0, error: '', logs: [], result: null, navigationSerial: event && event.navigationSerial, pageSessionId: event && event.pageSessionId, containsCheckin: stepsContainCheckin(task.steps) };
   const isCancelled = () => run.stopRequested === true || run.status === 'cancelled' || run.superseded === true ||
     (task.trigger.restartOnNavigation && event && (event.navigationSerial !== mainFrameNavigationSerial || event.pageSessionId !== cdpPageSessionId));
   log('[automation-focus-diagnostics] automation:start ' + redactDiagnosticText(JSON.stringify({ runId: id, taskId: task.id, source: event && event.source || '', account: event && event.account || null, cdpTargetUrl: cdp.targetUrl, cdpTargetTitle: cdp.targetTitle }), 4000));
@@ -13073,6 +13114,20 @@ function handleApi(req, res) {
       .catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
   }
 
+  // 独立控制台快捷短语「复制并切到 WorkBuddy」：运行中仅置前主窗口，未运行则拉起。
+  // 不做任何键盘注入，粘贴动作始终由用户在宿主输入框手动完成。
+  if (req.method === 'POST' && p === '/api/client/activate') {
+    const clientRunning = safeClientRunning();
+    if (clientRunning === false) {
+      return relaunchWorkBuddy()
+        .then(() => json(res, 200, { ok: true, launched: true, focused: false }))
+        .catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
+    }
+    return focusWorkBuddyWindowNow()
+      .then((r) => json(res, 200, { ok: true, focused: !!(r && r.focused), unsupported: !!(r && r.unsupported) }))
+      .catch((e) => json(res, 200, { ok: true, focused: false, error: String((e && e.message) || e) }));
+  }
+
   if (req.method === 'GET' && p === '/api/client-temp') {
     return inspectClientTemp(DATA_DIR, PROFILE).then(data => json(res, 200, { ok: true, ...data }))
       .catch(() => json(res, 500, { ok: false, error: '无法统计临时文件，请检查目录权限后重试' }));
@@ -13321,6 +13376,65 @@ function handleApi(req, res) {
       } catch (error) { return json(res, 400, { ok: false, error: error.message }); }
       finally { if (release) release(); }
     });
+  }
+
+  // 轻量签到状态：只读本地 SQLite + 签到缓存与内存中的签到任务运行态，不发任何外部请求。
+  // 独立控制台无 CDP 推送通道，用它按 2~10s 轮询局部刷新「今日已签到」角标，无需刷新整页。
+  if (req.method === 'GET' && p === '/api/accounts/checkin-status') {
+    if (!PROFILE.capabilities.accounts || PROFILE.capabilities.checkin === false) {
+      return json(res, 400, { ok: false, error: '当前客户端不支持账号签到' });
+    }
+    const accounts = listAccountsWithRuntimeTokenCache();
+    const today = todayStr();
+    const cache = loadCheckinCache();
+    const checkinRuns = Array.from(automationRuns.values()).filter((run) => run && (run.taskId === 'daily-account-checkin' || run.containsCheckin));
+    const runningRun = checkinRuns.filter((run) => run.status === 'running').sort((a, b) => b.startedAt - a.startedAt)[0] || null;
+    const lastFinishedRun = checkinRuns.filter((run) => run.status !== 'running' && Number(run.finishedAt) > 0).sort((a, b) => Number(b.finishedAt) - Number(a.finishedAt))[0] || null;
+    return CREDIT_USAGE_STORE.listDailyCheckins(accounts.map((a) => a.uid), today)
+      .catch((error) => {
+        log('[checkin] 轻量读取 SQLite 标记失败: ' + error.message);
+        return {};
+      })
+      .then((dbCheckins) => {
+        let checkedCount = 0;
+        const items = accounts.map((a) => {
+          const c = dbCheckins[a.uid] || cache[a.uid];
+          const checked = c && c.ok && (c.verified === true || classifyCheckinResult({ httpOk: true, code: c.code, message: c.message }).ok)
+            ? c
+            : null;
+          const checkin = checkinDisplayValue(checked, today);
+          if (checkin && checkin.ok) checkedCount++;
+          return { uid: a.uid, checkin };
+        });
+        return json(res, 200, {
+          ok: true,
+          total: items.length,
+          checkedCount,
+          running: !!runningRun,
+          lastRunAt: lastFinishedRun ? Number(lastFinishedRun.finishedAt) : 0,
+          lastRunStatus: lastFinishedRun ? String(lastFinishedRun.status || '') : '',
+          serverTime: Date.now(),
+          accounts: items,
+        });
+      });
+  }
+
+  // 立即执行一轮循环账号静默签到（复用内置任务编排与 running 去重，绕开「事件型任务不支持手动运行」的限制）。
+  if (req.method === 'POST' && p === '/api/accounts/checkin-now') {
+    if (!PROFILE.capabilities.accounts || PROFILE.capabilities.checkin === false) {
+      return json(res, 400, { ok: false, error: '当前客户端不支持账号签到' });
+    }
+    try {
+      const tasks = typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR);
+      const task = tasks.find((item) => item.id === 'daily-account-checkin') || tasks.find((item) => stepsContainCheckin(item.steps));
+      if (!task) return json(res, 404, { ok: false, error: '内置签到任务不存在' });
+      const running = Array.from(automationRuns.values()).find((run) => run && run.status === 'running' && (run.taskId === task.id || run.containsCheckin));
+      if (running) return json(res, 202, { ok: true, alreadyRunning: true, run: automationPublicRun(running) });
+      const run = startAutomationRun(task, { type: 'manual', source: 'checkin-now' });
+      return json(res, 202, { ok: true, run: automationPublicRun(run) });
+    } catch (error) {
+      return json(res, 500, { ok: false, error: String((error && error.message) || error) });
+    }
   }
 
   if (req.method === 'GET' && p === '/api/accounts') {
