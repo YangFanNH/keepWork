@@ -15,6 +15,7 @@ function check(name, cond, detail) {
 }
 
 const inject = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'inject.js'), 'utf8');
+const i18nEn = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'i18n-en.js'), 'utf8');
 const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
 
 console.log('场景 1：后端有权威的「还在跑」清单');
@@ -82,7 +83,8 @@ console.log('场景 5：切换入口接上闸门');
   check('点了继续会重放切换请求', /return openBusyGate[\s\S]{0,400}?return send\(\);/.test(send));
   check('取消标记 cancelled，不当失败弹红字', /已取消切换：会话仍在运行/.test(send) && /busyCancelled\.cancelled = true/.test(send));
   check('重放有次数上限，不会无限循环', /if \(attempt > 6\) throw error;/.test(send));
-  check('有英文文案', /'All sessions stopped\. You can switch now'/.test(inject));
+  // 英文词典已抽到 i18n-en.js 按需加载；文案必须仍保留在英文词典中。
+  check('有英文文案', /'All sessions stopped\. You can switch now'/.test(i18nEn));
 }
 
 console.log('场景 6：探针不再被「标题里带停止」的元素骗到');

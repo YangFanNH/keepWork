@@ -633,6 +633,27 @@ const RULES = [
     why: '旧实现把缓存写在 return 之后（不可达）并缓存未替换占位符的 source，needle 只查字面量导致假绿；行为回归见 tools/test-inject-script-cache.js',
   },
   {
+    id: 'daemon-runtime-module-api',
+    file: 'daemon.js',
+    needle: "p === '/api/runtime-module'",
+    title: '运行时大模块按需下发接口（markdown / i18n-en / toast / picker，需 API_TOKEN 鉴权）',
+    why: '官方覆盖 daemon.js 后若缺少该接口，inject.js 的懒加载会全部失败（依赖各点降级兜底）',
+  },
+  {
+    id: 'inject-runtime-module-lazy',
+    file: 'inject.js',
+    needle: 'function ensureRuntimeModule(name)',
+    title: '运行时大模块懒加载统一入口（同模块 Promise 去重、失败可重试、无 eval）',
+    why: '注入脚本若被官方覆盖回旧版全内联，或删掉懒加载入口导致 toast/markdown/词典失效',
+  },
+  {
+    id: 'i18n-en-dictionary-file',
+    file: 'i18n-en.js',
+    needle: 'window.__wbsI18nEnDict = {',
+    title: '英文界面词典独立文件（仅英文模式按需加载，幂等写入）',
+    why: '词典从 inject.js 抽出后若被官方更新覆盖丢失，英文模式翻译整体失效',
+  },
+  {
     id: 'daemon-devtools-frame-fast-path',
     file: 'daemon.js',
     needle: "msg.indexOf('screencastVisibilityChanged') >= 0",

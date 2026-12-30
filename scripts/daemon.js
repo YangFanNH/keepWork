@@ -5332,6 +5332,35 @@ async function injectWidget(reason, executionContextId) {
     });
 }
 
+// 运行时大模块按需懒加载（2026-12-30）：默认注入脚本只带主面板，英文词典(91KB)、
+// Markdown 渲染器(89KB)、Toast 运行时(160KB)、自动化拾取器(23KB) 不再同步内嵌；
+// 由 POST /api/runtime-module 按需下发（受 X-keepWork-Token 鉴权保护）。
+// 源文件按指纹缓存，只读一次；readFileSync(path.join(__dirname,...)) 保持字面量供打包闭包扫描。
+const RUNTIME_MODULE_SPECS = {
+  'i18n-en': { file: 'i18n-en.js', read: () => fs.readFileSync(path.join(__dirname, 'i18n-en.js'), 'utf8') },
+  markdown: { file: 'markdown-preview.js', read: () => fs.readFileSync(path.join(__dirname, 'markdown-preview.js'), 'utf8') },
+  toast: { file: 'toast-runtime.js', read: () => fs.readFileSync(path.join(__dirname, 'toast-runtime.js'), 'utf8') },
+  picker: { file: 'automation-picker.js', read: () => fs.readFileSync(path.join(__dirname, 'automation-picker.js'), 'utf8') },
+};
+const runtimeModuleCache = new Map();
+function loadRuntimeModuleSource(name) {
+  const spec = RUNTIME_MODULE_SPECS[name];
+  if (!spec) return null;
+  const file = path.join(__dirname, spec.file);
+  let stamp = '';
+  try {
+    const info = fs.statSync(file);
+    stamp = `${info.mtimeMs}:${info.size}:${info.ctimeMs}`;
+  } catch (_) {
+    return null;
+  }
+  const cached = runtimeModuleCache.get(name);
+  if (cached && cached.stamp === stamp) return cached.code;
+  const code = spec.read();
+  runtimeModuleCache.set(name, { stamp, code });
+  return code;
+}
+
 function buildInjectScript() {
   // 注入同一页面/多窗口共用拼好的字符串。源文件 mtime+size、端口、令牌、profile
   // 和平台任一变化才重建；失败不缓存，下一次调用重新读取并抛出真实错误。
@@ -5342,17 +5371,22 @@ function buildInjectScript() {
   const cacheKey = [
     HOST, ACTUAL_PORT, API_TOKEN, PROFILE.id, PROFILE.kind, DAEMON_VERSION, process.platform,
     JSON.stringify(PROFILE.capabilities || {}), JSON.stringify(PROFILE.appName || ''),
+    process.env.KEEPWORK_INLINE_RUNTIME_ASSETS === '1' ? 'inline' : 'lazy',
     statFile(__filename), statFile(path.join(__dirname, 'renderer-api-bridge.js')),
     statFile(path.join(__dirname, 'markdown-preview.js')), statFile(path.join(__dirname, 'toast-runtime.js')),
     statFile(path.join(__dirname, 'workbuddy-compat.js')), statFile(path.join(__dirname, 'host-compat.js')),
     statFile(path.join(__dirname, 'inject.js')), statFile(path.join(__dirname, 'automation-picker.js')),
+    statFile(path.join(__dirname, 'i18n-en.js')),
     statFile(path.join(__dirname, 'assets', 'keepwork-app-icon-source.svg')),
     statFile(path.join(__dirname, 'assets', 'keepwork-logo.svg')),
     statFile(path.join(__dirname, 'assets', 'workbuddy-buddy-mark.svg')),
   ].join('|');
   if (injectScriptCache && injectScriptCache.key === cacheKey) return injectScriptCache.script;
-  const markdownScript = fs.readFileSync(path.join(__dirname, 'markdown-preview.js'), 'utf8');
-  const toastScript = fs.readFileSync(path.join(__dirname, 'toast-runtime.js'), 'utf8');
+  // 回退开关：KEEPWORK_INLINE_RUNTIME_ASSETS=1 恢复全部内联（不需要重新发包即可回滚懒加载）。
+  const inlineRuntime = process.env.KEEPWORK_INLINE_RUNTIME_ASSETS === '1';
+  const markdownScript = inlineRuntime ? loadRuntimeModuleSource('markdown') : '';
+  const toastScript = inlineRuntime ? loadRuntimeModuleSource('toast') : '';
+  const i18nScript = inlineRuntime ? loadRuntimeModuleSource('i18n-en') : '';
   const compatScript = fs.readFileSync(path.join(__dirname, 'workbuddy-compat.js'), 'utf8');
   // 宿主版本兼容判定：面板据此渲染常驻角标（宿主次版本一变，选择器可能静默失效）
   const hostCompatScript = fs.readFileSync(path.join(__dirname, 'host-compat.js'), 'utf8');
@@ -5361,8 +5395,10 @@ function buildInjectScript() {
   if (!injectScript.includes(anchor)) {
     throw new Error('自动化拾取器注入锚点不存在');
   }
-  const automationPickerCode = fs.readFileSync(path.join(__dirname, 'automation-picker.js'), 'utf8');
-  injectScript = injectScript.replace(anchor, automationPickerCode + '\n' + anchor);
+  if (inlineRuntime) {
+    const automationPickerCode = loadRuntimeModuleSource('picker');
+    if (automationPickerCode) injectScript = injectScript.replace(anchor, automationPickerCode + '\n' + anchor);
+  }
   // 组件内通过 fetch 调用本机 API，注入时写入实际端口
   // Only keepWork's source uses this private HTML sink. Never replace the
   // host's innerHTML setter: official DOM keeps its Trusted Types enforcement.
@@ -5383,7 +5419,7 @@ function buildInjectScript() {
     Object.defineProperty(Element.prototype,'__wbsInsertAdjacentHTML',{configurable:true,
       value:function(position,v){return adjacent.call(this,position,html(v));}});
   })();\n` : '';
-  let source = (PROFILE.kind === 'codebuddy' ? rendererBridgeSource() : '') + toastScript + '\n' + compatScript + '\n' + hostCompatScript + '\n' + injectScript;
+  let source = (PROFILE.kind === 'codebuddy' ? rendererBridgeSource() : '') + i18nScript + toastScript + '\n' + compatScript + '\n' + hostCompatScript + '\n' + injectScript;
   if (PROFILE.kind === 'codebuddy') source = source.replace(/\.innerHTML\b/g, '.__wbsHTML').replace(/\binnerHTML\s*:/g, '__wbsHTML:').replace(/\.outerHTML\b/g, '.__wbsOuterHTML').replace(/\.insertAdjacentHTML\b/g, '.__wbsInsertAdjacentHTML');
   // Keep the sanitizer outside the legacy innerHTML sink rewrite.
   const finalScript = (trustedTypesBootstrap + markdownScript + '\n' + source)
@@ -13092,6 +13128,45 @@ function handleApi(req, res) {
         browser: (opened && opened.browser) || null,
       });
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
+  }
+
+  // 运行时大模块按需下发（markdown / i18n-en / toast / picker）：受 API_TOKEN 鉴权保护，
+  // 不在 PUBLIC_API_PATHS。CDP 面板用 Runtime.evaluate 推入当前页面；CodeBuddy 用各 IDE 页
+  // 连接推送（页面侧 __wbsApiFetch 桥接回复）；独立控制台无 CDP 时把源码返回给页面，
+  // 由 inject.js 用 Blob <script> 注入（避免 eval 受页面 CSP 限制）。
+  if (req.method === 'POST' && p === '/api/runtime-module') {
+    return readBody(req).then(async (body) => {
+      const name = String(body && body.name || '').trim();
+      const code = loadRuntimeModuleSource(name);
+      if (!code) return json(res, 400, { ok: false, error: '未知的运行时模块' });
+      if (PROFILE.kind === 'codebuddy' && idePages && idePages.size) {
+        let delivered = 0;
+        for (const entry of idePages.values()) {
+          if (!entry || entry.closed || !entry.ws || entry.ws.readyState !== 1) continue;
+          try {
+            const sent = await ideSend(entry, 'Runtime.evaluate', { expression: code, returnByValue: false });
+            if (sent && sent.exceptionDetails) throw new Error('模块执行异常');
+            delivered += 1;
+          } catch (error) {
+            log('[runtime-module] IDE 页面推送失败: ' + name + ' ' + (error && error.message || error));
+          }
+        }
+        if (delivered > 0) return json(res, 200, { ok: true, delivered: 'ide', count: delivered });
+      }
+      if (cdp.connected) {
+        try {
+          const sent = await cdpSend('Runtime.evaluate', { expression: code, returnByValue: false });
+          if (sent && sent.exceptionDetails) throw new Error('模块执行异常');
+          return json(res, 200, { ok: true, delivered: 'cdp' });
+        } catch (error) {
+          log('[runtime-module] CDP 推送失败，回退页面内加载: ' + name + ' ' + (error && error.message || error));
+        }
+      }
+      return json(res, 200, { ok: true, delivered: 'inline', code });
+    }).catch((error) => {
+      log('[runtime-module] 下发失败: ' + (error && error.message || error));
+      return json(res, 500, { ok: false, error: '运行时模块下发失败' });
+    });
   }
 
   // 独立控制台「打开 WorkBuddy」按钮专用：仅在未运行时启动宿主（受 API_TOKEN 鉴权保护）。

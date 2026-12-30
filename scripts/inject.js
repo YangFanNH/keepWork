@@ -2193,6 +2193,60 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   var WBS_BRAND = CAPS.appName || (WBS_PROFILE_IS_AI ? 'keepWork AI' : 'keepWork');
   var WBS_PANEL_TITLE = CAPS.apiTransport === 'cdp' ? 'keepWork' : WBS_BRAND;
 
+  // ===== 运行时大模块按需懒加载 =====
+  // 英文词典 / Markdown 渲染器 / Toast 运行时 / 自动化拾取器不再随主面板同步内嵌：
+  // 首次真正用到时才走带 X-keepWork-Token 的 POST /api/runtime-module。daemon 在
+  // CDP/CodeBuddy 模式用 Runtime.evaluate 直接推入页面；独立控制台模式返回源码，
+  // 这里用 Blob <script> 注入（不走 eval，兼容页面 CSP）。同模块只拉一次，失败不缓存 Promise。
+  var runtimeModulePromises = Object.create(null);
+  var runtimeModuleReady = {
+    markdown: function () { return !!(window.__wbsMarkdownPreview && window.__wbsMarkdownPreview.render); },
+    toast: function () { return !!(window.__wbsToastRuntime && window.__wbsToastRuntime.show); },
+    'i18n-en': function () { return !!window.__wbsI18nEnDict; },
+    picker: function () { return typeof window.__wbsStartAutomationPicker === 'function'; }
+  };
+  function injectRuntimeModuleScript(name, code) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var blob = new Blob([code], { type: 'text/javascript' });
+        var url = URL.createObjectURL(blob);
+        var script = document.createElement('script');
+        script.src = url;
+        script.setAttribute('data-wbs-runtime-module', name);
+        script.onload = function () { try { URL.revokeObjectURL(url); } catch (_) {} try { script.remove(); } catch (_) {} resolve(); };
+        script.onerror = function () { try { URL.revokeObjectURL(url); } catch (_) {} try { script.remove(); } catch (_) {} reject(new Error('运行时模块加载失败: ' + name)); };
+        (document.head || document.documentElement).appendChild(script);
+      } catch (error) { reject(error); }
+    });
+  }
+  function ensureRuntimeModule(name) {
+    var key = String(name || '');
+    var ready = runtimeModuleReady[key];
+    if (!ready) return Promise.reject(new Error('未知的运行时模块: ' + key));
+    if (ready()) return Promise.resolve();
+    if (runtimeModulePromises[key]) return runtimeModulePromises[key];
+    var pending = api('/api/runtime-module', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: key })
+    }).then(function (res) {
+      if (res && typeof res.code === 'string' && res.code) {
+        return injectRuntimeModuleScript(key, res.code).then(function () {
+          if (!ready()) throw new Error('运行时模块未就绪: ' + key);
+        });
+      }
+      if (!ready()) throw new Error('运行时模块未就绪: ' + key);
+    }).catch(function (error) {
+      delete runtimeModulePromises[key];
+      throw error;
+    });
+    runtimeModulePromises[key] = pending;
+    return pending;
+  }
+  // 控制台/排查可按需拉取（如 automation-picker 当前无活跃 UI 入口）：
+  //   await __wbsEnsureRuntimeModule('picker'); __wbsStartAutomationPicker();
+  window.__wbsEnsureRuntimeModule = ensureRuntimeModule;
+
   // IDE 与 Agents 共用下方的 keepWork 面板；旧浮层不再调用。
 
   // User-facing strings are translated at the injected root so dynamically-built
@@ -2202,744 +2256,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   var WBS_INITIAL_AUTO_COPY_ALL_KEY = 'keepwork.initial.autoCopyAllSessions.' + PROFILE_ID;
   var WBS_ACCOUNT_NOTE_HOVER_KEY = 'keepwork.account.noteHover.' + PROFILE_ID;
   var WBS_GROWTH_PLAN_HOVER_KEY = 'keepwork.account.growthPlanHover.' + PROFILE_ID;
-  var WBS_I18N_EN = {
-    '未分组': 'Ungrouped',
-    '分组': 'Group',
-    '管理分组': 'Manage groups',
-    '未出现在当前列表': 'Not in the current list',
-    '还没有分组：先起个名字，再把工作目录勾进来。': 'No groups yet. Name one, then tick the workspaces to include.',
-    '分组名称': 'Group name',
-    '读取工作目录失败，请关闭后重新打开分组管理。': 'Could not load working directories. Close and reopen group management to retry.',
-    '暂无可选工作目录': 'No working directories available',
-    '暂时无法读取会话名称': 'Session names are temporarily unavailable',
-    '更多会话': 'More sessions',
-    '正在读取工作目录…': 'Loading working directories…',
-    '分组颜色': 'Group color',
-    '个目录': 'workspaces',
-    '重命名': 'Rename',
-    '新增分组': 'New group',
-    '确认删除？': 'Delete group?',
-    '请输入分组名称': 'Enter a group name',
-    '分组名称已存在': 'This group name already exists',
-    '成员目录': 'Member workspaces',
-    '新分组名称': 'New group name',
-    '创建': 'Create',
-    '确认删除': 'Confirm delete',
-    '客户端临时文件': 'Client temporary files',
-    '仅清理当前客户端 7 天未修改的临时项目，保留近期文件和官方更新缓存。请先保存需要的临时产物并结束任务。': 'Clean only temporary items unchanged for 7 days in this client. Recent files and official update caches are kept. Save any needed temporary work and end tasks first.',
-    '点击统计查看占用': 'Calculate to view usage',
-    '统计占用': 'Calculate usage',
-    '下次启动清理': 'Clean on next launch',
-    '取消清理': 'Cancel cleanup',
-    '已安排：完全退出客户端并结束相关任务后，通过': 'Scheduled: fully quit the client and end related tasks, then launch through',
-    ' 再次启动时清理。': ' to clean temporary files.',
-    '占用 ': 'Used ',
-    ' · 可清理 ': ' · Eligible ',
-    '（统计不完整，无法读取的项目将保留）': ' (Partial scan; unreadable items will be kept)',
-    ' · 上次已清理 ': ' · Last cleaned ',
-    '（部分项目已跳过）': ' (Some items were skipped)',
-    '正在统计临时文件…': 'Calculating temporary file usage…',
-    '统计失败，请重试': 'Could not calculate usage. Try again',
-    '安排清理临时文件？': 'Schedule temporary file cleanup?',
-    '清理无法撤销。请保存需要的临时产物，完全退出客户端并结束相关任务，再通过 keepWork 启动。仅处理 7 天未修改的临时项目，保留官方更新缓存；账号备份和正式会话目录不在清理范围内。': 'Cleanup cannot be undone. Save needed temporary work, fully quit the client and end related tasks, then launch through keepWork. Only temporary items unchanged for 7 days are eligible. Official update caches, account backups and session directories are excluded.',
-    '清理无法撤销。请保存需要的临时产物，完全退出客户端并结束相关任务，再通过 keepWork AI 启动。仅处理 7 天未修改的临时项目，保留官方更新缓存；账号备份和正式会话目录不在清理范围内。': 'Cleanup cannot be undone. Save needed temporary work, fully quit the client and end related tasks, then launch through keepWork AI. Only temporary items unchanged for 7 days are eligible. Official update caches, account backups and session directories are excluded.',
-    '安排清理': 'Schedule cleanup',
-    '无法统计临时文件，请检查目录权限后重试': 'Cannot calculate temporary file usage. Check folder permissions and try again.',
-    '当前客户端不支持此清理请求': 'This client does not support this cleanup request.',
-    '保存清理请求失败，请重试': 'Could not save the cleanup request. Try again.',
-    '个人版与企业版共用官方会话 UID，无法可靠区分会话归属，已停止同步；账号备份和切换仍可使用': 'Personal and enterprise accounts share an official session UID. Sync stopped because ownership is ambiguous; account backup and switching remain available',
-    '会话数据库正被占用，请稍后重新同步': 'Session database is busy. Please retry later',
-    '没有读取或写入会话文件的权限，请检查文件权限后重新同步': 'Cannot access session files. Check permissions and retry',
-    '会话数据库或文件不存在，请确认 WorkBuddy 已正常启动后重新同步': 'Session database or file is missing. Start WorkBuddy and retry',
-    '磁盘空间不足，请释放空间后重新同步': 'Disk is full. Free space and retry',
-    '会话数据库无法读取，请先检查 WorkBuddy 是否能正常打开会话': 'Session database is unreadable. Check whether WorkBuddy can open sessions',
-    '会话数据库结构不兼容，请更新 keepWork 后重新同步': 'Session database schema is incompatible. Update keepWork and retry',
-    '同步任务异常中断，请稍后重新同步；若仍失败，请反馈客户端版本及同步阶段': 'Sync task interrupted. Retry later; if it persists, report the client version and sync stage',
-
-    '任务失败': 'Task failed',
-    '同步任务': 'Sync task',
-    '请查看明细': 'Please view details',
-    '同步任务异常中断，请稍后重新同步': 'Sync task interrupted. Please retry later',
-    '企业身份的个性化目录尚未确认，暂不支持共享个性化': 'Enterprise personalization directory is unverified; sharing is unavailable',
-    "同步个性化": "Sync personalization",
-    "不再提醒": "Don't remind me again",
-    "了解同步个性化": "About personalization sync",
-    "同步个性化设置": "Sync personalization settings",
-    "让所有账号使用同一份个性化设置，修改后随账号切换一起更新。原有设置会自动备份。不包含「管理记忆」中的云端记忆。": "Use the same personalization settings across accounts. Changes sync when switching accounts. Existing settings are backed up. Cloud memory in Manage Memory is not included.",
-    "各账号独立": "Separate per account",
-    "所有账号共享": "Share across accounts",
-    "所有账号使用同一份个性化设置。": "Use the same personalization settings across accounts.",
-    "每个账号使用各自的个性化设置，已同步的内容会保留。": "Use separate personalization settings per account. Previously synced copies are kept.",
-    "共享设置来源": "Shared settings source",
-    "升级前共用的设置": "Settings shared before the upgrade",
-    "未设置": "Not set up",
-    "这是升级前所有账号共用的设置。": "These settings were shared by all accounts before the upgrade.",
-    "请先在任一账号设置个性化。": "Set up personalization in any account first.",
-    "个性化设置加载失败，请重新打开": "Could not load personalization settings. Reopen to retry.",
-    "设置已保存，刷新 WorkBuddy 后生效": "Saved. Reload WorkBuddy to apply.",
-    "请选择已完成设置的账号": "Choose an account that has been set up",
-    "当前账号已变化，请重新打开设置": "The account changed. Reopen settings.",
-    "来源个性化设置已变化，请重新选择": "The source changed. Select it again.",
-
-    "个性化设置复制完成，已保留修复前备份": "Personalization settings copied; original settings backed up",
-    "当前客户端不支持个性化设置修复": "Personalization repair is unavailable for this client",
-    "个性化设置已复制并刷新窗口": "Personalization settings copied and window refreshed",
-    "个性化设置已复制，下次刷新窗口后生效": "Personalization settings copied; refresh the window to apply",
-    "请先确认复制个性化设置": "Confirm copying personalization settings first",
-    "该账号无需修复或没有可用来源": "No repair needed or no available source",
-    "目标个性化设置已变化，请重新查看并确认": "Target personalization settings changed; review and confirm again",
-    "个性化设置来源无效": "Invalid personalization source",
-    "个性化设置路径不能包含符号链接": "Personalization paths must not contain symbolic links",
-    "个性化设置文件过大，未执行复制": "Personalization file too large; copy canceled",
-    "个性化设置状态文件无效，请先手动检查": "Invalid personalization state; inspect it manually first",
-    "个性化设置必须为普通文件": "Personalization files must be regular files",
-    "复制失败且回滚未完成，请从 keepWork 的 persona 备份目录恢复": "Copy and rollback failed; restore from the keepWork persona backup directory",
-    "迁移状态文件过大": "Migration state file too large",
-    "账号格式无效": "Invalid account ID",
-    '账号备注': 'Account note',
-    '鼠标悬浮显示账号备注': 'Show account note on hover',
-    '查看或编辑账号备注': 'View or edit account note',
-    '暂无备注，点击添加…': 'No note yet. Click to add…',
-    '未保存 ·': 'Unsaved ·',
-    '已保存': 'Saved',
-    '无效的账号': 'Invalid account',
-    '备注不能超过 2000 个字符': 'Notes must be text and no longer than 2000 characters',
-    '账号不存在或已删除': 'Account not found or deleted',
-
-    '导出会话会在后台完成，文件保存到下载目录。': 'Export runs in the background and saves to Downloads.',
-    '正在准备导出…': 'Preparing export…', '正在导出会话…': 'Exporting sessions…',
-    '正在取消导出…': 'Cancelling export…', '会话导出已取消': 'Session export cancelled',
-    '正在导出会话，请等待完成或取消': 'An export is already running. Wait or cancel it.',
-    '下载目录空间不足，请释放空间后重试': 'Downloads is out of space. Free up space and retry.',
-    '后台运行': 'Run in background', '会话导出完成': 'Session export complete', '会话导出失败': 'Session export failed',
-    'WorkBuddy 登录桥接不可用': 'WorkBuddy login bridge unavailable',
-    '导出进度暂时无法读取，正在重试…': 'Could not read export progress. Retrying…',
-    '取消导出': 'Cancel export', '打开导出目录': 'Open export folder',
-    '导出进度': 'Export progress', '导出任务不存在': 'Export job not found', '导出尚未完成': 'Export is not finished',
-    '无法打开导出目录': 'Could not open export folder',
-    '接管主题': 'Manage theme',
-    '关闭后，加载和切换账号时保留 WorkBuddy 的主题': 'When off, keep the WorkBuddy theme on load and account switches',
-    '无效的开关状态': 'Invalid switch state',
-    '释放主题接管失败': 'Could not release theme control',
-    '总大小': 'Total size',
-    '初始化设置': 'Initial setup',
-    '切换账号自动同步所有会话': 'Automatically sync all sessions when switching accounts',
-    '同步定时任务': 'Sync scheduled tasks',
-    '切换账号时保持所有已保存账号的定时任务一致，包括重命名和删除': 'Keep scheduled tasks identical across saved accounts on switch, including renames and deletions',
-    '已同步': 'Synced',
-    '已同步定时任务': 'Scheduled tasks synced',
-    '个定时任务': ' scheduled task(s)',
-    '已开启同步定时任务': 'Scheduled task sync enabled',
-    '已关闭同步定时任务': 'Scheduled task sync disabled',
-    '同步定时任务设置失败: ': 'Could not save scheduled task sync: ',
-    '开启后，切换账号时会自动同步当前账号的全部会话，包括之后新增的会话。': 'When enabled, switching accounts automatically syncs all sessions for the current account, including new sessions added later.',
-    '选择切换账号时是否自动同步会话。此设置之后也可以在「会话」页面修改。': 'Choose whether to sync sessions automatically when switching accounts. You can change this later on the “Sessions” page.',
-    '保存失败，请重试': 'Save failed, please try again',
-    '所选账号全部会话的大小，不受时间和大小筛选影响': 'Total size of all sessions for the selected account, regardless of time and size filters',
-    '会话大小（消息和附件）': 'Session size (messages and attachments)',
-    '筛选会话大小': 'Filter session size',
-    '大小': 'Size',
-    '未同步': 'Not synced', '分叉会话尚未同步，请重试': 'The branched session has not been synced. Try again',
-    '已复制分叉副本，原会话已保留': 'Branch copied as a separate session; the original was preserved',
-    '账号正在切换，请稍后重试': 'Account switching is in progress. Try again later',
-    '无法确认会话状态，请连接 WorkBuddy 后重试': 'Cannot check session status. Connect WorkBuddy and try again',
-    '无法确认会话状态，请等待面板加载后重试': 'Cannot check session status. Wait for the panel to load and try again',
-    '当前账号有会话仍在运行，请等待完成或停止后再同步': 'This account has running sessions. Wait for them to finish or stop them before syncing',
-    '已暂停切换：还有 ': 'Switching paused: ', ' 个会话在运行': ' session(s) still running', '会话已全部停止，可以切换': 'All sessions stopped. You can switch now',
-    '这些会话仍在生成或写入消息文件。现在切换，随后的同步会读到半截内容而失败（「会话文件正在变化」）。请先回到会话里停止它们。': 'These sessions are still generating or writing message files. Switching now makes the following sync read a half-written file and fail (“session files are changing”). Stop them first.',
-    '停止方式：点会话里的「停止」按钮（或等它答完）。检测每 2.5 秒自动刷新，全部停止后「继续切换」会自动变为可点。': 'How to stop: click Stop inside the session (or wait for it to finish). The check refreshes every 2.5 seconds; “Continue switching” unlocks once nothing is running.',
-    '所有会话已停止，可以继续切换。': 'All sessions have stopped. You can continue switching.',
-    '定位': 'Locate', '重新检测': 'Check again', '剩余 ': 'Remaining ', '已全部停止': 'All stopped',
-    '界面探针暂不可用，本次按会话库状态判定；如已全部停止仍被拦，请刷新窗口再看。': 'The live probe is unavailable, so the session store decides. If everything is stopped and you are still blocked, refresh the window.',
-    '会话全部停止后可继续': 'Continue after all sessions stop', '检测失败：': 'Check failed: ',
-    '已定位到该会话，请点「停止」后再切换': 'Located the session. Click Stop, then switch',
-    '已全部停止但仍被拦住？强制切换': 'All stopped but still blocked? Force switch',
-    '再点一次确认：同步可能读到正在写入的会话而失败': 'Click again to confirm: the sync may read a session that is still being written and fail',
-    '会话同步尚未完成，请稍后切换账号': 'Session sync is still in progress. Switch accounts after it finishes',
-    '源会话已变化，请重试': 'The source session changed. Try again',
-    '目标账号存在多个同源副本，已保留全部内容': 'The target account has multiple copies of this session. All content was preserved',
-    '会话记录正在变化，请稍后重试': 'Session records are changing. Try again later',
-    '会话已分叉，已保留双方内容；不再支持重置后覆盖': 'Both branches were preserved. Resetting to overwrite is no longer supported',
-    '无效的会话文件路径': 'Invalid session file path',
-    '会话文件包含符号链接，未同步': 'Session files contain a symbolic link. Sync was skipped',
-    '无效的会话标识': 'Invalid session identifier',
-    '会话目录包含符号链接，未同步': 'The session directory is a symbolic link. Sync was skipped',
-    '会话目录无法读取': 'Cannot read the session directory',
-    '会话文件无法读取': 'Cannot read session files',
-    '会话文件类型不受支持': 'Unsupported session file type',
-    '会话超过 100 MB，同步可能较慢': 'Session exceeds 100 MB; syncing may take longer',
-    '会话文件正在变化，请稍后重试': 'Session files are changing. Try again later',
-    '会话产物索引损坏，未同步': 'The session artifact index is corrupt. Sync was skipped',
-    '会话消息文件不唯一，未同步': 'Multiple message files found for this session. Sync was skipped',
-    '会话消息文件为空，未同步': 'The session message file is empty. Sync was skipped',
-    '会话消息文件未写完或已损坏，未同步': 'The session message file is incomplete or corrupt. Sync was skipped',
-    '会话消息格式不受支持，未同步': 'Unsupported session message format. Sync was skipped',
-    '会话消息文件没有消息，未同步': 'No messages found in the session file. Sync was skipped',
-    '双方会话消息文件均缺失，未同步': 'Both session message files are missing. Sync was skipped',
-    '会话消息缺失且附属文件不一致，未覆盖': 'Messages are missing and supporting files differ. No content was overwritten',
-    '无效的会话同步目标': 'Invalid session sync target',
-    '目标会话正在变化，已停止同步': 'The target session is changing. Sync was stopped',
-    '源会话正在变化，已停止同步': 'The source session is changing. Sync was stopped',
-    '会话文件校验失败': 'Session file verification failed',
-    '收起': 'Collapse',
-    '输入框仍有内容，未确认发送；不会自动重发': 'The composer still contains text, so sending was not confirmed. It will not be retried automatically',
-    '派猫猫旅行': 'Send Buddy traveling',
-    '自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 keepWork 1.2.66 或更新版本。': 'Select an owned Buddy, send it traveling, and claim travel gifts. Accounts without an adopted Buddy are skipped until the agreement is accepted and Buddy is unlocked on the official site. Requires keepWork 1.2.66 or later.',
-    '账号 {account}：开始检查猫猫旅行': 'Account {account}: Checking Buddy travel', '当前 Buddy 查询失败': 'Could not load current Buddy', 'Buddy 列表查询失败': 'Could not load Buddy list',
-    '账号 {account}：尚未领养 Buddy，跳过旅行；请先在官网同意领养协议并解锁': 'Account {account}: No adopted Buddy. Accept the agreement and unlock Buddy on the official site first.',
-    '选择当前 Buddy 失败': 'Could not select current Buddy', '账号 {account}：已选择拥有的 Buddy': 'Account {account}: Selected an owned Buddy', '账号 {account}：Buddy 查询或选择失败：{reason}': 'Account {account}: Buddy lookup or selection failed: {reason}',
-    'Buddy 旅行状态查询失败': 'Could not load Buddy travel status', '账号 {account}：当前旅行状态 {state}': 'Account {account}: Current travel status {state}', '旅行礼物领取失败': 'Could not claim travel gift',
-    '账号 {account}：旅行礼物领取成功': 'Account {account}: Travel gift claimed', '领取后旅行状态查询失败': 'Could not load travel status after claim', '账号 {account}：今日旅行次数已用完': 'Account {account}: No travel attempts left today',
-    '派出前当前 Buddy 查询失败': 'Could not load current Buddy before departure', '旅行地点查询失败': 'Could not load travel destinations', 'Buddy 派出失败': 'Buddy departure failed',
-    '账号 {account}：Buddy 已派出旅行': 'Account {account}: Buddy departed', '账号 {account}：暂无可用旅行地点': 'Account {account}: No travel destinations available', '账号 {account}：尚未选择 Buddy，暂不派出': 'Account {account}: No Buddy selected; skipping departure',
-    '账号 {account}：今天已经处理过旅行，跳过': 'Account {account}: Travel already handled today; skipping', '账号 {account}：旅行处理失败：{reason}': 'Account {account}: Travel failed: {reason}', '部分账号 Buddy 操作失败，请查看运行记录': 'Some Buddy actions failed. Check the run log.',
-    '账号设置': 'Account settings', '悬浮窗口': 'Hover popovers', '排序方式': 'Sort by', '积分不足时的账号切换建议': 'Suggest switching accounts when credits run low',
-    '查询失败，请重新选择时间重试': 'Query failed. Select a time range to retry.',
-    '查询已中断，请重新选择时间重试': 'Query interrupted. Select a time range to retry.',
-    '无法读取查询进度，请重新选择时间重试': 'Could not read progress. Select a time range to retry.',
-    '趋势分组': 'Trend grouping', '筛选折线': 'Filter lines', '统计时间': 'Statistics period',
-    '总览': 'Overview', '按账号': 'By account', '按模型': 'By model', '总量': 'Total', '模型用量': 'Model usage', '其他': 'Other', 'Token（输入 + 输出）': 'Tokens (input + output)', 'Token（总量）': 'Total tokens', '输入 + 输出': 'Input + output',
-    '未识别模型': 'Unknown model', '未关联账号': 'Unassigned account', '暂无分组数据': 'No breakdown data',
-    '解锁后未读取到最新状态': 'Could not load the latest status after unlocking',
-    'Buddy 已解锁': 'Buddy unlocked', 'Buddy 解锁成功': 'Buddy unlocked', '解锁 Buddy 失败': 'Could not unlock Buddy',
-    '解锁中': 'Unlocking', '解锁 Buddy': 'Unlock Buddy',
-    '查询失败，请重新选择时间或账号重试': 'Query failed. Select a time range or account to retry.',
-    '查询已中断，请重新选择时间或账号重试': 'Query interrupted. Select a time range or account to retry.',
-    '无法读取查询进度，请重新选择时间或账号重试': 'Could not read progress. Select a time range or account to retry.',
-    '积分（部分日期加载中）': 'credits (some dates are loading)',
-    '日期数据加载中': 'Loading date records',
-
-    '直接查询官方积分用量': 'Live credit usage from the official service',
-    '重新查询最新积分用量': 'Refresh credit usage from the official service',
-    '正在查询积分用量…': 'Querying credit usage…',
-    '积分查询进度': 'Credit query progress',
-    '积分消耗': 'Credits used',
-    '积分获取': 'Credits granted',
-    '消耗': 'Used', '获取': 'Granted', '差额': 'Difference', '差额（获取 − 消耗）': 'Difference (granted − used)',
-    '领取时间': 'Granted at',
-    '获取按积分包到账时间统计，含已用光与已到期部分；差额 = 获取 − 消耗，到期未用完的积分不计入余额。': 'Grants are counted by package delivery time, including used-up and expired packs. Difference = granted − used; credits that expired unused are not part of the balance.',
-    ' 的获取记录不可用，仅显示消耗。': ' grant records unavailable; only usage is shown.',
-    '积分（部分账号查询失败）': 'credits (some accounts failed)',
-    '查询失败，暂无数据': 'Query failed; no data',
-    '查询失败，请点击刷新重试': 'Query failed. Click Refresh to retry.',
-    '已查询': 'Queried ',
-    '查询成功': 'Query succeeded for ',
-    ' 个账号；结果不完整。': ' accounts; results are incomplete.',
-    '查询时间：': 'Queried at: ',
-    '查询已中断，请点击刷新重试': 'Query interrupted. Click Refresh to retry.',
-    '无法读取查询进度，请点击刷新重试': 'Could not read query progress. Click Refresh to retry.',
-    '另一个积分查询正在进行，请稍后重试': 'Another credit query is running. Please retry shortly.',
-    '记录未完整获取，请稍后重试': 'Could not retrieve all records. Please retry later.',
-    '* 表示部分账号查询失败；— 表示查询失败，暂无数据。': '* Some accounts failed; — query failed, no data.',
-    '查询参数无效，请选择近 7、30 或 90 天': 'Invalid range. Select the last 7, 30 or 90 days.',
-
-    '用量统计': 'Usage statistics',
-    '更新历史积分记录': 'Update credit history',
-    '正在更新历史积分记录': 'Updating credit history',
-    '先显示已保存的记录；更新历史可补齐其他设备的使用记录。账号和记录越多，等待越久，可能需要数分钟。': 'Saved records appear first. Update history to include usage from other devices. More accounts and records take longer; this may take several minutes.',
-    '账号和记录越多，等待越久，可能需要数分钟。关闭窗口后仍会在后台继续。': 'More accounts and records take longer; this may take several minutes. Updating continues in the background if you close this window.',
-    '正在连接…': 'Connecting…',
-    '后台继续': 'Continue in background',
-    '更新范围：近': 'Update range: last ',
-    '已记录积分消耗': 'Recorded credits used',
-    '筛选账号数': 'Selected accounts',
-    '积分（记录待补齐）': 'credits (incomplete history)',
-    '尚无记录，请更新历史': 'No records yet; update history',
-    '* 表示部分账号查询失败；— 表示查询失败，暂无数据。': '* Incomplete history; — no records, which does not mean zero usage. Today reflects the last update.',
-    '账号用量': 'Usage by account',
-    '没有匹配的账号': 'No matching accounts',
-    '读取失败，请切换时间范围后重试': 'Could not load records. Change the date range to retry.',
-    '已处理': 'Processed ',
-    ' · 第': ' · Page ',
-    ' 页 · 已读取': ' · Read ',
-    ' 条记录': ' records',
-    '更新完成：成功': 'Update complete: succeeded ',
-    ' 个，可重试。': ' accounts; you can retry.',
-    '进度连接暂时中断，正在重试…': 'Progress connection interrupted. Reconnecting…',
-    '更新请求未确认，正在检查后台进度…': 'Update request unconfirmed. Checking background progress…',
-    '搜索账号名称或 ID': 'Search account name or ID',
-    '积分记录更新进度': 'Credit history update progress',
-    '登录身份过期或不可用，请重新登录后重试': 'Login expired or unavailable. Sign in again to retry.',
-    '请求超时，请稍后重试': 'Request timed out. Try again later.',
-    '记录未完整获取或保存，请稍后重试': 'Could not retrieve or save complete records. Try again later.',
-    '后台更新已中断，请重新更新历史记录。': 'Background update interrupted. Please update history again.',
-
-    '等待发送按钮可点击超时（5 秒），未发送': 'The send button was not ready within 5 seconds. Nothing was sent.',
-    '无法关闭面板，请重试': 'Could not close the panel. Please try again.',
-    '正在输入或切换账号，请稍后打开面板': 'Typing or switching accounts. Please open the panel in a moment.',
-    "逐账号例行发送固定提示词消息": "Send a fixed prompt with each account",
-    "依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。": "Switch through all accounts, send 1+1= in a new conversation using Deepseek-V4.1-Flash, wait for each reply, then restore the starting account.",
-    "依次切换所有账号，新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。": "Switch through all accounts, send 1+1= in a new conversation, wait for each reply to finish, then restore the starting account.",
-    "依次切换所有账号，等待当前会话输入框出现后发送 1+1=，等待回复完成，最后恢复开始时的账号。": "Switch through all accounts, wait for the composer, send 1+1=, wait for each reply to finish, then restore the starting account.",
-    "页面就绪后自动关闭首页弹窗": "Close home popups when the page is ready",
-    "页面就绪后立即检查三类弹窗，每 300 毫秒补查，持续约 30 秒；重新出现的弹窗继续关闭，快速切换账号时重新检测新页面。": "Check for three types of home popups every 300 ms for about 30 seconds. Close any that reappear and restart detection after account switches.",
-    "页面就绪后立即检查首页弹窗与运营位，每 300 毫秒补查，持续约 30 秒；重新出现的弹窗继续关闭，快速切换账号时重新检测新页面。": "Check home popups and promotional slots every 300 ms for about 30 seconds. Close any that reappear and restart detection after account switches.",
-    "所有账号已按序处理完毕，已恢复开始时的账号": "All accounts have been processed. The starting account has been restored.",
-    "存在账号未完成处理，已尝试恢复开始时的账号": "Some accounts could not be processed. An attempt was made to restore the starting account.",
-    "循环账号静默签到": "Check in across accounts without switching",
-    "使用各账号 token 签到，不切换当前账号；跳过今日已签到账号。每小时、客户端加载和打开面板时检查。": "Check in using each account's token without switching accounts. Skip accounts already checked in today. Check hourly, when the client loads, and when the panel opens.",
-    "该账号签到未成功，请检查登录状态或签到活动": "Check-in failed for this account. Check its login status and check-in availability.",
-    "识别到 Buddy 加油站弹窗，已关闭": "Buddy Fuel Station popup detected and closed.",
-    "已关闭相关玩法推荐，今日不再展示": "Related playbook recommendations dismissed for today.",
-    "已关闭「做任务赢积分好礼」入口": "Tasks-for-credits promotion closed.",
-    "已关闭首页活动弹窗": "Home activity popup closed.",
-    "Token 用量仅统计本机记录，在不同电脑上查看的数据可能不一致。": "Token usage only includes records on this computer. Figures may differ between computers.",
-    "会话输入框非空，未覆盖草稿、未发送": "The composer contains a draft. Nothing was overwritten or sent.",
-    '页面就绪': 'Page ready', '删除选中的': 'Delete selected', '删除中…': 'Deleting…', '删除该自动化任务？': 'Delete this automation task?', '删除选中的自动化任务？': 'Delete selected automation tasks?', '删除后无法恢复。': 'This cannot be undone.', '清除': 'Clear', '清除日志': 'Clear logs', '清除运行日志？': 'Clear run logs?', '仅清除已结束的运行记录。': 'Only completed run records will be cleared.', '清除日志失败': 'Failed to clear logs', '任务已启用': 'Task enabled', '任务已停用': 'Task disabled', '发送中': 'Sending',
-    '鼠标悬浮显示成长计划': 'Show growth plan on hover',
-    '成长计划读取中': 'Growth plan is loading', '成长计划暂不可用': 'Growth plan is unavailable',
-    'Buddy 今日旅行已完成': 'Buddy finished traveling today', 'Buddy 旅行中': 'Buddy is traveling', 'Buddy 待领取礼物': 'Buddy gift pending', 'Buddy 已归来，待领奖': 'Buddy returned; reward pending', 'Buddy 在家': 'Buddy is home', 'Buddy 尚未解锁': 'Buddy is not unlocked',
-    '成长任务': 'Growth tasks', '状态暂不可用': 'Status unavailable', '暂不可用': 'Unavailable', '今日旅行已完成': "Today's travel is complete", '旅行中，预计': 'Traveling, expected ', ' 归来': ' return', '旅行中': 'Traveling', '即将归来': 'Returning soon',
-    '已归来，等待领取奖励': 'Returned; reward pending', '待领取礼物': 'Gift pending', '成长计划': 'Growth plan', '解锁 Buddy 后可使用': 'Available after unlocking a Buddy',
-    '成长任务明细': 'Growth task details', '未识别任务': 'Unknown task', '未接取': 'Not accepted', '进行中': 'In progress', '一键去完成': 'Start all tasks', '接取中': 'Starting', '任务已接取': 'Task started', '已接取 ': 'Started ', ' 个任务': ' tasks', '没有待接取的任务': 'No tasks to start', '接取任务失败': 'Could not start task', '接取后未读取到最新状态': 'Could not load the latest task status', '领取后未读取到最新状态': 'Could not load the latest Buddy status', '旅行礼物已领取': 'Travel gift claimed', '领取旅行礼物失败': 'Could not claim the travel gift', '派出后未读取到最新状态': 'Could not load the latest Buddy status', 'Buddy 已派出': 'Buddy departed', '派出 Buddy 旅行失败': 'Could not depart Buddy', '派出中': 'Departing', '派出': 'Depart', '盲盒已开启': 'Blind box opened', '抽奖完成': 'Draw completed', '操作后未读取到最新状态': 'Could not load the latest growth status', '开启盲盒失败': 'Could not open the blind box', '抽奖失败': 'Draw failed', '开启中': 'Opening', '抽奖中': 'Drawing', '抽奖': 'Draw', '无奖励信息': 'No reward details', '领取中': 'Claiming', '领取': 'Claim', '进度': 'Progress', '截止': 'Deadline', '奖励': 'Rewards', '长期有效': 'No deadline', '以活动页面说明为准': 'Follow the activity page instructions', ' 能量': ' Energy', '展开已领取': 'Show claimed', '收起已领取': 'Hide claimed',
-    '去完成': 'Start', '未选择当前 Buddy': 'No current Buddy selected', 'Buddy 未选择': 'Buddy not selected', '选择 Buddy': 'Choose Buddy', '设为当前': 'Set as current', '选择中': 'Selecting', 'Buddy 已设为当前': 'Buddy is now current', '选择后未读取到最新状态': 'Could not load the current Buddy', '请先选择当前 Buddy，再派出旅行': 'Choose a current Buddy before departure', 'Buddy 编号无效': 'Invalid Buddy ID', '当前客户端不支持 Buddy 选择': 'Buddy selection is unavailable in this client', '请重新选择该账号拥有的 Buddy': 'Select a Buddy owned by this account', '选择 Buddy 失败': 'Could not select Buddy',
-    '无法打开官方成长中心': 'Could not open the official growth center', '请先切换到该账号再操作': 'Switch to this account first', '无法确认当前登录账号': 'Could not verify the current account', '去官网接取': 'Open official site to accept', '去官网开启': 'Open official site to open', '去官网抽奖': 'Open official site to draw', '去官网解锁 Buddy': 'Open official site to unlock Buddy', '去官网领取': 'Open official site to claim', '去官网派出': 'Open official site to depart', '去官网选择 Buddy': 'Open official site to choose Buddy',
-    '正在刷新成长计划与 Buddy 旅行状态…': 'Refreshing the growth plan and Buddy travel status…', '刷新失败，移开后再次悬浮即可重试': 'Refresh failed. Move away and hover again to retry.', '本次刷新失败，当前展示上次结果': 'Refresh failed. Showing the previous result.',
-    ' 待领取': ' pending', 'Buddy 旅行': 'Buddy travel', '开启盲盒': 'Open blind box', '待抽奖': 'Draw chances', '未派出': 'Not departed', '刷新于 ': 'Refreshed at ', '尚未刷新': 'Not refreshed', '连续登录 ': 'Current streak ', '连续登录读取中': 'Loading streak', '连续登录读取失败': 'Streak unavailable', '补登卡': 'Makeup cards', ' 张': '', '入门档': 'Starter', '进阶档': 'Advanced', '巅峰档': 'Peak', '还差 ': '', ' 天': ' days remaining', '可领取': 'Available',
-    '连续登录奖励已领取': 'Streak reward claimed', '连续登录奖励领取失败': 'Could not claim the streak reward', '领取该档连续登录奖励': 'Claim this streak reward', '本月已领取奖励': 'Reward already claimed this month', '每日积分趋势': 'Daily Credits trend', '每日 Token 趋势': 'Daily Token trend',
-    '停止运行': 'Stop running',
-    '账号': 'Accounts', '主题': 'Theme', '会话': 'Sessions', '模型': 'Models', '增强': 'Enhance', '自动化': 'Automation', '电脑': 'Computer', '关于': 'About', '设置': 'Settings',
-    '导出': 'Export', '导入': 'Import', '删除': 'Delete', '编辑': 'Edit', '保存': 'Save', '内置': 'Built-in', '取消': 'Cancel', '确定': 'Confirm', '确认': 'Confirm', '复制': 'Copy', '切换': 'Switch', '启用': 'Enable', '停用': 'Disable', '停止': 'Stop', '立即运行': 'Run now', '新建任务': 'New task', '刷新': 'Refresh', '步骤 JSON': 'Steps JSON', '任务说明': 'Task description', '任务名称': 'Task name', '调度': 'Schedule', '手动运行': 'Manual', '手动': 'Manual', '每小时': 'Hourly', '每天': 'Daily', '选择任务': 'Select tasks', '查看接口': 'View capabilities', '拾取元素': 'Pick element', '复制 XPath': 'Copy XPath', '运行中': 'Running', '已成功': 'Succeeded', '失败': 'Failed', '未运行': 'Not run', '页面加载完成': 'Page loaded', '账号切换完成': 'Account switched', '新自动化任务': 'New automation task', '任务已保存': 'Task saved', '任务已开始运行': 'Task started', '步骤 JSON 格式无效': 'Invalid steps JSON', '步骤 JSON 必须是数组': 'Steps JSON must be an array', '查看接口说明': 'View interface docs', '自动化接口协议': 'Automation interface protocol', '复制全部': 'Copy all', '接口协议已复制': 'Interface protocol copied', '暂无自动化任务': 'No automations yet', '编辑任务': 'Edit task', '触发方式': 'Trigger', '插入点击步骤': 'Insert click step', 'XPath 已复制': 'XPath copied', '点击步骤已插入': 'Click step inserted', '请先拾取元素': 'Pick an element first', '加载自动化失败': 'Failed to load automations', '读取接口失败': 'Failed to read interfaces', '批量操作失败': 'Batch operation failed', '删除失败': 'Delete failed', '确认删除该任务？': 'Delete this task?', '执行': 'Apply', '已拾取': 'Picked', '运行失败': 'Run failed', '（副本）': ' (copy)', '查看提示词': 'View prompt', '交给 WorkBuddy 创建': 'Ask WorkBuddy to create', '正在打开新任务…': 'Opening a new task…', '已创建新会话，WorkBuddy 完成后任务会自动出现': 'New session created. The task will appear after WorkBuddy finishes.', 'WorkBuddy 创建失败': 'WorkBuddy creation failed', '加载示例失败': 'Failed to load examples', '暂无示例': 'No examples available', '运行日志': 'Run logs', '暂无运行日志': 'No run logs yet', '开始时间': 'Started', '结束时间': 'Finished', '捕获错误': 'Caught error', '暂无执行日志': 'No execution log entries', '执行日志': 'Execution log', '尚未结束': 'Still running',
-    '暂存提示词': 'Stash prompt', '暂存': 'Stashed', '引用文本': 'Quote text', '快捷短语': 'Quick phrases', '点击后发送': 'Send on click', '仅插入到对话框': 'Insert into dialog only', '拖动排序': 'Drag to reorder', '排序失败:': 'Reorder failed:', '插入失败:': 'Insert failed:', '编辑 →': 'Edit →', '新增': 'Add', '批量操作': 'Batch actions', '批量管理': 'Batch manage', '全选': 'Select all', '取消全选': 'Deselect all', '已选 0': 'Selected 0',
-    
-    '账号汇总': 'Account summary', '账号数': 'Accounts', '总积分': 'Total credits', '手机': 'Phone', '有效期至': 'Expires', '当前使用中': 'Currently active', '隐藏敏感信息': 'Mask sensitive info', '显示明文': 'Show plaintext', '登录新账号': 'Log in a new account', '没有可导出的账号备份': 'No account backups to export', '还没有备份账号。打开/登录一次 WorkBuddy 后会自动备份，稍后再来查看。': 'No account backups yet. Open or log in to WorkBuddy once and check again later.',
-    '软件渲染（闪屏兼容）': 'Software rendering (flicker workaround)',
-    '关闭硬件加速并使用软件渲染，可能降低性能。保存后请完全退出 WorkBuddy AI，再通过 keepWork AI 启动；关闭此开关可恢复默认。': 'Disables hardware acceleration and uses software rendering, which may reduce performance. After saving, fully quit WorkBuddy AI and launch it through keepWork AI. Turn this off to restore the default.',
-    '已保存，下次通过 keepWork AI 启动时生效': 'Saved. Takes effect on the next launch through keepWork AI',
-    '设置读取失败，请重新打开面板': 'Could not read settings. Reopen the panel',
-    '设置保存失败，请重试': 'Could not save settings. Try again',
-    '语言': 'Language', '中文': 'Chinese', '英语': 'English', 'English': 'English', '跟随系统': 'Follow system', '设置语言': 'Language', '首次打开时自动跟随系统语言；未匹配时使用英语。': 'The first launch follows your system language. English is used when no match is found.', '语言设置已更新': 'Language updated',
-    'CodeBuddy 暂不支持毛玻璃主题': 'Frosted glass theme is not yet supported in CodeBuddy', '默认': 'Default', 'keepWork 主题': 'keepWork theme', '毛玻璃': 'Frosted glass', '护眼绿': 'Eye-care green', '赛博紫': 'Cyber purple', '主题外观': 'Theme appearance', '壁纸': 'Wallpaper', '头像': 'Avatar', '自定义壁纸': 'Custom wallpaper', '背景蒙版': 'Background overlay', '背景毛玻璃': 'Background blur', '恢复默认': 'Restore default', '恢复官方头像': 'Restore official avatar',
-    '加载中…': 'Loading…', '读取中…': 'Reading…', '正在读取设置…': 'Reading settings…', '查询中…': 'Checking…', '暂无快捷短语': 'No quick phrases', '暂无快捷短语，点击「+ 新增」添加': 'No quick phrases. Click “+ Add” to create one.', '当前还未添加模型': 'No models added yet', '还没有模型备份': 'No model backups yet', '当前筛选下没有会话': 'No sessions match the current filter', '暂无进行中的会话': 'No active sessions', '暂无官方壁纸': 'No built-in wallpapers', '还没有自定义壁纸，先上传一张': 'No custom wallpapers yet. Upload one to start.', '壁纸加载中…': 'Loading wallpapers…', '壁纸加载失败（daemon 不可达）': 'Wallpaper loading failed (daemon unavailable)',
-    '发送失败: ': 'Send failed: ', '发送失败': 'Send failed', '打开面板失败: ': 'Could not open panel: ', '设置失败: ': 'Settings failed: ', '设置失败': 'Settings failed', '请求失败': 'Request failed', '操作失败': 'Operation failed', '读取文件失败': 'Could not read file', '复制失败': 'Copy failed', '复制失败: ': 'Copy failed: ', '删除失败: ': 'Delete failed: ', '删除失败': 'Delete failed', '切换失败: ': 'Switch failed: ', '应用主题失败: ': 'Could not apply theme: ', '蒙版设置失败: ': 'Overlay setting failed: ', '毛玻璃设置失败: ': 'Blur setting failed: ', '诊断设置保存失败: ': 'Could not save diagnostics setting: ', '无法连接本地服务: ': 'Cannot connect to local service: ', '请确认守护进程已运行': 'Make sure the daemon is running',
-    '执行中': 'Running', '已停用': 'Disabled', '示例': 'Examples', '手动触发': 'Manual trigger', '等待触发': 'Waiting for trigger', '上次已完成': 'Last completed', '上次失败': 'Last failed', '上次已停止': 'Last stopped', '停止本次执行': 'Stop this run', '手动任务无需自动触发': 'Manual tasks do not need automatic triggers', '启用自动触发': 'Enable automatic triggers', '成长计划连续活跃天数': 'Consecutive active days in Growth Plan', '活跃天数读取失败': 'Unable to read active days', '正在读取活跃天数': 'Loading active days', '活跃 ': 'Active ', '此任务由事件或定时自动触发，无需手动运行': 'This task runs automatically on its event or schedule', '当前客户端不支持成长活跃查询': 'Growth activity is unavailable in this client',
-    "天": "days", " 日": " day",
-    "定时已结束": "Schedule ended",
-    "定时方式": "Schedule",
-    "不定时": "No schedule",
-    "按间隔": "Interval",
-    "每天": "Daily",
-    "每周": "Weekly",
-    "每月": "Monthly",
-    "指定时间一次": "Once",
-    "单次": "Once",
-    "日期": "Date",
-    "时间": "Time",
-    "日期时间": "Date and time",
-    "执行时间": "Run time",
-    "账号刷新失败，已保留上次结果": "Account refresh failed; previous results kept",
-    "活跃读取失败": "Activity unavailable",
-    "每月日期": "Day of month",
-    "间隔数值": "Interval value",
-    "间隔单位": "Interval unit",
-    "执行日期和时间": "Run date and time",
-    "周一": "Mon",
-    "周二": "Tue",
-    "周三": "Wed",
-    "周四": "Thu",
-    "周五": "Fri",
-    "周六": "Sat",
-    "周日": "Sun",
-    "工作日": "Weekdays",
-    "按电脑本地时间执行；错过不补跑，运行中跳过。": "Uses local computer time. Missed or overlapping runs are skipped.",
-    "当月没有该日期时跳过。": "Skipped in months without this date.",
-    "请选择有效的执行时间": "Choose a valid run time",
-    "请至少选择一个星期": "Select at least one weekday",
-    "请选择将来的执行日期和时间": "Choose a future date and time",
-    "请选择有效的执行日期和时间": "Choose a valid date and time",
-    "每月日期必须是 1–31": "Day of month must be 1\u201331",
-    '产物索引已变化，请重试同步': 'Artifact index changed; retry synchronization', '已到期': 'Expired', ' 个未获取余额': ' balances unavailable', ' 个不限量': ' unlimited', '无效的账号排序设置': 'Invalid account order settings', '产物索引超过 16MB，未覆盖目标索引': 'Artifact index exceeds 16MB; target index was preserved', '产物索引格式不受支持': 'Unsupported artifact index format', '积分汇总': 'Credit summary', '更多账号设置': 'More account settings', '积分到期分布': 'Credit expiry distribution', '剩余天数 · 积分': 'Days left · Credits', '按剩余天数汇总积分': 'Credits by days remaining', '未知有效期': 'Unknown expiry', '暂无可汇总积分': 'No credits to summarize', '拖拽调整顺序，也可聚焦拖拽按钮后按 ↑ ↓ 调整。新增账号排在最后。': 'Drag to reorder, or focus a handle and press ↑ ↓. New accounts appear last.', '拖拽排序，或按上下方向键调整': 'Drag or use arrow keys to reorder', '调整账号顺序': 'Reorder account', '固定账号顺序': 'Fixed account order', '保存排序失败': 'Failed to save order', '暂无账号': 'No accounts', '{n} 个账号': '{n} accounts', '{n} 个未获取余额': '{n} balances unavailable', '{n} 个不限量': '{n} unlimited', '今日未签到': 'Not checked in today', '浅色': 'Light', '深色': 'Dark', '更多': 'More', '汇总': 'Summary', '账号排序': 'Account order', '按积分临近时间': 'Nearest credit expiry', '固定顺序': 'Fixed order', '今日签到': 'Daily check-in', '今日已签到': 'Checked in today', '今日尚未签到': 'Not checked in today', '客户端加载': 'Client loaded', '打开面板': 'Panel opened', '事件触发（可多选）': 'Event triggers (select any)', '定时间隔（分钟）': 'Interval (minutes)', '定时': 'Scheduled', '每 ': 'Every ', '定时间隔必须是 1–10080 分钟的整数': 'Interval must be an integer from 1 to 10080 minutes', '不支持的面板事件': 'Unsupported panel event', '无签到活动': 'No check-in activity', '登录身份过期': 'Login expired', '刚刚': 'Just now', '分钟前': ' minutes ago', '小时前': ' hours ago', '天前': ' days ago',
-    '发现新版本': 'New version available', '立即更新': 'Update now', '有新版本可用，点击更新。': 'A new version is available. Click Update.', '有新版': 'New version', '新版': 'New version', '更新': 'Update', '任务已更新': 'Task updated', '更新自动化任务？': 'Update automation task?', '确认用公开仓库中的新版覆盖本地任务？': 'Replace the local task with the newer public version?', '覆盖': 'Replace', '用量统计会随会话完成逐步更新。': 'Usage totals update as sessions finish.', '下载中…': 'Downloading…', '正在打开…': 'Opening…', '安装程序已打开': 'Installer opened', '打开安装程序': 'Open installer', '安装中…': 'Installing…', '重启中…': 'Restarting…', '已完成': 'Completed', '重试更新': 'Retry update',
-    '安全传输': 'Secure transfer', '选择内容': 'Select content', '选择账号': 'Select accounts', '选择目标账号': 'Select target account', '选择目标账号…': 'Select a target account…', '密码': 'Password', '请输入密码': 'Enter password', '密码不能为空': 'Password cannot be empty', '请至少选择一项': 'Select at least one item', '处理中…': 'Processing…', '新版文件请输入密码': 'Enter the password for the new file', '新版文件必须输入密码；旧版导出文件可留空。': 'New files require a password; older exports may be left blank.', '新版文件请输入密码；已有的相同短语会自动跳过。': 'Enter the password for the new file; duplicate phrases are skipped.',
-    '电脑休眠': 'Computer sleep', '允许电脑休眠': 'Allow computer sleep', '持续禁止休眠': 'Keep awake', '所有会话结束允许休眠': 'Allow sleep when all sessions end', '系统默认，空闲后正常休眠': 'System default; sleep normally when idle', '保持唤醒，防黑屏锁屏': 'Stay awake to prevent screen lock', '任一会话运行中都保持唤醒': 'Stay awake while any session is running', '允许显示器休眠': 'Allow display sleep', '禁止休眠时，是否允许显示器单独黑屏': 'When sleep is blocked, allow the display to turn off',
-    '权限免打扰': 'Permission quiet mode', '异常中断会话': 'Continue interrupted sessions', '决策弹窗': 'Decision prompts', '用弹窗提问': 'Ask with a dialog', '确认弹窗自动允许': 'Auto-allow confirmation dialogs', '自动同步所有会话': 'Auto-sync all sessions', '会话消息索引': 'Message index', '引用消息文本': 'Quote message text', '选择登录方式': 'Choose a login method', '假退出': 'Soft logout', '无感登录': 'Seamless login',
-    '未设置': 'Not set', '当前使用中': 'Currently active', '停止生成': 'Stop generating', '正常重启': 'Restart normally', '清空日志': 'Clear log', '开发者工具': 'Developer tools', '隐藏功能': 'Hidden feature', '卡死': 'Stuck', '任务': 'Task', '空间': 'Workspace', '全部': 'All', '今天': 'Today', '近 7 天': 'Last 7 days', '近 30 天': 'Last 30 days', '企业配额': 'Enterprise quota', '积分到期分布': 'Credit expiry distribution',
-    '连接新服务…': 'Connecting to service…', '等待中': 'Waiting', '运行中': 'Running', '空闲': 'Idle', '已中断': 'Interrupted', '已停止': 'Stopped', '未确认': 'Unconfirmed', '等待确认': 'Waiting for confirmation', '等待新回复': 'Waiting for a new reply', '等待会话': 'Waiting for session', '等待允许': 'Waiting for approval', '整理中': 'Organizing', '恢复中': 'Restoring', '即将完成…': 'Finishing…', '已继续': 'Continued', '检测到会话异常中断，即将自动发送「': 'An interrupted session was detected. Sending “', '自动发送失败，请手动点击发送': 'Automatic send failed. Please click Send manually', '底层发送失败，请手动发送': 'Underlying send failed. Please send manually',
-    '导入中…': 'Importing…', ' 个任务': ' task(s)', '导入任务': 'Import tasks', '导出任务': 'Export tasks', '请先勾选要导出的任务': 'Select tasks to export first', '选择 JSON 或 ZIP 任务文件': 'Choose a JSON or ZIP task file', '读取任务文件…': 'Reading task file…', '任务导出成功': 'Tasks exported', '导入失败': 'Import failed', '导出失败': 'Export failed', '可导入': 'Ready to import', '已存在，将跳过': 'Already exists; skipped', '不兼容，无法导入': 'Incompatible; cannot import', '导入后保持停用，可在任务列表中启用。相同 ID 的任务会跳过。': 'Imported tasks stay disabled until you enable them. Existing task IDs are skipped.', '任务文件不能超过 8 MiB': 'Task files must not exceed 8 MiB', '缺少必填参数': 'Required inputs are missing', '需要更新 keepWork': 'Requires a newer keepWork version', '不支持当前客户端或系统': 'Unsupported client or platform', '文件不是自动化任务 JSON': 'Not an automation task JSON file', '任务格式或能力不受支持': 'Unsupported task format or capabilities',
-    '安全评估': 'Safety review', '评估中…': 'Reviewing…', '安全评估会话已创建': 'Safety review session created', '安全评估失败': 'Safety review failed', '会话创建失败': 'Could not create the session', '无法读取评估状态': 'Could not read review status', '未返回安全评估运行记录': 'No safety review run was returned', '无法创建会话': 'Could not create a session', '评估会话仍在创建，请稍后查看 WorkBuddy': 'The review session is still being created. Check WorkBuddy shortly.',
-    '已复制 ': 'Copied ', ' · 平均复制速率 ': ' · Average copy speed ', '按实际复制成功的数据量除以同步耗时计算，包含校验和备份时间': 'Copied data divided by sync duration, including verification and backups',
-    '同步数据量和速率': 'Sync data and speed',
-    '同步数据量': 'Sync data',
-    '已检查': 'Checked', '实际写入': 'Written',
-    '会话同步完成': 'Session sync complete', '会话同步完成，已保留分叉': 'Session sync complete with conflicts', '会话同步完成，部分项目失败': 'Session sync complete with some failures', '会话同步等待中': 'Session sync waiting', '正在同步会话': 'Syncing session', '会话同步失败': 'Session sync failed', '同步等待中': 'Sync waiting', '同步失败': 'Sync failed', '同步': 'Sync', '已同步': 'Synced', ' · 新同步': ' · Newly synced ', ' · 有': ' · ', ' 项需要留意': ' item(s) need attention', ' · 请稍后重试': ' · Try again later', '会话同步进度': 'Session sync progress', ' 个会话已分叉，已保留双方内容': ' session(s) were changed on both sides; neither side was overwritten', '其他账号': 'Other account', '同步完成': 'Sync complete', '同步完成，已保留分叉': 'Sync complete with conflicts', '同步完成，部分失败': 'Sync complete with some failures', '正在把已标记的会话同步到「': 'Syncing marked sessions to “', ' 个未变化会话': ' unchanged session(s)', '同步任务未完成，请稍后重试': 'Sync did not finish. Try again later',
-    ' · 跳过': ' · Skipped', ' · 分叉': ' · Conflicts', '成功': 'Succeeded', '跳过': 'Skipped', '已跳过': 'Skipped', '部分失败': 'Partial failure', '分叉': 'Conflict', '处理中': 'Processing', '会话已分叉，已保留双方内容': 'Changed on both sides; neither side was overwritten', '部分文件失败': 'Some files failed', '当前任务未记录逐项明细。': 'No per-session details were recorded for this task.', '会话同步明细': 'Session sync details', '会话同步结果筛选': 'Filter session sync results', '当前分类没有会话。': 'No sessions in this category.', '正在把已标记的会话从「': 'Syncing marked sessions from “', '」同步到「': '” to “', '查看明细': 'View details', ' 个候选会话': ' candidate session(s)', ' 秒后自动关闭': ' seconds until automatic close',
-    '重试失败项': 'Retry failed items', '正在重试…': 'Retrying…', '窗口保持打开': 'Window stays open', '失败原因：': 'Reason: ', '处理建议：': 'What to do: ', '另有 ': ' (', ' 条不同原因）': ' other different reason(s))', '涉及 ': 'Affects ', ' 个会话：': ' session(s): ', ' 个会话失败': ' session(s) failed', ' 个会话没有同步成功，窗口不会自动关闭。': ' session(s) did not sync. This window will stay open.',
-    '。': '.', '删除 ': 'Delete ', ' 目录中不需要的示例任务。': ' directory tasks you do not need.', ' 目录。': ' directory.', '在仓库简介中加入关键词 ': 'Add the keyword ',
-    '导出账号': 'Export accounts', '导入账号': 'Import accounts', '导出会话': 'Export sessions', '导入会话': 'Import sessions', '导出快捷短语': 'Export quick phrases', '导入快捷短语': 'Import quick phrases', '同步选中到其他账号': 'Sync selected to another account', '删除选中': 'Delete selected', '操作会话': 'Session actions', '连通测试': 'Test connection', '编辑模型': 'Edit model', '模型已保存': 'Model saved', '模型已启用': 'Model enabled', '模型已复制': 'Model copied', '模型配置已共用': 'Model configuration shared', '与 {name} 共用模型配置': 'Model configuration shared with {name}', '当前模型': 'Current model', '备选模型': 'Backup models', '模型加载失败：': 'Failed to load models: ', '保存模型失败：': 'Failed to save model: ', '删除当前模型失败：': 'Failed to delete current model: ', '启用模型失败：': 'Failed to enable model: ', '连通测试失败：': 'Connection test failed: ',
-    '请选择壁纸文件夹': 'Choose a wallpaper folder', '壁纸模式': 'Wallpaper mode', '手动应用': 'Manual', '文件夹随机': 'Shuffle folder', '壁纸文件夹': 'Wallpaper folder', '选择或填写文件夹路径': 'Choose or enter a folder path', '选择文件夹': 'Choose folder', '切换间隔': 'Change every', '1 分钟': '1 minute', '3 分钟': '3 minutes', '5 分钟': '5 minutes', '10 分钟': '10 minutes', '30 分钟': '30 minutes', '1 小时': '1 hour', '自定义': 'Custom', '分钟': 'minutes', '自定义切换间隔（分钟）': 'Custom interval (minutes)', '立即换一张': 'Next wallpaper', '已暂停，恢复毛玻璃主题后继续': 'Paused until the frosted theme resumes', '当前：': 'Current: ', '等待应用壁纸': 'Waiting to apply wallpaper', '壁纸设置保存失败': 'Could not save wallpaper settings', '仅读取此文件夹内的 PNG / JPG / WebP，不复制或修改原文件；自动跳过超过 20MB 或 1600 万像素的图片。': 'Reads PNG / JPG / WebP from this folder without copying or modifying originals. Images over 20MB or 16 megapixels are skipped.',
-    '选择要查看的账号': 'Choose an account to view', '选择账号并输入密码后导出备份': 'Choose accounts and enter a password to export backups', '从加密导出文件导入账号备份': 'Import account backups from an encrypted export', '使用密码导出选中会话': 'Export selected sessions with a password', '使用密码导出选中快捷短语': 'Export selected quick phrases with a password', '从加密文件导入会话': 'Import sessions from an encrypted file', '从加密文件导入快捷短语': 'Import quick phrases from an encrypted file', '仅支持 PNG / JPG / WebP': 'PNG / JPG / WebP only', '点击或拖拽上传壁纸': 'Click or drag to upload a wallpaper', '点击选择图片，或拖拽到此处': 'Click to choose an image, or drag it here', '支持 PNG / JPG / WebP，自动压缩；可添加多张': 'PNG / JPG / WebP supported; images are compressed automatically',
-    // 视频壁纸（毛玻璃主题的背景层）
-    '视频壁纸': 'Video wallpaper', 'MP4 / WebM · 自动静音循环': 'MP4 / WebM · muted loop', '点击或拖拽上传视频': 'Click or drag to upload a video', '点击选择视频，或拖拽到此处': 'Click to choose a video, or drag it here', '最大 128MB；选择图片壁纸会自动移除视频': 'Up to 128MB. Choosing an image wallpaper removes the video.', '移除视频壁纸': 'Remove video wallpaper', '当前视频 · ': 'Current video · ', '仅支持 MP4 / WebM 视频': 'MP4 / WebM videos only', '视频不能超过': 'Video must be under ', '正在上传视频壁纸…': 'Uploading video wallpaper…', '视频壁纸已应用': 'Video wallpaper applied', '视频已保存，但没能显示在界面上；请确认编码为 H.264 / VP9，或重新应用主题': 'Video saved but not displayed. Check that it is H.264 / VP9, or reapply the theme.', '上传视频壁纸失败': 'Video wallpaper upload failed', '已移除视频壁纸': 'Video wallpaper removed', '移除视频壁纸失败': 'Could not remove video wallpaper',
-    '未命名账号': 'Unnamed account', '未命名模型': 'Unnamed model', '未命名': 'Unnamed', '未知错误': 'Unknown error', '未知': 'Unknown', '有效期未知': 'Expiry unknown', '未找到输入框': 'Composer not found', '输入框内容为空': 'Composer is empty', '当前输入框暂不支持引用插入': 'The current composer does not support quote insertion', '引用插入失败，请重试': 'Could not insert quote. Please try again', '短语不能为空': 'Quick phrase cannot be empty', '请输入快捷短语': 'Enter a quick phrase', '删除快捷短语': 'Delete quick phrase', '编辑快捷短语': 'Edit quick phrase', '新增快捷短语': 'Add quick phrase', '确定删除': 'Confirm deletion', '确认永久删除': 'Confirm permanent deletion',
-    '本机回环 CDP 注入 · 不改官方安装包': 'Local CDP injection · official app untouched', '一个基于 ': 'A ', ' 的 WorkBuddy 桌面端增强工具。零侵入、零重签名——只把界面组件注入到正在运行的 WorkBuddy 渲染进程里。': ' WorkBuddy desktop enhancement tool using Chrome DevTools Protocol (CDP). No intrusion or re-signing; UI components are injected into the running renderer.', '问题反馈': 'Report an issue',
-    // —— 覆盖度补齐（分区域，模板条目支持 {name} 占位，匹配时最长优先）——
-    '(无标题)': 'Untitled', '，点击打开面板，可拖动': ' – click to open the panel, draggable', 'keepWork，点击打开面板，可拖动': 'keepWork – click to open the panel, draggable', '元素检查': 'Inspect element', '元素检查不可用：内部模块未加载': 'Element inspector unavailable: internal module not loaded', '元素拾取器尚未加载': 'Element picker is not loaded',
-    '到期时间': 'Expiry', '剩余': 'Remaining', '剩余时间计算中': 'Calculating remaining time', '积分': 'Credits', '积分节点': 'Credit node', '积分查询超时': 'Credit query timed out', '个人版': 'Personal', '企业': 'Enterprise', '基础用量': 'Base usage', '赠送与加量包': 'Gift & bonus packs', '其他积分': 'Other credits', '即将过期': 'Expiring soon', '已过期': 'Expired',
-    '积分未查询': 'Credits not queried', '上次查询：': 'Last checked: ', '刷新积分': 'Refresh credits', '刷新失败': 'Refresh failed',
-    '账号切换': 'Account switch', '切换账号': 'Switch account', '读取账号中…': 'Loading accounts…', '暂无已备份账号': 'No backed-up accounts yet',
-    '正在切换到': 'Switching to', '切换失败：': 'Switch failed: ', '读取失败：': 'Load failed: ', '24小时过期：': 'Expires in 24h: ', '近7天过期：': 'Expires in 7 days: ', '积分：无限': 'Credits: unlimited',
-    '昨天': 'Yesterday', '分钟': ' min', '小时': ' h', '定位到第': 'Jump to message ', '条用户消息': ' user message', '发送中': 'Sending', '附件': 'Attachment', '疑似未完成': 'Possibly incomplete',
-    '已开启': 'Enabled', '已关闭': 'Disabled', '已领取': 'Claimed', '立即领取,今日可领': 'Claim now, available today', '继续执行': 'Continue',
-    '下载': 'Download', '安装': 'Install', '校验': 'Verify', '检查': 'Check', '重启': 'Restart', '即将打开安装包…': 'Opening installer…', '安装包已打开': 'Installer opened', '安装失败': 'Install failed', '更新出错': 'Update error', '更新失败': 'Update failed', '检查更新失败': 'Update check failed', '已是最新版本': 'Already up to date',
-    '正在下载…': 'Downloading…', '正在准备更新…': 'Preparing update…', '正在安装新版本…': 'Installing new version…', '正在打开已校验的安装程序…': 'Opening verified installer…', '正在重启…': 'Restarting…', '启动新版本…': 'Launching new version…', '启动较慢，请稍候…': 'Startup is slow, please wait…', '更新服务正在重启…': 'Update service restarting…', '新版本服务在 120 秒内未恢复': 'New version service not recovered within 120s', '下载完成，准备安装…': 'Download complete, preparing to install…', '写入新文件…': 'Writing new file…', '已升级到 v': 'Upgraded to v', '已发现': 'Found', '网络暂时失败，正在重试…': 'Network hiccup, retrying…', '已是最新版本': 'Already up to date',
-    '上传图片失败': 'Image upload failed', '图片读取失败': 'Could not read image', '图片处理失败:': 'Image processing failed:', '生成皮肤失败:': 'Could not generate skin:', '替换背景图失败': 'Could not replace wallpaper', '替换背景图失败:': 'Could not replace wallpaper:', '已用图片生成皮肤并应用': 'Generated and applied a skin from the image', '我的图片皮肤': 'My image skin', '显示或隐藏 API Key': 'Show or hide API key',
-    '打开面板失败:': 'Could not open panel:', '无法连接本地服务:': 'Cannot connect to local service:', '退出失败:': 'Could not log out:', '登录失败，请关闭后重试': 'Login failed, please close and retry', '登录方式': 'Login method', '请求超时': 'Request timed out', '超时': 'Timeout',
-    '开启「弹窗自动点允许」？': 'Enable “auto-allow dialogs”?', '开启「系统级工具放行」？': 'Enable “system-wide tool allow”?', '开启后，AI 可直接读写工作区外的任意文件，不再逐次询问。': 'When enabled, the AI can read and write any file outside the workspace without asking each time.', '风险：误改文件时不会提醒。': 'Risk: accidental edits will not trigger warnings.', '开启后 npm、git、curl、python3 等常用命令直接本地执行，不再先进沙箱': 'When enabled, common commands like npm, git, curl, and python3 run directly without the sandbox first', '开启后仅阻止系统睡眠，显示器可黑屏省电': 'When enabled, only system sleep is blocked; the display can still turn off to save power', '开启，移入回收站': 'Enable and move to Trash', '关闭（指令块已移除）': 'Off (custom prompt block removed)', '开启（指令块已写入 app-config.customPrompt）': 'On (custom prompt block written to app-config.customPrompt)', '允许完全访问': 'Allow full access', '环境变量': 'Environment variable', '命令行参数': 'Command-line arguments', '隐藏工具已呼出': 'Hidden tools revealed',
-    '这会把该备份覆盖到官方 models.json 中，同 id 的旧配置将被移除。': 'This overwrites the official models.json with this backup; old configs with the same id are removed.', '输入框非空，已放弃自动发送，避免覆盖你的输入': 'Composer is not empty; automatic send was skipped to avoid overwriting your input', '输入框占用': 'Composer in use', '接口返回 HTTP': 'API returned HTTP', '发送经过脱敏的错误诊断': 'Send redacted error diagnostics',
-    '登录请求不存在或已过期': 'Login request does not exist or has expired', '登录超时，请重新发起': 'Login timed out, please retry', '未找到该短语': 'Quick phrase not found', '缺少 uid': 'Missing uid', 'uid 格式无效': 'Invalid uid format', '缺少 key': 'Missing key', '非法 key:': 'Invalid key:', '备份中无 accessToken': 'No accessToken in the backup', '缺少企业 ID': 'Missing enterprise ID', '账号备份不存在': 'Account backup not found', '(已加密)': '(encrypted)', '取钥暂不可用': 'Decryption key temporarily unavailable', '未找到 WorkBuddy 可执行文件': 'WorkBuddy executable not found',
-    'CDP 未连接': 'CDP not connected', 'CDP 未连接，无法注入组件': 'CDP not connected; injection skipped', 'CDP 未连接，无法自动刷新窗口': 'CDP not connected; window refresh skipped', 'CDP 未连接，无法发送': 'CDP not connected; cannot send',
-    '，显示器保持唤醒': ', display stays awake', '，显示器保持唤醒，防锁屏开启': ', display stays awake, screen lock blocked', '，显示器可单独休眠': ', display may sleep on its own', '，已防锁屏': ', screen lock blocked', '，更新完成': ', update complete', '，跳过': ', skipped',
-    '（阶段：': ' (stage: ', '；安装日志：': '; install log: ', '；尝试 ID：': '; attempt ID: ', '；诊断日志：': '; diagnostics log: ',
-    // —— 模板条目（{name}/{n} 占位，最长优先整句替换，杜绝中英混合）——
-    '已切换为「{name}」，开始领取积分…': 'Switched to “{name}”, claiming credits…', '已切换为「{name}」，正在同步已标记会话…': 'Switched to “{name}”, syncing marked sessions…', '已登录「{name}」': 'Logged in as “{name}”', '已发送「{text}」': 'Sent “{text}”', '「{name}」的备份': 'Backup of “{name}”', '「{name}」的本地备份，不可恢复': 'Local backup of “{name}”, cannot be restored', '「{name}」，请刷新 WorkBuddy 窗口': '“{name}”, please refresh the WorkBuddy window', '「{name}」，重启后生效': '“{name}”, effective after restart', '定位到第{n}条用户消息': 'Jump to user message {n}', '已关闭：{reason}': 'Disabled: {reason}', '已开启：{reason}': 'Enabled: {reason}', '已删除 {n} 项': 'Deleted {n} item(s)', '已复制 {n} 项': 'Copied {n} item(s)', '检测到会话异常中断，即将自动发送「{text}」': 'An interrupted session was detected. Sending “{text}”', '输入框非空，已放弃会话 {id} 的自动继续': 'Composer is not empty; skipped auto-continue for session {id}',
-    // —— 第二批补齐（inject 剩余 + daemon 端会进入 UI/API 的文案）——
-    '没有找到符合格式的账号，请先让 WorkBuddy 整理 JSON': 'No compatible accounts found. Ask WorkBuddy to format the JSON first.',
-    '免打扰': 'Quiet mode', 'WorkBuddy 即将退出并重新打开到登录页': 'WorkBuddy will exit and reopen to the login page', 'WorkBuddy 队列尚未准备完成': 'WorkBuddy queue is not ready yet', 'WorkBuddy 队列排序接口不可用': 'WorkBuddy queue sort API unavailable', 'WorkBuddy 队列立即发送接口不可用': 'WorkBuddy queue send-now API unavailable', '未找到 WorkBuddy 队列接口': 'WorkBuddy queue API not found',
-    '一个基于': 'A ', '个备选': 'standby', '备选': 'standby', '个失败': ' failed', '个已不存在': ' no longer exist', '项失败': ' failed', '已选': ' selected', '例如 deepseek-v4-flash': 'e.g. deepseek-v4-flash', '例如我的 DeepSeek': 'e.g. my DeepSeek', '加载失败': 'Load failed', '发起授权失败:': 'Authorization failed:', '开启': 'Enable', '关闭': 'Close', '失败': 'Failed', '用户消息': 'User message', '用户': 'User', '助手': 'Assistant', '复制整个会话': 'Copy entire conversation', '当前会话暂无可复制内容': 'No copyable content in the current conversation', '会话已复制到剪贴板': 'Conversation copied to clipboard', '剪贴板不可用': 'Clipboard unavailable',
-    'OLED 纯黑': 'OLED Pure Black', '未发现 CDP 端口（WorkBuddy 需以 --remote-debugging-port 启动）': 'No CDP port found (start WorkBuddy with --remote-debugging-port)', '本地 API 未授权': 'Local API unauthorized', '仅支持 http(s) 链接': 'Only http(s) links are supported', '图片不能超过 10MB': 'Image must not exceed 10MB', '图片必须是 PNG/JPEG/WebP base64': 'Image must be PNG/JPEG/WebP base64', '遥测开关值必须是布尔值': 'Telemetry switch must be a boolean', 'blur 必须是数字': 'Blur must be a number', 'opacity 必须是数字': 'Opacity must be a number', '查询返回空结果': 'Query returned empty results',
-    '正在解包新应用…': 'Unpacking new app…', '挂载 dmg 失败:': 'Failed to mount dmg:', '缺少解包后的新应用': 'Unpacked new app missing', '解包应用失败': 'Failed to unpack app', '缺少 apply-update.sh': 'apply-update.sh missing', '（仓库暂无 Release）': ' (no Releases in the repository yet)', 'auth/state 响应缺少 state': 'auth/state response is missing state',
-    'WBSWITCH_WORKBUDDY_BIN 不是可验证的当前 profile 主程序；登录信息未修改': 'WBSWITCH_WORKBUDDY_BIN is not a verified main program for the current profile; login info unchanged', '无法以普通用户权限安全退出 WorkBuddy。请手动关闭该程序；若它以管理员身份运行，请先退出后再重试。登录信息未修改': 'Cannot safely quit WorkBuddy at standard user privilege. Please close it manually; if it runs as admin, quit it first and retry. Login info unchanged', '未找到 WorkBuddy 可执行文件，无法安全退出；登录信息未修改': 'WorkBuddy executable not found; cannot quit safely. Login info unchanged', 'workbuddy-target.json 指定的路径不是可验证的当前 profile 主程序；登录信息未修改': 'The path in workbuddy-target.json is not a verified main program for the current profile; login info unchanged', '存在当前 profile 进程，但没有进程属于已验证安装目录；登录信息未修改': 'A current profile process exists, but none belongs to a verified install directory; login info unchanged', '检测到当前 profile 正从另一安装目录运行，登录信息未修改': 'The current profile is running from another install directory; login info unchanged', '检测到多个 dormant WorkBuddy 安装目录，按发现优先级选择:': 'Multiple dormant WorkBuddy installs found; selecting by discovery priority:', 'WorkBuddy 数据目录不是受管目录': 'WorkBuddy data directory is not managed', 'WorkBuddy 页面尚未完成加载': 'WorkBuddy page has not finished loading', '刷新 WorkBuddy 页面': 'Refresh WorkBuddy page', '注入脚本页面抛错': 'Injected script page threw an error', '读取注入脚本失败:': 'Failed to read the injected script:', '运行时桥接文件未生成': 'Runtime bridge file was not created',
-    // —— 第三批：daemon 端口/路径校验/发送链路错误（可能进入 toast/API 返回）——
-    '9222-9232、9333 均被占用，无法为 WorkBuddy 分配 CDP 端口': 'Ports 9222-9232 and 9333 are all occupied; cannot allocate a CDP port for WorkBuddy', 'cwd 不是绝对路径': 'cwd is not an absolute path', 'cwd 路径包含符号链接或普通文件': 'cwd path contains a symlink or regular file', '发送按钮禁用（输入内容未被识别）': 'Send button disabled (input not recognized)', '无法清空输入框': 'Could not clear the composer', '无法聚焦输入框': 'Could not focus the composer', '未找到发送按钮': 'Send button not found', '未找到 CodeBuddy 发送按钮': 'CodeBuddy send button not found', '未找到操作栏': 'Toolbar not found', 'Agent 提示词为空或过长': 'Agent prompt is empty or too long', 'Agent 提示词未发送，请重试': 'Agent prompt was not sent; try again',
-    '发送内容为空': 'Message is empty',
-    // —— 第四批：真机扫描发现的整句/半动态拼接（杜绝中英混合）——
-    '全部开': 'Enable all', '一键批量开启/关闭全部免打扰开关': 'Toggle all quiet-mode switches at once',
-    '沙箱外写文件免确认': 'Write outside the sandbox without confirmation', '工作区外文件直接读写': 'Direct read/write of files outside the workspace',
-    '常用命令行免确认': 'Common commands without confirmation', '常用命令直接执行': 'Run common commands directly',
-    '大批量删除免确认': 'Bulk delete without confirmation', '批量删除直接进回收站': 'Bulk deletes go straight to Trash',
-    '系统级工具放行': 'Allow system-level tools', '系统管理命令直接执行': 'System admin commands run directly', '弹窗自动点允许': 'Auto-allow dialogs',
-    '继续异常中断会话': 'Continue interrupted sessions', '检测到会话异常中断，自动让它继续。': 'Detected an interrupted session; letting it continue automatically.',
-    'Buddy 旅行': 'Buddy travel', '自动派出与领取': 'Auto travel & claim',
-    '后台自动选择 Buddy、派出旅行并领取旅行礼物': 'Automatically select a Buddy, send it traveling, and claim travel gifts in the background',
-    '开启后由内置「派猫猫旅行」任务定时执行': 'When on, the built-in Buddy travel task runs on a schedule',
-    '已开启：Buddy 旅行将自动派出并领取礼物': 'Enabled: Buddy travel will depart and claim gifts automatically',
-    '已关闭：Buddy 旅行不再自动执行': 'Disabled: Buddy travel will no longer run automatically',
-    '每日签到': 'Daily check-in',
-    '后台用各账号 token 签到，不切换当前账号，跳过今日已签到': 'Check in with each account token in the background without switching accounts; skips accounts already checked in today',
-    '开启后由内置「循环账号静默签到」任务定时执行': 'When on, the built-in silent account check-in task runs on a schedule',
-    '已开启：将按小时自动签到所有账号': 'Enabled: all accounts will check in automatically every hour',
-    '已关闭：循环账号静默签到不再自动执行': 'Disabled: silent account check-in will no longer run automatically',
-    '暂存想法择机发送，发送后自动删除。': 'Stashed thoughts send at an opportunity, then are deleted automatically.',
-    '悬停预览，点击或拖动快速定位消息。': 'Hover to preview; click or drag to jump to a message.',
-    '选中会话消息文字后，一键插入输入框。': 'After selecting session message text, insert it into the composer with one click.',
-    '发送后不会自动删除。': 'Not deleted automatically after sending.', '需要我决策时弹窗确认（全局生效）': 'Ask me with a dialog when my decision is needed (applies globally)',
-    '自动化接口协议 V3': 'Automation interface protocol V3',
-    '等待会话同步': 'Waiting for session sync', '切换账号中': 'Switching account', '同步会话中': 'Syncing sessions', '恢复原账号': 'Restoring original account', '正在安全停止': 'Stopping safely', '等待同步安全收尾': 'Waiting for sync to finish safely',
-    '检测到会话异常中断，自动让它继续': 'Detected an interrupted session; letting it continue automatically.',
-    '暂存想法择机发送，发送后自动删除': 'Stashed thoughts send at an opportunity, then are deleted automatically.',
-    '悬停预览，点击或拖动快速定位消息': 'Hover to preview; click or drag to jump to a message.',
-    '复制到这条回复为止的聊天内容，在当前工作区继续聊；原会话不变': 'Copy the conversation up to this reply into a new conversation in the current workspace. The original stays unchanged.',
-    '选中会话消息文字后，一键插入输入框': 'After selecting session message text, insert it into the composer with one click.',
-    '发送后不会自动删除': 'Not deleted automatically after sending.',
-    '开启后 AI 可直接读写工作区外的文件（包括文稿、下载目录、配置），不再逐一确认': 'When enabled, the AI can directly read/write files outside the workspace (documents, Downloads, config) without confirming each time',
-    '开启后批量删除不再弹确认；为防误删，所有删除强制先进废纸篓/回收站': 'Bulk delete skips dialogs; to prevent mistakes, all deletes go to Trash first',
-    '开启后 wsl、reg、sc、schtasks 等系统管理工具直接运行，不再确认': 'System admin tools like wsl, reg, sc, schtasks run directly without confirmation',
-    '开启后仍有确认弹窗时自动替你点「允许」，所有自动批准记录在审计日志': 'Auto-clicks “Allow” on remaining dialogs; all auto-approvals are logged',
-    '在会话左侧显示消息索引': 'Show the message index on the left side of sessions', '用户提示词列表': 'User prompt list', '选中会话消息中的文字后显示引用按钮': 'Show the quote button after selecting session message text',
-    '状态机日志': 'state machine log', '监控激活会话中': 'Monitoring active sessions',
-    '更换头像': 'Change avatar', '原生': 'Native', '使用账号原生头像': 'Use the account\'s original avatar', '黑色半透明遮罩，压暗背景图': 'Black translucent overlay that dims the wallpaper',
-    '机器人自动停靠': 'Auto-dock robot', '闲置 5 秒后收起到窗口右侧，鼠标靠近边缘展开': 'Tuck into the right edge after 5 idle seconds; move near the edge to reveal',
-    '时间': 'Time', '自动同步': 'Auto-sync', '模型名': 'Model name', '自定义名称': 'Custom name', '确认操作': 'Confirm operation', '小贴士': 'Tip',
-    '解决 WorkBuddy 不支持多个同名模型的问题。': 'Solves WorkBuddy not supporting multiple models with the same name.',
-    '清空': 'Clear', '继续': 'Continue', '更换': 'Change',
-    '删除所有账号同步副本': 'Delete synced copies across accounts', '删除选中会话及所有账号的同步副本': 'Delete selected sessions and their synced copies across accounts',
-    '删除所有账号的同源会话？': 'Delete linked sessions across all accounts?', '再次确认永久删除': 'Confirm permanent deletion again',
-    '继续确认': 'Continue to confirmation', '永久删除': 'Delete permanently',
-    '将永久删除所选会话，以及已关联到其他账号的所有同步副本、消息文件和本地缓存。此操作不可恢复。': 'Permanently deletes the selected sessions and all synced copies, message files and local cache across accounts. This cannot be undone.',
-    '消息文字阴影': 'Message text shadow', '增强壁纸上的消息文字辨识度': 'Improve message readability over wallpaper',
-    '本地转发代理': 'Local forwarding proxy',
-    '自动注入 CommandCode-Session-Id 请求头，内置 Node 运行，无需 Python': 'Injects the CommandCode-Session-Id header; runs on built-in Node without Python',
-    '默认开启，在 127.0.0.1:8787 提供 OpenAI 兼容转发': 'Enabled by default; serves OpenAI-compatible forwarding on 127.0.0.1:8787',
-    '接口地址': 'Base URL',
-    '运行中 · 端口 ': 'Running · port ', '未运行': 'Not running',
-    '异常：': 'Error: ',
-    '在「自定义模型」中将接口地址填为上方地址，API Key 填 Command Code 原始 Key': 'Set this base URL in Custom Models and use your original Command Code API Key',
-    '已复制接口地址：': 'Copied base URL: ', 'Command Code 代理启动失败：': 'Failed to start Command Code proxy: ',
-    '已开启 Command Code 本地转发代理': 'Enabled Command Code local proxy', '已关闭 Command Code 本地转发代理': 'Disabled Command Code local proxy',
-    '文字阴影设置失败: ': 'Could not set text shadow: ', '读取文字阴影失败: ': 'Could not load text shadow: ',
-    '主题色': 'Theme color', '跟随发送按钮的主题色': 'Follow the send button theme color', '悬浮机器人': 'Floating robot', '机器人外观': 'Robot appearance', '白色': 'White', '黑色': 'Black',
-    '白底黑眼': 'White shell, black eyes', '黑底白眼': 'Black shell, white eyes', '毛玻璃底与镂空眼睛': 'Frosted shell, transparent eyes',
-    '自动贴边': 'Auto dock', '闲置 5 秒后收起，鼠标靠近即展开': 'Tuck away after 5 seconds idle; move nearby to reveal',
-    '打开官网；连续点击 5 次开启调试': 'Open website; click five times to enable debug', '点击打开官网': 'Click to open website', '打开官网失败: ': 'Could not open website: ',
-    '共 {n} 个': 'Total: {n} ', '展开 {n} 条（': 'Show {n} (', '从 {src} 导入': 'Import from {src}',
-    '（': '(', '）': ')',
-    // —— 第五批：基础高频词（杜绝词根缺失造成的半句混合）+ 会话/模型/账号错误整句 ——
-    '错误': 'Error', '状态': 'Status', '导航': 'navigation', '消息': 'message', '当前': 'Current', '配置': 'config', '无效': 'invalid', '认证数据无效': 'Invalid authentication data', '接口': 'API', '队列': 'queue', '不可用': 'unavailable', '缺少': 'Missing', '未找到页面元素': 'Page element not found', '页面元素不可见': 'Page element is not visible', '无法聚焦页面元素': 'Could not focus page element', 'HTTP URL 仅支持 http(s)': 'HTTP URL must use http(s)', '运行记录不存在': 'Run record not found',
-    '会话错误': 'Session error', '会话状态': 'Session status', '会话消息导航': 'Session message navigation', '未获取到当前会话': 'Could not get the current session',
-    '回复已停止，但没有发现明确完成证据': 'Reply stopped without clear completion evidence',
-    '会话正在等待决策确认': 'Session awaiting a decision confirmation', '会话出现模型或网络错误': 'Session hit a model or network error',
-    '会话疑似异常停止，请检查结尾内容': 'Session may have stopped unexpectedly; check the tail',
-    'WorkBuddy 队列删除接口不可用': 'WorkBuddy queue delete API is unavailable', 'WorkBuddy 队列响应超时（': 'WorkBuddy queue response timed out (',
-    '已导出': 'Exported', '成功导入': 'Imported successfully', '当前账号': 'Current account', '个账号': ' account(s)', '个账号（已加密）': ' account(s) (encrypted)', '，但页面刷新失败，请手动刷新': ', but the page refresh failed; please refresh manually',
-    '操作成功': 'Operation succeeded', '导入完成：成功': 'Import complete: succeeded', '失败原因：': 'Failure reasons:', '页面刷新失败：': 'Page refresh failed:', '未知原因': 'Unknown reason', '会话已写入，请手动刷新。': 'Sessions were written; please refresh manually.', '刷新页面': 'Refresh page', '刷新中…': 'Refreshing…', '页面刷新成功。': 'Page refreshed successfully.', '页面尚未刷新，请点击“刷新页面”。': 'The page has not been refreshed; click “Refresh page”.',
-    '随空间自动同步': 'Auto-sync with workspace', '切换账号时自动同步': 'Auto-sync on account switch',
-    '切换账号时自动同步当前账号的所有会话，包括之后新增的会话': 'Auto-sync all sessions of the current account on switch, including new ones afterwards',
-    '已开启切换账号时自动同步': 'Auto-sync on account switch is on', '(未指定空间)': ' (no workspace specified)',
-    '未选择项目的一次性任务/临时会话': 'One-off task / temporary session without a chosen project',
-    '所选账号将加密保存，密码不能为空，请妥善保管。': 'Selected accounts are encrypted; a password is required and should be kept safe.',
-    '模型配置文件格式不受支持：应为数组或包含 models 数组的对象': 'Unsupported model config format: expected an array or an object with a models array',
-    '非法模型备份标识': 'Invalid model backup id', '模型备份不存在': 'Model backup not found', '模型备份格式不受支持': 'Unsupported model backup format',
-    '模型索引无效': 'Invalid model index', '模型配置无效': 'Invalid model config', '未选择当前模型': 'No current model selected',
-    '模型备份缺少 id/name，无法保存': 'Model backup is missing id/name; cannot save', '模型备份缺少 id/name，无法启用': 'Model backup is missing id/name; cannot enable',
-    '不能从当前客户端导入模型': 'Cannot import models from the current client',
-    '来源客户端': 'Source client',
-    '未找到可导入的模型配置': 'No importable model configurations found',
-    '从第三方导入': 'Import from third party',
-    '从 CC Switch 导入模型': 'Import models from CC Switch',
-    '未命名供应商': 'Unnamed provider',
-    'CC Switch 中还没有模型配置': 'No model configurations in CC Switch',
-    '确认覆盖同名模型？': 'Replace models with matching IDs?',
-    '将覆盖 ': 'This will replace ',
-    ' 个现有模型。': ' existing models. ',
-    '所选配置中有 ': 'The selection contains ',
-    ' 个重复模型 ID，当前模型将采用最后一项。': ' duplicate model IDs; the last entry for each ID will become active. ',
-    '导入前会自动备份，所选配置也会保存到「备选模型」。': 'The current configuration will be backed up, and selected configurations will also be saved in Backup models.',
-    ' 个现有模型': ' existing models',
-    '导入失败，请重新读取模型列表': 'Import failed. Reload the model list.',
-    '未检测到 CC Switch 本地模型配置': 'No local CC Switch model configuration found',
-    '读取第三方配置失败': 'Failed to read third-party configuration',
-    '读取 CC Switch 模型失败': 'Failed to read CC Switch models',
-    '，所选配置已保存到「备选模型」': '; selected configurations saved in Backup models',
-    '无效的自动复制规则类型': 'Invalid auto-copy rule type', '缺少自动复制规则标识': 'Missing auto-copy rule id', '缺少源账号 uid': 'Missing source account uid',
-    '缺少共享会话标识': 'Missing shared session id', '标记仍然存在': 'Marker still present',
-    '未找到唯一的当前登录信息文件': 'No unique current login file found', '未找到有效的登录信息文件': 'No valid login file found',
-    '备份文件认证数据无效，拒绝切换': 'Invalid auth data in the backup; switch rejected',
-    '登录文件目标路径无效': 'Invalid login file target path',
-    '登录文件目标不是当前客户端的有效认证文件，拒绝覆盖': 'Login file target is not a valid auth file for this client; overwrite rejected',
-    '登录文件名已属于其他账号，拒绝覆盖': 'Login filename already belongs to another account; overwrite rejected',
-    '登录文件目标属于其他认证通道，拒绝覆盖': 'Login file target belongs to another auth channel; overwrite rejected',
-    '账号缺少已确认的登录文件名，拒绝猜测写入目标': 'Account has no confirmed login filename; refusing to guess a write target',
-    '备份文件校验失败：uid 不匹配，已中止切换': 'Backup validation failed: uid mismatch; switch aborted',
-    // —— 第六批：会话/模型批量操作 + 头像 + 修补剩余整句 ——
-    '请先勾选要同步的会话': 'Select the sessions to sync first', '请先勾选要导出的会话': 'Select the sessions to export first', '请先勾选要删除的会话': 'Select the sessions to delete first',
-    '将加密导出': 'Export with encryption', '已导入': 'Imported', '已复制': 'Copied', '已同步': 'Synced', '已删除': 'Deleted', '请选择目标账号': 'Select the target account', '加载账号失败:': 'Account loading failed:',
-    '会话将导入到「': 'Importing sessions into “', '会话将保留导出时的账号归属。': 'Sessions keep the account ownership from export.',
-    ' 个会话': ' session(s)', ' 个会话（已加密）': ' session(s) (encrypted)', ' 个会话及其本地消息附件。': ' session(s) and their local message attachments.', ' 个会话到…': ' session(s) to…', ' 个会话？': ' session(s)?',
-    ' 个模型': ' model(s)', ' 个当前模型': ' current model(s)', ' 个模型备份': ' model backup(s)',
-    '两个客户端共用同一份模型配置，无需导入，切换客户端即可看到模型': 'Both clients share one model config; no import needed, switch clients to see models',
-    '只导入当前不存在的模型，同名模型保留当前配置': 'Only import models that do not exist; same-name models keep the current config',
-    '未找到模型配置文件': 'Model config file not found', '模型已备份到「': 'Model backed up to “', '模型备份失败：': 'Model backup failed:',
-    '两个客户端共用同一份模型配置，无需导入': 'Both clients share one model config; no import needed',
-    '删除后会直接修改官方 models.json，已备份到「备选模型」的配置不会受影响。': 'Deleting directly modifies the official models.json; configs backed up under “Backup models” remain unaffected.',
-    '当前模型已删除': 'Current model deleted', '删除模型备份？': 'Delete model backup?',
-    '删除后无法恢复，但不会影响官方 models.json。': 'Cannot be restored after deletion, but the official models.json is unaffected.',
-    '清理冗余': 'Clean up', '检测并清理冗余会话': 'Detect & clean redundant sessions', '一键清除所选': 'Clear selected',
-    '无标题空会话': 'Untitled empty sessions', '空内容会话': 'Empty titled sessions', '完全重复副本': 'Exact duplicates',
-    '无标题（含内容，请核对）': 'Untitled (has content, review)', '仅选建议项': 'Recommended', '重新检测': 'Rescan',
-    '没有发现无标题或冗余会话': 'No untitled or redundant sessions found', '预热空壳': 'Prewarm shell',
-    '刚刚新建': 'Just created', '无标题 · 0 B': 'Untitled · 0 B', '无消息文件 · 0 B': 'No transcript · 0 B',
-    '内容完全重复': 'Exact duplicate', '含内容 · 请核对': 'Has content · Review',
-    '删除模型备份失败：': 'Failed to delete model backup:', '头像预览': 'Avatar preview', '自定义头像': 'Custom avatar', '自定义': 'Custom', '无效的头像图片': 'Invalid avatar image', '添加头像': 'Add avatar', '删除头像': 'Delete avatar', '头像图片读取失败': 'Could not read avatar image', '头像保存失败，请清理存储空间后重试': 'Could not save avatar; free storage space and retry', '点击恢复官方头像': 'Click to restore the official avatar',
-    '未找到该账号已记录的登录文件名，拒绝猜测写入目标': 'No recorded login filename for this account; refusing to guess a write target',
-    '「': '“', '」': '”',
-    // —— 第七批：头像/主题/安装器/休眠等散落整句 ——
-    '上传图片替换左下角头像': 'Upload an image to replace the bottom-left avatar', '恢复 WorkBuddy 官方头像': 'Restore the official WorkBuddy avatar', '保留 WorkBuddy 默认头像': 'Keep the WorkBuddy default avatar',
-    '复制选中快捷短语': 'Copy selected quick phrases',
-    '开启后 WorkBuddy 需要你决策时会用弹窗提问（写入全局自定义指令，所有会话生效）': 'When enabled, WorkBuddy asks with a dialog when your decision is needed (written to the global custom prompt; affects all sessions)',
-    '当前没有进行中的会话，无法开启「所有会话结束允许休眠」': 'No active sessions; cannot enable “Allow sleep when all sessions end”',
-    '进行中的会话': 'active session(s)', '预计剩余': 'Estimated remaining', ' 秒': ' seconds', ' 分': ' minutes',
-    '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records',
-    '当前模型已触发频率限制，已停止自动发送': 'This model is rate limited; automatic sending stopped', '当前模型用量已达限制，已停止自动发送': 'This model has reached its usage limit; automatic sending stopped', '当前账号积分已耗尽': 'This account has no credits left', '模型：': 'Model: ',
-    '无法打开安装程序': 'Could not open the installer',
-    '前往发布页': 'Go to releases',
-    '当前平台暂无自动安装包，请到发布页手动下载。': 'No auto-install package for this platform; download it from the releases page.',
-    '便携版：更新会替换当前 keepWork 目录，并自动重启到新版本。': 'Portable build: the update replaces the current keepWork folder and restarts into the new version.',
-    '下载完成，开始自动安装…': 'Download complete; starting automatic install…',
-    '正在静默安装新版本，keepWork 将自动重启…': 'Silently installing the new version; keepWork will restart automatically…',
-    '正在替换便携目录，keepWork 将自动重启…': 'Replacing the portable folder; keepWork will restart automatically…',
-    '安装程序已打开，请按提示退出 WorkBuddy 并完成安装。': 'The installer is open. Please quit WorkBuddy as prompted and finish installing.',
-    '安装程序已打开，请到任务栏选择安装窗口；按提示退出 WorkBuddy 后完成安装。': 'The installer is open. Select its window from the taskbar, then quit WorkBuddy as prompted to finish installing.',
-    '停止旧服务…': 'Stopping old service…', '发现新版本，准备更新…': 'New version available; preparing to update…',
-    '已应用主题「': 'Theme applied: “', '已跟随系统，当前使用「': 'Following system, currently “', '」外观': '” appearance', '跟随操作系统的深浅色模式自动切换': 'Follow the operating system dark/light mode and switch automatically', '已恢复官方头像': 'Restored the official avatar', '已应用官方头像': 'Applied the official avatar',
-    '头像已更新 ✓': 'Avatar updated ✓', '头像处理失败：': 'Avatar processing failed:',
-    '已开启：需要你决策时 WorkBuddy 会用弹窗提问（全局生效）': 'Enabled: WorkBuddy asks with a dialog when your decision is needed (applies globally)',
-    // —— 第八批：壁纸/授权/休眠/开启风险文案与时间相对词前导空格变体 ——
-    ' 分钟前': ' minutes ago', ' 小时前': ' hours ago', ' 天前': ' days ago',
-    'WorkBuddy 需要决策时可能改用文本询问': 'WorkBuddy may fall back to text prompts when a decision is needed',
-    '已关闭：WorkBuddy 需要决策时可能改用文本询问': 'Disabled: WorkBuddy falls back to text prompts when a decision is needed',
-    '已应用壁纸「': 'Wallpaper applied: “', '已删除当前壁纸（背景保留不变）': 'Current wallpaper deleted (background unchanged)',
-    '已在系统浏览器打开授权页，扫码确认后会自动切换到新账号...': 'Authorization page opened in your system browser; after scanning, it will switch to the new account automatically...',
-    '授权成功，但未获取到新账号 UID，请关闭后重试': 'Authorization succeeded, but the new account UID was not obtained; please close and retry',
-    '授权成功，正在切换到「': 'Authorization successful; switching to “', '已登录并切换到「': 'Logged in and switching to “',
-    '账号已授权，但自动切换失败：': 'Account authorized, but auto-switch failed:',
-    '上传壁纸失败': 'Wallpaper upload failed', '已添加并应用自定义壁纸': 'Custom wallpaper added and applied',
-    '开启「外写文件免确认」？': 'Enable “write outside sandbox without confirmation”?',
-    '开启后，npm、git、curl、python3 等命令可直接在本机执行，不再经过沙箱或逐次确认。': 'When enabled, commands like npm, git, curl, and python3 run directly on this machine without sandbox or per-command confirmation.',
-    '风险：命令执行不再受沙箱保护。': 'Risk: commands run without sandbox protection.',
-    '开启后，AI 批量删除文件时不再询问，文件会直接进入废纸篓/回收站，可恢复。': 'When enabled, bulk deletes by the AI skip prompts; files go to Trash and are recoverable.',
-    '彻底删除仍需你明确操作。': 'Permanent deletion still requires your explicit action.',
-    '开启后，wsl、reg、sc、schtasks 等系统命令可直接执行，不再经过确认或沙箱。': 'When enabled, system commands like wsl, reg, sc, schtasks run directly without confirmation or sandbox.',
-    '风险：可直接修改系统配置，风险最高。': 'Risk: can modify system config directly; highest risk.',
-    // —— 第九批：免打扰批量/发送结果兜底/控制器等 ——
-    '开启后，插件会自动点击出现的「允许」按钮，避免任务中断。': 'When enabled, the plugin auto-clicks “Allow” dialogs to avoid task interruptions.',
-    '风险：所有确认将失去人工把关。': 'Risk: confirmations lose human review.',
-    '将一次性开启下面所有开关：外写文件免确认、常用命令免确认、大批量删除免确认、系统级工具放行、弹窗自动点允许。开启后 AI 执行将不再打扰，所有删除仍先进废纸篓可恢复。': 'Enables all switches at once: write-outside-sandbox, common commands, bulk delete, system-level tools, and auto-allow dialogs. The AI then runs without interruptions; deletes still go to Trash first.',
-    '仅在你信任当前工作和本机时使用。': 'Only use when you trust the current work and this machine.',
-    '全部开启': 'Enable all', '已全部开启免打扰': 'All quiet-mode switches are on', '已全部关闭免打扰': 'All quiet-mode switches are off',
-    '批量设置失败:': 'Batch settings failed:',
-    '底层发送结果未确认，为避免重复消息已停止重试，请检查会话': 'Send result unconfirmed; stopped retrying to avoid duplicates; please check the session',
-    '未能确认自动发送结果，请检查会话；为避免重复消息，已停止重试': 'Could not confirm the auto-send result; please check the session; stopped retrying to avoid duplicates',
-    '会话控制器尚未就绪，稍后自动重试': 'Session controller not ready; will retry shortly',
-    '输入框非空，已放弃会话': 'Composer is not empty; session skipped',
-    '（未开启「会话异常中断」监控时无日志）': ' (no logs when the “interrupted session” monitor is off)',
-    '该会话暂无操作日志': 'No operation logs for this session yet',
-    // —— 第十批：快捷短语批量 + 休眠括号变体 ——
-    '请先勾选要复制的短语': 'Select the quick phrases to copy first', '请先勾选要导出的短语': 'Select the quick phrases to export first', '请先勾选要删除的短语': 'Select the quick phrases to delete first',
-    ' 条快捷短语': ' quick phrase(s)', ' 条快捷短语。': ' quick phrase(s).', ' 条快捷短语（已加密）': ' quick phrase(s) (encrypted)',
-    '输入导出时设置的密码；已有的相同短语会自动跳过。': 'Enter the password set for export; identical existing phrases are skipped automatically.',
-    '允许电脑休眠（系统默认）': 'Allow computer sleep (system default)', '持续禁止休眠（保持唤醒）': 'Keep awake (prevent sleep)',
-    // —— 第十一批：休眠模式说明整句 + 时间前导空格变体 ——
-    ' 分钟': ' minutes',
-    '所有会话结束允许休眠（暂禁休眠）': 'Allow sleep when all sessions end (sleep blocked)',
-    '休眠模式已切换为「': 'Sleep mode switched to “',
-    '所有进行中的会话已完成，已自动恢复「允许电脑休眠」': 'All active sessions finished; “Allow computer sleep” restored automatically',
-    '持续禁止休眠：电脑/显示器保持唤醒': 'Keep awake: computer and display stay awake',
-    '持续禁止休眠：仅阻止系统睡眠，显示器可黑屏（可能锁屏）': 'Keep awake: only system sleep is blocked; the display may turn off (screen lock possible)',
-    '所有会话结束允许休眠：任一会话回复中保持唤醒，全部结束后自动恢复': 'Allow sleep when all sessions end: stays awake while any session replies, then restores automatically',
-    '所有会话结束允许休眠：暂禁中，显示器可黑屏（可能锁屏）': 'Allow sleep when all sessions end: currently blocked; display may turn off (screen lock possible)',
-    // —— 第十二批：切换/删除断句模板 + ' 天' 时间变体 ——
-    ' 天': ' days',
-    '已切换到「': 'Switched to “', '再次点击确认切换': 'Click again to confirm switch', '再次点击确认切换为「': 'Click again to confirm switching to “',
-    '切换（可能需要重新登录）': 'Switch (sign-in may be required)',
-    '，可能需要重新登录': '; sign-in may be required',
-    '切换中…': 'Switching…', '已切换为「': 'Switched to “', '将永久删除「': 'Permanently delete “', '已永久删除「': 'Permanently deleted “',
-    // —— 第十三批：弹窗/登录方式/更新流/会话归档等二级页文案（扫描网修复后暴露）——
-    '确定删除这 {n} 条快捷短语吗？删除后不可恢复。': 'Delete these {n} quick phrases? This cannot be undone.',
-    '确定删除这条快捷短语吗？删除后不可恢复。': 'Delete this quick phrase? This cannot be undone.',
-    '（旧版文件可留空）': ' (may be left blank for older files)', '密码不能为空，请妥善保管。': 'Password cannot be empty; keep it safe.',
-    '展开': 'Expand', '共': 'Total', '条（': ' (', '备份': 'Backup',
-    '无可同步的目标账号（已排除会话所属账号）': 'No target accounts to sync to (the session owner account is excluded)',
-    '删除后会话将从列表中移除，该账号下的本地消息文件将被永久删除，此操作不可恢复。': 'The sessions are removed from the list and their local message files are permanently deleted; this cannot be undone.',
-    '删除后会话将从列表中移除，本账号的会话及同步到其他账号的同源会话（本地消息文件）都将被永久删除，此操作不可恢复。': 'The sessions are removed from the list. These sessions and their synced counterparts in other accounts (local message files) are permanently deleted; this cannot be undone.',
-    '将删除': 'Delete', ' 个会话，涉及': ' sessions across',
-    '正在核对删除范围…': 'Checking the deletion scope…',
-    '无法核对删除范围，请关闭后重试。': 'Cannot verify the deletion scope. Close this dialog and try again.',
-    '将删除 {n} 个会话，涉及 {m} 个账号。': 'Delete {n} sessions across {m} accounts. ',
-    '包含所选会话及其所有已关联副本，删除无法撤销。': 'Includes the selected sessions and all linked copies. Deletion cannot be undone.',
-    '仅删除所选会话，保留其他副本。自动同步不会在这些账号重新生成已删除的副本；如需恢复，可手动同步。删除无法撤销。': 'Only the selected sessions will be deleted; other copies are kept. Automatic sync will not recreate deleted copies in these accounts. To restore a copy, sync it manually. Deletion cannot be undone.',
-    '含关联副本 {n} 个': ' including {n} linked copies',
-    '无效的删除范围': 'Invalid deletion scope',
-    '删除范围已变化，请重新预览并确认': 'The deletion scope has changed. Preview and confirm it again.',
-    '两端会话标题不同，已保留各自标题，请统一后重试': 'Session titles differ. Both titles were preserved; make them match and retry.',
-    '含其他账号副本 {n} 个': ' including {n} other-account copies',
-    '以「不让当前账号登录身份过期」的方式切到登录页，可以登录新账号，也可以切回已登录账号': 'Goes to the login page without letting the current account expire; log in a new account or switch back to an existing one.',
-    '不退出 WorkBuddy，在浏览器完成授权后新账号自动加入列表': 'Keeps WorkBuddy running; after authorizing in the browser, the new account is added to the list automatically.',
-    '正在发起授权…': 'Starting authorization…', '再想想': 'Not now',
-    '如果未完成，继续执行；已完成则回复"已完成"': 'If unfinished, continue; if finished, reply “Finished”.',
-    '暂无可用积分': 'No credits available', '今日已使用': 'Used today', '不限量': 'Unlimited',
-    '含运行中的实时消耗': 'Includes live spend from the running turn',
-    '正在': '', '安装包': 'installer package', '归档': 'archive', '重复': 'duplicate', '选择': 'selection', '读取': 'read', '尚未': 'not yet',
-    '已就绪': 'ready', '完整性': 'integrity', '落盘': 'write to disk', '校验安装包…': 'Verifying installer package…', '正在下载安装包…': 'Downloading installer package…',
-    '下载安装包失败': 'Downloading the installer package failed', '安装包校验失败，已删除损坏包': 'Installer package verification failed; the damaged package was deleted',
-    '安装包已就绪': 'Installer package ready', '安装包已就绪（校验通过）': 'Installer package ready (verified)', '安装包内部 daemon 版本不可读': 'Cannot read the installer package daemon version',
-    '安装包应用版本不可读': 'Cannot read the installer package app version', '安装包文件不可读:': 'Installer package file unreadable:',
-    '安装包为空或不是普通文件': 'Installer package is empty or not a regular file', 'DMG 预检执行失败:': 'DMG pre-check failed:',
-    '下载内容不是有效 DMG:': 'Downloaded content is not a valid DMG:',
-    '安装包 SHA-256 读取失败:': 'Failed to read the installer package SHA-256:', '已启动更新，正在替换文件并自动重启，请稍候…': 'Update started; replacing files and restarting automatically, please wait…',
-    '尚未下载完成': 'Download not finished yet', '缺少已下载的新版本安装包': 'Missing the downloaded new version installer package',
-    '此历史版本只提供 ZIP，无法使用新的可见安装流程；请从发布页下载 Setup.exe': 'This older version only provides a ZIP; the visible install flow is unavailable, download Setup.exe from the release page instead',
-    '安装包名称与目标 profile 或版本不一致': 'Installer package name does not match the target profile or version',
-    '缺少安装包（未找到已下载的 dmg）': 'Missing installer package (downloaded dmg not found)', '安装包版本校验失败': 'Installer package version verification failed',
-    '官方接口未返回 uid，无法保存账号': 'The official API did not return a uid; account cannot be saved',
-    '未知开关:': 'Unknown switch:', '快捷短语选择必须是数组': 'Quick phrase selection must be an array',
-    '单次最多导入 {n} 个会话': 'Import at most {n} sessions at a time', '单次最多处理 {n} 条快捷短语': 'Process at most {n} quick phrases at a time',
-    '快捷短语标识不能为空': 'Quick phrase id cannot be empty', '未选择快捷短语': 'No quick phrase selected', '没有可导出的快捷短语': 'No quick phrases to export',
-    '没有可导出的会话': 'No sessions to export', '未选择会话': 'No session selected', '导入文件中没有会话数据': 'No session data found in the import file',
-    'WorkBuddy 通知组件未就绪': 'WorkBuddy notification component is not ready',
-    '通知组件未加载': 'Notification component not loaded', '通知组件已关闭': 'Notification component closed',
-    '暂不支持 iframe 内的输入或点击，请使用主页面定位器': 'Input and clicks inside iframes are unsupported; use a main-page locator', 'HTTP 响应超过 1 MiB': 'HTTP response exceeds 1 MiB', '任务不兼容': 'Incompatible task', '任务与当前 keepWork 不兼容，请升级或使用适配版本': 'This task is incompatible with this keepWork. Update or use a compatible version.', '排队中': 'Queued', '页面加载': 'Page load', '账号切换后': 'After account switch', '让 WorkBuddy 帮我创建': 'Create with WorkBuddy', '自动化需求': 'Automation requirements', '描述触发时机和需要执行的操作，WorkBuddy 会生成任务并添加到自动化列表。': 'Describe when to trigger and what to do. WorkBuddy will create the task in your automation list.', '例如：每次打开面板时，显示一条欢迎提示。': 'For example: show a welcome notification whenever the panel opens.', '将在新的 WorkBuddy 会话中创建': 'Creates in a new WorkBuddy conversation', '自动化需求必须是 1–6000 字的文本': 'Automation requirements must contain 1–6000 characters',
-    '一键创建': 'Quick create', '主账号': 'Primary', '设为主账号': 'Set as primary account', '已设为主账号，自动化任务可据此识别主账号': 'Primary account set. Automations can use it to identify your primary account.',
-    '原输入框草稿已保存到暂存': 'Your previous draft was saved to Stash.',
-    '设置主账号失败': 'Failed to set primary account',
-    '无效会话记录': 'Invalid session record', '没有可导入的会话': 'No sessions to import', '会话文件目标不在 managed parent 内': 'Session file target is outside the managed parent',
-    '无法确认 WorkBuddy 已退出': 'Could not confirm WorkBuddy has quit',
-    '未找到 WorkBuddy 可执行文件，无法验证运行中的进程': 'WorkBuddy executable not found; cannot verify the running process',
-    // —— 第十四批：daemon 更新流/归档/导出/账号/壁纸收口 ——
-    '正在检查更新…': 'Checking for updates…', '无可用安装包': 'No installer package available',
-    '发布未提供可信的 SHA-256，已停止更新': 'The release does not provide a trusted SHA-256; update stopped',
-    '安装包缺少完整性校验，已停止更新': 'Installer package lacks integrity verification; update stopped',
-    '安装程序已打开，请按提示完成安装': 'The installer is open. Complete the installation as prompted.',
-    '未找到 WorkBuddy.exe（可用环境变量 WBSWITCH_WORKBUDDY_BIN 指定）': 'WorkBuddy.exe not found (can be set via the WBSWITCH_WORKBUDDY_BIN environment variable)',
-    '注入后未检测到 keepWork 组件（请检查 WorkBuddy 页面是否正常加载）': 'keepWork not detected after injection (check whether the WorkBuddy page loaded correctly)',
-    'CodeBuddy 会话库读取失败:': 'CodeBuddy session DB read failed:',
-    '拒绝在文件系统根目录创建会话空间': 'Refusing to create a session workspace at the filesystem root',
-    '无效的会话 ID': 'Invalid session ID', '无效的会话文件目标': 'Invalid session file target',
-    '会话附件发生变化，请重新导出': 'Session attachments changed; please export again',
-    '会话归档元数据过大': 'Session archive metadata is too large', '会话归档元数据无效': 'Invalid session archive metadata',
-    '会话归档不完整或已损坏': 'Session archive is incomplete or corrupted', '不是有效的 keepWork 会话归档': 'Not a valid keepWork session archive',
-    '会话归档包含多余数据': 'Session archive contains unexpected trailing data', '单次最多导出 100 个会话': 'Export at most 100 sessions at a time',
-    '无效的账号归属': 'Invalid account ownership',
-    '会话附件文件过多，无法导出': 'Too many session attachment files; cannot export',
-    '会话归档包含无效 ID': 'Session archive contains an invalid ID', '会话归档包含无效附件': 'Session archive contains an invalid attachment',
-    '会话归档附件文件过多': 'Session archive has too many attachment files', '会话归档包含重复附件路径': 'Session archive contains duplicate attachment paths',
-    '会话归档缺少有效的账号归属': 'Session archive is missing a valid account owner',
-    '首次会话播种持久化失败': 'Initial session seeding failed to persist',
-    '导入文件中没有快捷短语': 'No quick phrases found in the import file', '单次最多导入 {n} 条快捷短语': 'Import at most {n} quick phrases at a time',
-    '没有可导入的快捷短语': 'No quick phrases to import', '暂存记录不存在:': 'Stashed record not found:', '暂存内容为空': 'Stash content is empty',
-    '默认（浅色）': 'Default (light)', '对话持续回复中（等待 {n} 秒仍未空闲），已取消发送，请稍后再试': 'The conversation is still replying (not idle after {n}s); send cancelled, please retry later',
-    '页面元素被遮挡或禁用，稍后重试': 'The element is covered or disabled; retry later',
-    '页面已切换，重新检测新页面': 'Page changed; checking the new page',
-    '导出数据不完整或已损坏': 'Export data is incomplete or corrupted', '文件不是有效的导出 JSON': 'The file is not a valid export JSON',
-    '不是 keepWork 的账号导出文件': 'Not a keepWork account export file', '导入文件中没有账号数据': 'No account data found in the import file',
-    '未读取到有效内容，请选择导出文件': 'No valid content read; please choose an export file', '密码不能超过 1024 个字符': 'Password cannot exceed 1024 characters',
-    '当前登录文件无法唯一确认，已拒绝退出登录': 'The current login file cannot be uniquely identified; logout rejected',
-    '原生登录态已切换，无需重启客户端': 'Native login session switched; no restart needed',
-    '登录文件已切换，请刷新窗口使新账号生效': 'Login file switched; refresh the window to apply the new account',
-    '已切换并触发窗口刷新': 'Switched and the window refresh was triggered',
-    '跨工作区会话请在对应项目窗口的历史中查看': 'Cross-workspace sessions appear in the history of that project window',
-    '同步到其他账号': 'Sync to another account',
-    '不能删除当前登录的账号（请先退出登录或切换到其他账号）': 'Cannot delete the currently logged-in account (log out or switch to another account first)',
-    '删除登录文件后仍然存在': 'The login file still exists after deletion',
-    '账号选择必须是数组': 'Account selection must be an array', '选择的账号过多': 'Too many accounts selected', '请至少选择一个账号': 'Select at least one account',
-    '仅支持删除自定义壁纸（custom-*.webp）': 'Only custom wallpapers (custom-*.webp) can be deleted', '壁纸不存在:': 'Wallpaper not found:',
-    '蒙版已保存但应用失败:': 'Overlay saved but failed to apply:', '模糊设置已保存但应用失败:': 'Blur setting saved but failed to apply:',
-    '无法清空输入框': 'Could not clear the composer', '未找到发送按钮': 'Send button not found', '未找到操作栏': 'Toolbar not found',
-    // —— 第十五批：面板入口描述与连接状态 ——
-    '首次加载时间较长，请等候': 'The first load may take a little longer. Please wait.',
-    '面板入口：': 'Panel entry:', '右下角机器人按钮': 'Bottom-right robot button', '已连接': 'Connected', '未连接': 'Not connected',
-    'Token 用量': 'Token usage', '正在读取统计…': 'Loading statistics…', '搜索': 'Search', '重置': 'Reset', '调用': 'Calls', '输入': 'Input', '输出': 'Output', '导入方式': 'Import method', '复制提示词': 'Copy prompt', '导入 keepWork 加密文件': 'Import keepWork encrypted file', '导入 keepWork 导出的账号备份，选择文件后输入导出密码。': 'Import an account backup exported by keepWork, then enter its export password.', '导入 JSON 文件': 'Import JSON file', '可以导入其他工具导出的明文账号。请先让 WorkBuddy 按指定格式整理，再选择生成的 JSON 文件。': 'Import plain-text accounts exported by another tool. Ask WorkBuddy to convert them to the required format, then choose the generated JSON file.', '把其他工具导出的账号文本发给 WorkBuddy，让它只输出符合 keepWork 格式的 JSON，然后复制保存为文件。': 'Send the account text exported by another tool to WorkBuddy. Ask it to output only keepWork-compatible JSON, then save it as a file.', '提示词已复制': 'Prompt copied', '选择文件': 'Choose file',
-    '缓存读取': 'Cache read', '缓存写入': 'Cache write',
-    ' 个文件，解析失败': ' files, parse failures', ' 行': ' lines', '暂无可统计的 Token 用量': 'No Token usage found', '会话用量': 'Conversation usage', '本会话用量': 'This conversation usage', '本会话用量明细': 'Conversation usage details', '暂无已完成用量': 'No completed usage yet', '等待会话完成': 'Waiting for the session to finish', '读取中…': 'Loading…', '未知模型': 'Unknown model', '总计': 'Total', '在会话底部显示 Token、积分和模型汇总': 'Show Token, credits and model summary at the bottom of conversations',
-    '当前积分段已用完': 'The current credit segment is used up', '积分将在': ' credits expire in', '到期': ' expires', '要切换账号吗？': 'Switch account?', '可以切换到账号': 'Can switch to account', '检测到积分到期时间最临近的账号': 'The account with the nearest credit expiry is', '积分将于': ' credits expire within', '内过期': '', '较长时间': 'a long time', ' 小时 ': ' hr ', ' 分': ' min',
-    '切换到此账号': 'Switch to this account', '今天不再提醒': 'Do not remind me again today', '关闭': 'Close',
-    '切换中…': 'Switching…', 'Token 用量统计': 'Token usage statistics', ' 分钟后': ' minutes', ' 小时后': ' hours', ' 天后': ' days',
-    '未设置时间': 'no expiry time', '时间': 'Time', '近 7 天': 'Last 7 days', '近 30 天': 'Last 30 days', '近 90 天': 'Last 90 days',
-    '账号': 'Account', '全部账号': 'All accounts', '模型': 'Model', '全部模型': 'All models', '刷新': 'Refresh', '刷新统计': 'Refresh statistics', '开始日期': 'From', '结束日期': 'To',
-    '每日趋势': 'Daily trend', '暂无趋势数据': 'No trend data', '模型排行': 'Model ranking', ' 次': ' calls', '暂无模型数据': 'No model data', '暂无账号数据': 'No account data',
-    // —— 第十六批：客户端调试端口丢失（官方自动更新后重启）状态页与一键恢复 ——
-    '检测到客户端需要恢复': 'Client recovery needed',
-    'WorkBuddy 正在运行，但未以调试模式启动（通常是官方自动更新后自行重启导致），keepWork 无法注入面板。点击下方按钮将以调试模式重启客户端，恢复右下角机器人按钮。': 'WorkBuddy is running but was not started in debug mode (usually after an official auto-update restart), so keepWork cannot inject the panel. Click the button below to relaunch the client in debug mode and restore the robot button.',
-    '重新启动客户端并恢复': 'Relaunch client and recover',
-    '正在重启客户端…': 'Relaunching client…',
-    '已发送重启指令，请等待客户端重新出现': 'Relaunch requested. Waiting for the client to come back.',
-    '恢复失败：': 'Recovery failed: ', '请求失败：': 'Request failed: ',
-    '客户端未在运行，无需重启': 'Client is not running; no relaunch needed',
-    // —— 第十六批：自动化「新建任务」指定工作区（daemon 侧校验/报错文案） ——
-    '工作区': 'Workspace', '(无)': '(none)',
-    // —— 第十七批：切换账号的会话分叉冲突闸门（冲突必须处理完才能继续） ——
-    '已暂停切换：先处理会话冲突': 'Switching paused: resolve session conflicts first',
-    '同步发现会话冲突：请先处理': 'Session conflicts found during sync: resolve them first',
-    '这些会话在两个账号里各自继续过。直接切换会覆盖其中一侧，因此切换已暂停；处理完成后两边会重新完全一致。': 'These conversations continued separately under two accounts. Switching now would overwrite one side, so the switch is paused. Once resolved, both sides become identical again.',
-    '本次同步保留了双方内容，没有覆盖任何一方。处理完才能继续切换账号或再次同步。': 'This sync kept both sides without overwriting either. Resolve the conflicts before switching accounts or syncing again.',
-    '请逐条选择处理方式；全部处理完，「继续切换」才会变为可点。': 'Choose how to resolve each conflict. "Continue switching" unlocks only after all are resolved.',
-    '请逐条选择处理方式；也可以稍后处理，但切换与自动同步会一直被拦住。': 'Choose how to resolve each conflict. You can postpone, but switching and auto-sync stay blocked.',
-    '两个账号各自继续过，内容已分叉': 'Both accounts continued this conversation; content has diverged',
-    '冲突已全部处理，两边内容已重新一致。': 'All conflicts resolved; both sides are identical again.',
-    '全部处理后可继续切换': 'Resolve all to continue switching',
-    '已全部处理': 'All resolved',
-    '取消切换': 'Cancel switch',
-    '稍后处理': 'Resolve later',
-    '保留「': 'Keep "',
-    '融合成一条': 'Merge into one',
-    '都保留并改名': 'Keep both and rename',
-    '打开 WorkBuddy': 'Open WorkBuddy',
-    '切换浅色/深色': 'Toggle light/dark theme',
-    'WorkBuddy 已在运行中': 'WorkBuddy is already running',
-    '已启动 WorkBuddy': 'WorkBuddy launched',
-    '启动 WorkBuddy 失败: ': 'Failed to launch WorkBuddy: ',
-    '独立控制台无法直接跳转宿主窗口，请在 WorkBuddy 左侧列表打开该会话': 'Standalone console cannot jump directly into the host window. Open this session from WorkBuddy sidebar.',
-    '」，正在重启 WorkBuddy 生效': '". Restarting WorkBuddy to apply',
-  };
+  var WBS_I18N_EN = window.__wbsI18nEnDict || null;
   function wbsSystemLanguage() {
     var value = String((navigator && (navigator.language || navigator.userLanguage)) || '').toLowerCase();
     return value.indexOf('zh') === 0 ? 'zh' : 'en';
@@ -2952,6 +2269,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   var wbsI18nBuckets = null;
   function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function wbsI18nBuildMatchers() {
+    if (!WBS_I18N_EN) return;
     var entries = [];
     var seen = {};
     var raw = Object.keys(WBS_I18N_EN);
@@ -3001,6 +2319,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var source = String(value == null ? '' : value);
     if (language !== 'en') return source;
     if (!/[\u4e00-\u9fff]/.test(source)) return source;
+    // 英文词典懒加载：未加载前原样返回原文（enableI18n 会在加载后补扫翻译）。
+    if (!WBS_I18N_EN) return source;
     if (!wbsI18nMatchers) wbsI18nBuildMatchers();
     // 与 key 同样做冒号归一化，保证全角/半角变体都能命中；长度不变，索引可直接复用。
     var nsource = source.replace(/：/g, ':');
@@ -4664,18 +3984,78 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       conversationUsage.spacer = null;
       conversationUsage.controller = null;
     });
-    var toastRuntime = window.__wbsToastRuntime;
-    if (!toastRuntime) throw new Error('通知组件未加载');
-    registerDisposer(function () { toastRuntime.destroy(); });
+    // Toast 运行时（159.5KB）按需懒加载：首次弹通知前拉取；拉取期间收到的通知排队，
+    // 加载后按序补弹；加载失败时用轻量 DOM 提示兜底，避免关键错误通知静默丢失。
+    var toastLazyQueue = [];
+    function fallbackToastShow(detail) {
+      try {
+        var text = String(detail && detail.message != null ? detail.message : '');
+        if (!text) return;
+        var node = document.createElement('div');
+        node.textContent = text;
+        node.setAttribute('role', detail && detail.level === 'error' ? 'alert' : 'status');
+        node.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;max-width:min(440px,calc(100vw - 32px));padding:9px 12px;border-radius:10px;background:var(--wb-bg-popover,var(--wb-bg-secondary,#fff));color:var(--wb-color-text-primary,#1f2329);box-shadow:0 6px 24px rgb(0 0 0 / 14%);font:12px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;';
+        (document.body || document.documentElement).appendChild(node);
+        setTimeout(function () { try { node.remove(); } catch (_) {} }, 4200);
+      } catch (_) {}
+    }
+    function flushToastLazyQueue() {
+      if (!toastLazyQueue.length) return;
+      var rt = window.__wbsToastRuntime;
+      if (!rt || typeof rt.show !== 'function') return;
+      while (toastLazyQueue.length) {
+        var item = toastLazyQueue.shift();
+        try {
+          if (item.action === 'dismiss') { if (typeof rt.dismiss === 'function') rt.dismiss(item.id); }
+          else rt.show(item.detail);
+        } catch (_) {}
+      }
+    }
+    function enqueueToastLazy(item) {
+      toastLazyQueue.push(item);
+      ensureRuntimeModule('toast').then(function () {
+        if (!alive) { toastLazyQueue.length = 0; return; }
+        flushToastLazyQueue();
+      }).catch(function () {
+        var failed = toastLazyQueue.splice(0, toastLazyQueue.length);
+        for (var i = 0; i < failed.length; i++) {
+          if (failed[i].action !== 'dismiss') fallbackToastShow(failed[i].detail);
+        }
+      });
+    }
+    registerDisposer(function () {
+      if (window.__wbsToastRuntime && typeof window.__wbsToastRuntime.destroy === 'function') {
+        try { window.__wbsToastRuntime.destroy(); } catch (_) {}
+      }
+      toastLazyQueue.length = 0;
+    });
     function toast(msg, isErr, targetRoot, level) {
       if (!alive) return;
-      return toastRuntime.show({ message: wbsTranslateString(String(msg == null ? '' : msg), WBS_LANGUAGE), level: level || (isErr ? 'error' : 'info') });
+      var detail = { message: wbsTranslateString(String(msg == null ? '' : msg), WBS_LANGUAGE), level: level || (isErr ? 'error' : 'info') };
+      if (window.__wbsToastRuntime && typeof window.__wbsToastRuntime.show === 'function') {
+        return window.__wbsToastRuntime.show(detail);
+      }
+      enqueueToastLazy({ action: 'show', detail: detail });
     }
     function receiveToast(detail) {
       if (!alive) throw new Error('通知组件已关闭');
-      if (detail.action === 'dismiss') { toastRuntime.dismiss(detail.id); return { ok: true, id: detail.id }; }
-      var id = toastRuntime.show(Object.assign({}, detail, { message: wbsTranslateString(String(detail.message || ''), WBS_LANGUAGE) }));
-      return { ok: true, id: id };
+      detail = detail && typeof detail === 'object' ? detail : {};
+      if (detail.action === 'dismiss') {
+        if (window.__wbsToastRuntime && typeof window.__wbsToastRuntime.dismiss === 'function') {
+          window.__wbsToastRuntime.dismiss(detail.id);
+        } else {
+          enqueueToastLazy({ action: 'dismiss', id: detail.id });
+        }
+        return { ok: true, id: detail.id };
+      }
+      var payload = Object.assign({}, detail, { message: wbsTranslateString(String(detail.message || ''), WBS_LANGUAGE) });
+      if (window.__wbsToastRuntime && typeof window.__wbsToastRuntime.show === 'function') {
+        var id = window.__wbsToastRuntime.show(payload);
+        return { ok: true, id: id };
+      }
+      enqueueToastLazy({ action: 'show', detail: payload });
+      // 立即返回 ok 让 daemon 的通知调用不因懒加载首帧未就绪而报错；实际展示由加载回调补上。
+      return { ok: true, id: null, deferred: true };
     }
     window.__wbsNotifyToast = receiveToast;
     registerDisposer(function () { if (window.__wbsNotifyToast === receiveToast) delete window.__wbsNotifyToast; });
@@ -4862,8 +4242,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     }
     // 激活英文翻译：首次切换英文时才扫描已挂载的注入 UI，此后 observer 才挂上。
+    function ensureI18nDictionary() {
+      if (WBS_I18N_EN) return Promise.resolve();
+      return ensureRuntimeModule('i18n-en').then(function () {
+        if (window.__wbsI18nEnDict) {
+          WBS_I18N_EN = window.__wbsI18nEnDict;
+          wbsI18nMatchers = null;
+          wbsI18nBuckets = null;
+          wbsI18nBuildMatchers();
+        }
+        if (alive && i18nEnabled) applyInjectedI18n();
+      }).catch(function () {
+        if (alive && i18nEnabled) applyInjectedI18n();
+      });
+    }
     function enableI18n() {
-      if (i18nEnabled) return;
+      if (i18nEnabled) {
+        // 默认语言就是英文时也要触发词典懒加载（原实现此处直接 return）。
+        if (!WBS_I18N_EN) ensureI18nDictionary();
+        return;
+      }
       i18nEnabled = true;
       if (!i18nObserver && typeof MutationObserver !== 'undefined') {
         i18nObserver = new MutationObserver(function (records) {
@@ -4885,6 +4283,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
         i18nObserver.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder', 'alt', 'data-tip'] });
         registerDisposer(function () { if (i18nObserver) i18nObserver.disconnect(); i18nObserver = null; });
+      }
+      if (!WBS_I18N_EN) {
+        applyInjectedI18n(); // 词典未就绪先按原文显示，加载完成后 ensureI18nDictionary 会补扫
+        ensureI18nDictionary();
+        return;
       }
       applyInjectedI18n();
     }
@@ -6355,10 +5758,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var response = messageText(turn.assistantMessage, 20000, true);
         if (response) {
           var responseNode = el('div', 'wbs-message-nav-response');
-          try {
-            responseNode.appendChild(window.__wbsMarkdownPreview.render(response));
-          } catch (_) {
+          if (window.__wbsMarkdownPreview && typeof window.__wbsMarkdownPreview.render === 'function') {
+            try {
+              responseNode.appendChild(window.__wbsMarkdownPreview.render(response));
+            } catch (_) {
+              responseNode.textContent = response;
+            }
+          } else {
+            // Markdown 渲染器（89.1KB）按需懒加载：未就绪/加载失败先显示纯文本，加载完成后原地替换。
             responseNode.textContent = response;
+            ensureRuntimeModule('markdown').then(function () {
+              if (!detail || detail.hidden || !responseNode.isConnected) return;
+              try {
+                var rendered = window.__wbsMarkdownPreview && typeof window.__wbsMarkdownPreview.render === 'function'
+                  ? window.__wbsMarkdownPreview.render(response)
+                  : null;
+                if (rendered) { responseNode.textContent = ''; responseNode.appendChild(rendered); }
+              } catch (_) {}
+            }).catch(function () {});
           }
           var answer = el('div', 'wbs-message-nav-answer');
           answer.appendChild(el('span', 'wbs-message-nav-role', '助手'));
