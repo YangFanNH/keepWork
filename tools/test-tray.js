@@ -147,6 +147,10 @@ console.log('场景 3：源码接线检查');
   check('daemon 在 startServer 后拉起托盘并定期巡检', /startServer\(\);\s*\/\/[^\n]*托盘[\s\S]*?trayControl\.ensure\(\)/.test(daemon) && daemon.includes('setInterval(() => trayControl.ensure(), 15000)'));
   check('daemon 提供 /api/console/open 路由', daemon.includes("p === '/api/console/open'"));
   check('打开面板优先宿主面板、回退独立控制台', daemon.includes('automationPanelSetOpen(true)') && daemon.includes('openStandaloneConsole(') && daemon.includes('automationPanelIsOpen()'));
+  check('独立控制台已打开时聚焦旧窗口不再重复新开', daemon.includes('consolePresenceState.sockets.size > 0') && daemon.includes('focusStandaloneConsoleWindowNow()') && daemon.includes("method: 'standalone-focus'"));
+  check('置前 WorkBuddy 只在最小化时恢复窗口，不缩放已最大化窗口',
+    daemon.includes('if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9)') && !daemon.includes('{ ShowWindowAsync(hWnd, 9); SetForegroundWindow(hWnd); }'));
+  check('托盘菜单不再提供「打开数据目录」', !trayGo.includes('打开数据目录') && !trayGo.includes('openDataDir'));
   const publicStart = daemon.indexOf('const PUBLIC_API_PATHS');
   const publicEnd = publicStart >= 0 ? daemon.indexOf(']);', publicStart) : -1;
   const publicBlock = publicStart >= 0 && publicEnd > publicStart ? daemon.slice(publicStart, publicEnd) : '';

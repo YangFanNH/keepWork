@@ -65,7 +65,6 @@ const (
 
 	trayCmdOpen     = 1001
 	trayCmdActivate = 1002
-	trayCmdDataDir  = 1003
 	trayCmdQuit     = 1004
 
 	traySmCxSmIcon = 49
@@ -487,8 +486,6 @@ func (t *trayState) showMenu(hwnd uintptr) {
 	appendMenu(menu, trayMFString, trayCmdOpen, "打开面板")
 	appendMenu(menu, trayMFString, trayCmdActivate, "打开 "+t.hostName)
 	appendMenu(menu, trayMFSeparator, 0, "")
-	appendMenu(menu, trayMFString, trayCmdDataDir, "打开数据目录")
-	appendMenu(menu, trayMFSeparator, 0, "")
 	appendMenu(menu, trayMFString, trayCmdQuit, "关闭 "+t.brand)
 	trayProcSetMenuDefaultItem.Call(menu, trayCmdOpen, 0)
 
@@ -532,8 +529,6 @@ func (t *trayState) handleCommand(cmd int) {
 				t.log("activate client failed")
 			}
 		}()
-	case trayCmdDataDir:
-		t.openDataDir()
 	case trayCmdQuit:
 		t.quit()
 	}
@@ -559,12 +554,6 @@ func (t *trayState) openPanel() {
 		procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, traySwShowNormal)
 		t.log("open panel via shell fallback:", url)
 	}()
-}
-
-func (t *trayState) openDataDir() {
-	verb := utf16Ptr("open")
-	target := utf16Ptr(t.dataDir)
-	procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, traySwShowNormal)
 }
 
 func (t *trayState) quit() {

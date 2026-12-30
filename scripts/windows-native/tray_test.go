@@ -132,6 +132,9 @@ func TestTraySourceWiring(t *testing.T) {
 			t.Errorf("tray.go missing %q", needle)
 		}
 	}
+	if strings.Contains(text, "打开数据目录") || strings.Contains(text, "openDataDir") {
+		t.Error("tray menu must not expose 打开数据目录 anymore")
+	}
 	mainSrc, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)

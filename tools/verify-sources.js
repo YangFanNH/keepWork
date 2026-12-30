@@ -1583,6 +1583,22 @@ const RULES = [
     title: '独立控制台关闭（WS 断开或关闭按钮）彻底退出 keepWork',
     why: '用户要求关闭弹窗即彻底关闭 keepWork；用 token+同源校验的 WebSocket 在线心跳 + 1.5s 宽限避免刷新误退出',
   },
+  {
+    id: 'daemon-console-open-dedupe',
+    file: 'daemon.js',
+    needle: 'focusStandaloneConsoleWindowNow()',
+    min: 2,
+    title: '独立控制台已打开时托盘「打开面板」聚焦旧窗口而非新开',
+    why: 'openStandaloneConsole 每次调用都会新开 Edge/Chrome --app 窗口，重复点击托盘会打开多个控制台窗口',
+  },
+  {
+    id: 'focus-workbuddy-preserve-maximized',
+    file: 'daemon.js',
+    needle: 'if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9)',
+    min: 1,
+    title: '置前 WorkBuddy 只在窗口最小化时 SW_RESTORE，不缩放已最大化窗口',
+    why: 'SW_RESTORE 对最大化窗口会将其缩回普通尺寸；用户已打开 WorkBuddy 时点托盘只应置前',
+  },
 ];
 
 function readSource(file) {

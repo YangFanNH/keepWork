@@ -3575,12 +3575,16 @@ async function restoreWorkBuddyWindow(pid) {
     '  delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);',
     '  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);',
     '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
+    '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);',
     '  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int command);',
     '  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);',
     '  public static void Restore(uint targetPid) {',
     '    EnumWindows((hWnd, lParam) => { uint owner; GetWindowThreadProcessId(hWnd, out owner);',
-    '      if (owner == targetPid) { ShowWindowAsync(hWnd, 9); SetForegroundWindow(hWnd); return false; }',
-    '      return true; }, IntPtr.Zero);',
+    '      if (owner != targetPid || !IsWindowVisible(hWnd)) return true;',
+    '      // 只恢复最小化的窗口；已最大化/正常窗口保持原尺寸，避免 SW_RESTORE 把最大化窗口缩回去。',
+    '      if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9);',
+    '      SetForegroundWindow(hWnd); return false; }, IntPtr.Zero);',
     '  }',
     '}',
   ].join('\n');
@@ -3609,6 +3613,7 @@ async function focusWorkBuddyWindowNow() {
     '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
     '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);',
     '  [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);',
     '  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int command);',
     '  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);',
     '  public static IntPtr FindMainWindow() {',
@@ -3623,7 +3628,11 @@ async function focusWorkBuddyWindowNow() {
     '      found = hWnd; return false; }, IntPtr.Zero);',
     '    return found;',
     '  }',
-    '  public static void Activate(IntPtr hWnd) { ShowWindowAsync(hWnd, 9); SetForegroundWindow(hWnd); }',
+    '  public static void Activate(IntPtr hWnd) {',
+    '    // 仅在最小化时 SW_RESTORE；已最大化/正常窗口只置前，避免被缩回普通尺寸。',
+    '    if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9);',
+    '    SetForegroundWindow(hWnd);',
+    '  }',
     '}',
   ].join('\n');
   const command = `Add-Type -TypeDefinition @'\n${source}\n'@ -ReferencedAssemblies @('System.dll','System.Core.dll'); $h = [KwFocusBridge]::FindMainWindow(); if ($h -ne [IntPtr]::Zero) { [KwFocusBridge]::Activate($h); exit 0 } else { exit 3 }`;
@@ -3631,6 +3640,50 @@ async function focusWorkBuddyWindowNow() {
   const result = await runCommand('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { timeoutMs: 10000 });
   if (result.error || result.code !== 0) {
     log('[console] 置前 WorkBuddy 窗口未成功: ' + (result.error ? result.error.message : 'powershell exit ' + result.code));
+    return { focused: false };
+  }
+  return { focused: true };
+}
+
+// 独立控制台已打开时，托盘「打开面板」只聚焦现有窗口，不再新开第二个控制台窗口。
+// 窗口标题固定为 `<安装名> 控制台`（renderStandaloneConsoleHtml 的 <title>），按标题枚举顶层可见窗口。
+async function focusStandaloneConsoleWindowNow() {
+  if (!IS_WIN) return { focused: false, unsupported: true };
+  const title = KEEPWORK_INSTALL_NAME + ' 控制台';
+  const titleB64 = Buffer.from(title, 'utf8').toString('base64');
+  const source = [
+    'using System;',
+    'using System.Runtime.InteropServices;',
+    'using System.Text;',
+    'public static class KwConsoleFocusBridge {',
+    '  delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);',
+    '  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);',
+    '  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);',
+    '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int command);',
+    '  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);',
+    '  public static IntPtr FindByTitle(string title) {',
+    '    IntPtr found = IntPtr.Zero;',
+    '    EnumWindows((hWnd, lParam) => {',
+    '      if (!IsWindowVisible(hWnd)) return true;',
+    '      var sb = new StringBuilder(256);',
+    '      GetWindowText(hWnd, sb, sb.Capacity);',
+    '      if (string.Equals(sb.ToString().Trim(), title, StringComparison.OrdinalIgnoreCase)) { found = hWnd; return false; }',
+    '      return true; }, IntPtr.Zero);',
+    '    return found;',
+    '  }',
+    '  public static void Activate(IntPtr hWnd) {',
+    '    if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9);',
+    '    SetForegroundWindow(hWnd);',
+    '  }',
+    '}',
+  ].join('\n');
+  const command = `Add-Type -TypeDefinition @'\n${source}\n'@; $title = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${titleB64}')); $h = [KwConsoleFocusBridge]::FindByTitle($title); if ($h -ne [IntPtr]::Zero) { [KwConsoleFocusBridge]::Activate($h); exit 0 } else { exit 3 }`;
+  const encoded = Buffer.from(command, 'utf16le').toString('base64');
+  const result = await runCommand('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { timeoutMs: 10000 });
+  if (result.error || result.code !== 0) {
+    log('[console] 聚焦已打开的独立控制台窗口未成功: ' + (result.error ? result.error.message : 'powershell exit ' + result.code));
     return { focused: false };
   }
   return { focused: true };
@@ -13198,6 +13251,14 @@ function handleApi(req, res) {
             focusWorkBuddyWindowNow().catch(() => {});
             return json(res, 200, { ok: true, method: 'host-panel', focused: true });
           }
+        }
+      }
+      // 独立控制台已打开（presence WS 在线）时不再新开窗口，只聚焦已有窗口，
+      // 避免托盘重复点击「打开面板」打开多个控制台窗口。
+      if (consolePresenceState.sockets.size > 0) {
+        const focused = await focusStandaloneConsoleWindowNow().catch(() => ({ focused: false }));
+        if (focused && focused.focused) {
+          return json(res, 200, { ok: true, method: 'standalone-focus', focused: true, alreadyOpen: true });
         }
       }
       const opened = standaloneConsole.openStandaloneConsole({

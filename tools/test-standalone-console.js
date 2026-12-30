@@ -199,6 +199,9 @@ console.log('场景 5：源码接线检查');
     daemon.includes("p === '/api/client/activate'") &&
     daemon.includes('async function focusWorkBuddyWindowNow()') &&
     daemon.includes('if (clientRunning === false) {'));
+  check('daemon.js 置前 WorkBuddy 只在最小化时 SW_RESTORE，不把最大化窗口缩回普通尺寸',
+    daemon.includes('if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9)') &&
+    daemon.includes('if (owner != targetPid || !IsWindowVisible(hWnd)) return true;'));
   check('inject.js 独立模式不启动宿主会话 DOM 监控、不补写 auto-continue 指令块',
     inject.includes("if (WBS_STANDALONE) {\n        if (acRunning) { acRunning = false; acStopMonitor(); }") &&
     inject.includes("function acCheckPromptOnOpen() {\n      if (WBS_STANDALONE) return;") &&
