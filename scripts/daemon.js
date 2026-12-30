@@ -662,13 +662,6 @@ function isDivergenceSuppressed(lineageId, uidA, uidB) {
   if (!String(lineageId || '').trim()) return false;
   return readDivergenceSuppressions().has(key);
 }
-function clearDivergenceSuppression(lineageId, uidA, uidB) {
-  const key = divergenceSuppressKey(lineageId, uidA, uidB);
-  const map = readDivergenceSuppressions();
-  if (!map.delete(key)) return false;
-  writeDivergenceSuppressions(map);
-  return true;
-}
 const creditHistorySync = createCreditHistorySync({
   cacheFile: path.join(DATA_DIR, 'credit-stats-cache.json'),
   apiHost: PROFILE.apiHost,
@@ -4060,14 +4053,6 @@ const CLAIM_MAX_MS = parseInt(process.env.WBSWITCH_CLAIM_MAX_MS || '1000', 10);
 const CLAIM_INTERVAL_MS = parseInt(process.env.WBSWITCH_CLAIM_INTERVAL_MS || '100', 10);
 
 // 临时调试日志：把领取查找过程写到 /tmp，方便排查"明明有按钮却识别不到"
-function claimDebugFile() {
-  return path.join(os.tmpdir(), `wbswitch-claim-${Date.now()}-${process.pid}.log`);
-}
-function claimLog(file, line) {
-  try {
-    fs.appendFileSync(file, `[${new Date().toISOString()}] ${line}\n`);
-  } catch (_) {}
-}
 
 let batchState = { running: false, total: 0, done: 0, startedAt: 0, last: null };
 
@@ -4076,22 +4061,6 @@ function sleep(ms) {
 }
 
 /** 等待页面加载完成（reload 后调用），超时返回 false */
-async function waitPageLoaded(timeoutMs = 6000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const r = await cdpSend('Runtime.evaluate', {
-        expression: 'document.readyState',
-        returnByValue: true,
-      });
-      if (r.result && r.result.value === 'complete') return true;
-    } catch (_) {
-      /* 页面正在导航，忽略 */
-    }
-    await sleep(200);
-  }
-  return false;
-}
 
 /** 找出页面上所有匹配文字、可见、尺寸合理的可点击元素中心坐标。
  *  兼容：shadow DOM、同域 iframe、aria-label/title、React/Vue 事件绑定。
@@ -4328,20 +4297,6 @@ function automationClearStaleHideTag() {
  *  不再依赖 5.5.3 已删除的 .cb-assistant-message。消息列表容器取 5.5.3 的
  *  .cr-message-list / .cr-conversation-timeline，assistant 块过滤 loading。
  *  返回值 { lastText, lastDone, rowCount } */
-function automationMarkerProbeExpression() {
-  return '(function(){try{' +
-    'function visible(e){if(!e)return false;var r=e.getBoundingClientRect();return r.width>0&&r.height>0}' +
-    'function hasMarker(t){if(!t)return false;var ts=t.replace(/[ \\t\\r\\n\\f\\v\\u00A0]+$/,\'\');if(!ts)return false;' +
-      'if(ts.slice(-3)===\'\\u200B\\u200B\\u2060\')return true;' +
-      'if(/[\\u200B\\u200C\\u200D\\u2060\\uFEFF]$/.test(ts))return true;' +
-      'if(/(^|\\n)\\s*\\[wbs-reply-done\\]:/im.test(ts))return true;return false}' +
-    'var list=document.querySelector(\'.cr-message-list,.cr-conversation-timeline,.conversation-timeline\')||document;' +
-    'var rows=[];try{rows=Array.from(list.querySelectorAll(\'[class*="assistant-message"],[class*="_assistantMessage_"]\')).filter(visible)}catch(e){}' +
-    'var last=null;for(var i=rows.length-1;i>=0;i--){var c=typeof rows[i].className===\'string\'?rows[i].className:\'\';if(/loading/i.test(c))continue;' +
-      'var t=\'\';try{t=(rows[i].innerText||rows[i].textContent||\'\').replace(/[\\s\\u00A0]+$/,\'\')}catch(e){continue}if(!t)continue;last={text:t};break}' +
-    'return {lastText:last?last.text:\'\',lastDone:last?hasMarker(last.text):false,rowCount:rows.length}' +
-  '}catch(e){return {err:String(e&&e.message||e)}}})()';
-}
 
 async function automationNotifyToast(detail) {
   if (!cdp.connected) throw new Error('WorkBuddy 未连接，无法显示通知');
@@ -5585,9 +5540,6 @@ function sessionDatabaseParams(sql, params) {
 function sqliteRun(sql, params = []) {
   return (CODEBUDDY_SESSIONS || SESSION_DB).run(sql, sessionDatabaseParams(sql, params));
 }
-function sqlParamAt(textSql, params, questionIndex) {
-  return params[parameterCount(textSql.slice(0, questionIndex + 1)) - 1];
-}
 async function sqliteQuery(sql, params = []) {
   const expectedParams = parameterCount(sql);
   if (expectedParams !== params.length) throw new Error(`sqlite 参数数量不匹配: SQL 需要 ${expectedParams} 个，实际收到 ${params.length} 个`);
@@ -5736,129 +5688,7 @@ function sessionRangeMs(range) {
 // tasks/<id>/、file-history/<id>/、artifact-index/<id>.json（全部以新 id 命名复制）
 // 异步实现：切号复制大批会话时，同步 cpSync 会阻塞主线程几十秒，把注入定时器、
 // 面板响应全部饿死（切号后 FAB 迟迟不出现的根因之一）。
-async function copySessionFiles(wbHome, oldId, newId, lineageIds = []) {
-  const fsMod = fs;
-  const result = { copied: 0, failed: 0 };
-  const copyOne = async (from, to) => {
-    try {
-      if (!fsMod.existsSync(from)) return;
-      const fromResolved = path.resolve(from);
-      const toResolved = path.resolve(to);
-      if (fromResolved === toResolved) return;
-      const relative = path.relative(fromResolved, toResolved);
-      const targetInsideSource = relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-      if (targetInsideSource) {
-        log('[sessions-copy] 跳过源目录内复制 ' + from + ' -> ' + to);
-        return;
-      }
-      fsMod.mkdirSync(path.dirname(to), { recursive: true });
-      await fsMod.promises.cp(from, to, { recursive: true, force: true, preserveTimestamps: true });
-      result.copied++;
-    } catch (e) {
-      result.failed++;
-      log('[sessions-copy] 复制文件失败 ' + from + ': ' + e.message);
-    }
-  };
-  // 1) projects/<项目hash>/<id>.jsonl 与 <id>/ 目录（消息正文核心）
-  const projDir = path.join(wbHome, 'projects');
-  try {
-    if (fsMod.existsSync(projDir)) {
-      const projs = fsMod.readdirSync(projDir);
-      for (const pj of projs) {
-        const pjPath = path.join(projDir, pj);
-        if (!fsMod.statSync(pjPath).isDirectory()) continue;
-        await copyOne(path.join(pjPath, oldId + '.jsonl'), path.join(pjPath, newId + '.jsonl'));
-        await copyOne(path.join(pjPath, oldId), path.join(pjPath, newId));
-      }
-    }
-  } catch (_) {}
-  // 2) workspace/sessions/<id>/
-  await copyOne(path.join(wbHome, 'workspace', 'sessions', oldId), path.join(wbHome, 'workspace', 'sessions', newId));
-  // 3) tasks/<id>/
-  await copyOne(path.join(wbHome, 'tasks', oldId), path.join(wbHome, 'tasks', newId));
-  // 4) file-history/<id>/
-  await copyOne(path.join(wbHome, 'file-history', oldId), path.join(wbHome, 'file-history', newId));
-  // 5) artifact-index/<id>.json
-  // 官方按 _meta.ownerConversationId 校验跨工作目录交付文件。仅重映射确属源会话的 owner，
-  // 保留 requestId/URI/其他会话归属；原样 cp 会让目标会话过滤掉这些产物。
-  const fromIndex = path.join(wbHome, 'artifact-index', oldId + '.json');
-  const toIndex = path.join(wbHome, 'artifact-index', newId + '.json');
-  if (fsMod.existsSync(fromIndex)) {
-    let temporary;
-    try {
-      const stat = await fsMod.promises.stat(fromIndex);
-      if (stat.size > 16 * 1024 * 1024) throw new Error('产物索引超过 16MB，未覆盖目标索引');
-      const original = await fsMod.promises.readFile(fromIndex, 'utf8');
-      let index;
-      try { index = JSON.parse(original); }
-      catch (_) { throw new Error('产物索引格式不受支持'); }
-      const artifacts = Array.isArray(index) ? index : index && index.artifacts;
-      if (!Array.isArray(artifacts)) throw new Error('产物索引格式不受支持');
-      const owners = new Set([oldId, ...lineageIds]);
-      let changed = false;
-      for (const artifact of artifacts) {
-        if (artifact && artifact._meta && owners.has(artifact._meta.ownerConversationId) && artifact._meta.ownerConversationId !== newId) {
-          changed = true;
-          artifact._meta.ownerConversationId = newId;
-        }
-      }
-      if (oldId === newId && !changed) return result;
-      await fsMod.promises.mkdir(path.dirname(toIndex), { recursive: true });
-      temporary = await fsMod.promises.mkdtemp(path.join(path.dirname(toIndex), '.wbs-artifact-'));
-      const staged = path.join(temporary, 'index.json');
-      await fsMod.promises.writeFile(staged, JSON.stringify(index), { mode: stat.mode & 0o777, flag: 'wx' });
-      // 复制时间不能伪装成新内容，否则下一次切号会错选较旧的副本为同步来源。
-      await fsMod.promises.utimes(staged, stat.atime, stat.mtime);
-      // 就地修复旧来源时，官方进程若已落盘新产物，保留它的新内容供下次同步。
-      if (oldId === newId && await fsMod.promises.readFile(fromIndex, 'utf8') !== original) {
-        throw new Error('产物索引已变化，请重试同步');
-      }
-      await fsMod.promises.rename(staged, toIndex);
-      result.copied++;
-    } catch (error) {
-      result.failed++;
-      log('[sessions-copy] 产物索引复制失败: ' + error.message);
-    } finally {
-      if (temporary) await fsMod.promises.rm(temporary, { recursive: true, force: true });
-    }
-  }
-  log('[sessions-copy] 已复制消息文件 ' + oldId + ' -> ' + newId);
-  return result;
-}
 
-function sessionContentMtime(wbHome, sessionId) {
-  const id = String(sessionId || '').trim();
-  if (!id) return 0;
-  let latest = 0;
-  const visit = (target) => {
-    let stat;
-    try { stat = fs.lstatSync(target); } catch (_) { return; }
-    if (stat.isSymbolicLink()) return;
-    if (stat.isFile()) { latest = Math.max(latest, Number(stat.mtimeMs || 0)); return; }
-    if (!stat.isDirectory()) return;
-    let entries;
-    try { entries = fs.readdirSync(target, { withFileTypes: true }); } catch (_) { return; }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      visit(path.join(target, entry.name));
-    }
-  };
-  const projects = path.join(wbHome, 'projects');
-  try {
-    for (const entry of fs.readdirSync(projects, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      visit(path.join(projects, entry.name, id + '.jsonl'));
-      visit(path.join(projects, entry.name, id));
-    }
-  } catch (_) {}
-  for (const target of [
-    path.join(wbHome, 'workspace', 'sessions', id),
-    path.join(wbHome, 'tasks', id),
-    path.join(wbHome, 'file-history', id),
-    path.join(wbHome, 'artifact-index', id + '.json'),
-  ]) visit(target);
-  return latest;
-}
 
 // Yield between session pairs so renderer reloads and UI events can complete.
 async function yieldAutoCopyToRenderer(options = {}) {
@@ -8182,10 +8012,6 @@ function isValidSessionId(id) {
   return true;
 }
 
-function matchedSessionIds(requestedIds, rows) {
-  const selected = new Set((rows || []).map((row) => String(row && row.id || '')));
-  return Array.from(new Set(requestedIds)).filter((id) => selected.has(id));
-}
 
 function resolveManagedSessionTarget(parent, leaf) {
   if (typeof leaf !== 'string' || !leaf || leaf === '.' || leaf === '..' || /[\\/\x00]/.test(leaf)) {
@@ -9530,9 +9356,6 @@ function stashDir() {
 }
 
 // 与 /api/stash 写入时相同的 key 生成规则：safe(uid) + '__' + safe(conversationId)
-function safeKey(s) {
-  return String(s || 'unknown').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
-}
 
 /** 扫描 stash 目录，返回全部暂存记录（按 savedAt 倒序）及 uid -> nickname 映射 */
 function listStashRecords() {
@@ -12182,13 +12005,7 @@ function sessionTranscriptSummary(sessionId, limit = 3) {
   }
   return { count, tail: messages.slice(-keep) };
 }
-function sessionTailPreview(sessionId, limit = 3) {
-  return sessionTranscriptSummary(sessionId, limit).tail;
-}
 
-function sessionMessageCount(sessionId) {
-  return sessionTranscriptSummary(sessionId, 1).count;
-}
 
 function accountNickname(uid) {
   const account = listAccounts(DATA_DIR).find((item) => String(item && item.uid) === String(uid));

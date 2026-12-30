@@ -170,9 +170,9 @@ const RULES = [
     id: 'inject-switch-conflict-gate',
     file: 'inject.js',
     needle: 'requestAccountSwitch(',
-    min: 5,
+    min: 4,
     title: '切换入口统一走冲突闸门（前端）',
-    why: '某个入口绕开闸门后，冲突仍会被静默忽略',
+    why: '某个入口绕开闸门后，冲突仍会被静默忽略（旧第 5 处在已删除的 injectCodeBuddyIdeMode 死代码里，现为 1 定义 + 3 活入口）',
   },
   {
     id: 'space-merge-three-way',
