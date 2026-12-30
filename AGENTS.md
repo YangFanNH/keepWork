@@ -18,7 +18,7 @@ keepWork 是 WorkBuddy 桌面端的第三方增强工具：启动宿主时开本
    没同意就别自行升版本，更别自行推送。`scripts/daemon.js` 的 `DAEMON_VERSION`
    是唯一真源，六个平台构建脚本都从它 grep。
 3. **改完必须能过**：`node tools/check-syntax.js`、`node tools/check-version.js`、
-   `node tools/verify-sources.js`（当前 193 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
+   `node tools/verify-sources.js`（当前 194 项不变量，以脚本实际输出为准）、`node tools/check-packaging.js`（打包闭包与死引用）、
    `node tools/run-tests.js`（当前 43 套回归）。
 
 > **特征串不等于生效**：`verify-sources` 的 `needle` 只检查字面量存在（曾把写在 `return` 之后的
@@ -114,6 +114,11 @@ zip —— 改完代码重编这一份、重启即可。
 > 若改动涉及 `scripts/daemon.js` 且**尚未升版本**（`DAEMON_VERSION` / `DAEMON_BUILD_ID` 未变），
 > 仅关闭 WorkBuddy 不会重启后台旧 `watchdog.js` + `daemon.js`，`win-launcher.js` 会判定版本匹配并直接复用旧 daemon，
 > 导致新增 HTTP 路由返回 404；本地验证前需精准结束旧 `watchdog.js` 与 `daemon.js` 进程（严禁按镜像名 `node.exe` 批量结束），或经用户确认后升版本。
+> **本地快速重启（不升版本）**：运行 `scripts\Stop-keepWork-Force.cmd`（或 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stop-keepwork-force.ps1`）。
+> 它只结束当前安装目录的 `keepWork.exe`（托盘 `--tray` / 前台启动器）、`win-launcher.js`、`watchdog.js`、`daemon.js`：
+> 每个 PID 终止前重新校验可执行路径 / 脚本入口绝对路径 / 所属用户，复用 `windows-process-boundary.ps1` 的 `Stop-VerifiedProcess`，
+> **绝不按 `node.exe` 批量结束，也不结束 WorkBuddy**；完成后清理指向已退出进程的残留 `watchdog.pid` / `tray.pid` / `.daemon.lock`。
+> 随后双击仓库根 `keepWork.exe` 即拉起全新 daemon（含托盘）并加载最新 `inject.js`。
 
 ## 代码地图（按「要改什么」找）
 

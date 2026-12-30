@@ -1559,6 +1559,14 @@ const RULES = [
     title: '守护进程提供托盘「打开面板」接口（宿主面板优先，回退独立控制台）',
     why: '托盘点击不能只知道控制台 URL：CDP 模式下用户在 WorkBuddy 页面内看面板，独立模式才需要新开控制台窗口',
   },
+  {
+    id: 'stop-keepwork-force-verified',
+    file: 'stop-keepwork-force.ps1',
+    needle: 'Get-KeepWorkNodeProcessesForScripts',
+    min: 1,
+    title: '强制停止脚本按精确入口脚本路径结束 keepWork 进程',
+    why: '按镜像名结束 node.exe 会误杀其他 Node 服务或宿主相关进程；只能结束本安装目录精确路径的 keepWork.exe / win-launcher.js / watchdog.js / daemon.js',
+  },
 ];
 
 function readSource(file) {
