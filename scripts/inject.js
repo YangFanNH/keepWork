@@ -5875,6 +5875,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       phrase: true,
       themeTakeover: CAPS.themeTakeover !== false,
       phrases: [],
+      stashNotes: [],
       qpBatch: false,
       qpSel: {},
     };
@@ -5888,6 +5889,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       sessState.phrase = !!d.phraseEnabled;
       sessState.themeTakeover = CAPS.themeTakeover !== false && d.themeTakeoverEnabled !== false;
       sessState.phrases = Array.isArray(d.phrases) ? d.phrases : [];
+      sessState.stashNotes = Array.isArray(d.stashNotes) ? d.stashNotes : [];
+      renderStashNotes();
       // 同步 UI：会话开关 + 快捷短语列表区显隐
       var pane0 = enhancePane;
       var swS = pane0 && pane0.querySelector('#wbs-sess-stash');
@@ -15071,6 +15074,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-qp-list" id="wbs-qp-list"><div class="wbs-empty">加载中…</div></div>' +
         '</div>' +
         '</div>' +
+        '<div class="wbs-pcard" id="wbs-stash-notes-card" style="display:none">' +
+        '<div class="wbs-pcard-title">暂存便签<span class="wbs-pcard-sub" id="wbs-stash-notes-summary"></span></div>' +
+        '<div class="wbs-nd-hint" style="margin-bottom:8px">记下稍后发给 WorkBuddy 的想法，点「复制切窗」一键送到剪贴板并切到宿主窗口；粘贴发送后勾选左侧方框标记完成。</div>' +
+        '<textarea id="wbs-stash-note-input" rows="2" placeholder="输入想暂存的想法（支持多行），Ctrl+Enter 保存…" style="width:100%;box-sizing:border-box;resize:vertical;min-height:56px;max-height:180px;padding:8px 10px;border-radius:8px;border:1px solid var(--wb-border-default,#dcdfe6);background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f2329);font-size:12.5px;line-height:1.5;outline:none"></textarea>' +
+        '<div style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap">' +
+        '<button class="wbs-sess-bbtn" type="button" id="wbs-stash-note-save">暂存想法</button>' +
+        '<button class="wbs-sess-bbtn" type="button" id="wbs-stash-note-cancel" style="display:none">取消编辑</button>' +
+        '<span class="wbs-nd-hint" id="wbs-stash-note-edit-tip" style="display:none">正在编辑便签</span>' +
+        '<span style="flex:1"></span>' +
+        '<button class="wbs-sess-bbtn" type="button" id="wbs-stash-note-clear-done" style="display:none">清理已完成</button>' +
+        '</div>' +
+        '<div class="wbs-qp-list" id="wbs-stash-notes-list" style="max-height:260px;overflow-y:auto;margin-top:10px"></div>' +
+        '</div>' +
         '<div class="wbs-pcard" id="wbs-checkin-card" style="display:none">' +
         '<div class="wbs-pcard-title">每日签到</div>' +
         '<div class="wbs-nd-row" id="wbs-checkin-row">' +
@@ -15163,6 +15179,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         var qpArea = enhancePane.querySelector('#wbs-qp-area');
         if (qpArea) qpArea.style.display = '';
+        var stashSwitch = enhancePane.querySelector('#wbs-sess-stash');
+        if (stashSwitch) {
+          var stashRow = stashSwitch.closest('.wbs-nd-row');
+          var stashHint = stashRow && stashRow.querySelector('.wbs-nd-hint');
+          if (stashHint) stashHint.textContent = '宿主内嵌暂存不可用；请使用下方「暂存便签」暂存想法';
+        }
+        var snCard = enhancePane.querySelector('#wbs-stash-notes-card');
+        if (snCard) snCard.style.display = '';
+        renderStashNotes();
       }
     }
 
@@ -15925,6 +15950,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       wireAutoContinuePane();
       wireSessionControls();
       wireAccountCheckinSwitch();
+      wireStashNotes();
       wireBuddyTravelSwitch();
       wireCommandCodeProxySwitch();
     }
@@ -16049,6 +16075,169 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       });
       syncAccountCheckinSwitch();
+    }
+
+    // ===== 独立控制台「暂存便签」（持久化在 daemon settings.wbs.session.stashNotes，重开不丢） =====
+    var stashNoteEditId = '';
+    var stashNotesRenderSig = '__init__';
+    function copyAndFocusWorkBuddy(text) {
+      return copyPlainText(text).then(function () {
+        return api('/api/client/activate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      });
+    }
+    function resetStashNoteEditor() {
+      stashNoteEditId = '';
+      var input = enhancePane && enhancePane.querySelector('#wbs-stash-note-input');
+      var saveBtn = enhancePane && enhancePane.querySelector('#wbs-stash-note-save');
+      var cancelBtn = enhancePane && enhancePane.querySelector('#wbs-stash-note-cancel');
+      var tip = enhancePane && enhancePane.querySelector('#wbs-stash-note-edit-tip');
+      if (input) input.value = '';
+      if (saveBtn) saveBtn.textContent = '暂存想法';
+      if (cancelBtn) cancelBtn.style.display = 'none';
+      if (tip) tip.style.display = 'none';
+    }
+    function sendStashNoteAction(payload) {
+      return api('/api/stash-notes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) {
+        if (!r || !r.ok) throw new Error((r && r.error) || '保存便签失败');
+        applySessionModule(r);
+        return r;
+      }).catch(function (e) {
+        toast('便签操作失败: ' + ((e && e.message) || e), true, root);
+        throw e;
+      });
+    }
+    function renderStashNotes() {
+      if (!WBS_STANDALONE) return;
+      var listEl = enhancePane && enhancePane.querySelector('#wbs-stash-notes-list');
+      if (!listEl) return;
+      var notes = Array.isArray(sessState.stashNotes) ? sessState.stashNotes : [];
+      var doneCount = notes.filter(function (n) { return !!n.done; }).length;
+      var summary = enhancePane.querySelector('#wbs-stash-notes-summary');
+      if (summary) summary.textContent = notes.length ? '待发送 ' + (notes.length - doneCount) + ' · 已完成 ' + doneCount : '';
+      var clearBtn = enhancePane.querySelector('#wbs-stash-note-clear-done');
+      if (clearBtn) clearBtn.style.display = doneCount ? '' : 'none';
+      var sig = notes.map(function (n) { return n.id + ':' + (n.done ? '1' : '0') + ':' + n.text; }).join('|');
+      if (sig === stashNotesRenderSig) return;
+      stashNotesRenderSig = sig;
+      if (!notes.length) {
+        listEl.innerHTML = '<div class="wbs-qp-empty">暂无暂存便签，在上方输入想法后点击「暂存想法」</div>';
+        return;
+      }
+      var html = '';
+      for (var i = 0; i < notes.length; i++) {
+        var n = notes[i];
+        var nid = escAttr(n.id);
+        var style = n.done ? 'opacity:.55;text-decoration:line-through;' : '';
+        html +=
+          '<div class="wbs-qp-row" style="align-items:flex-start">' +
+          '<input type="checkbox" class="wbs-stash-note-check" data-sn-toggle="' + nid + '"' + (n.done ? ' checked' : '') + ' title="标记已完成（粘贴发送后勾选）" style="margin-top:4px;flex-shrink:0">' +
+          '<span class="wbs-qp-text" style="flex:1 1 120px;min-width:100px;white-space:pre-wrap;word-break:break-word;display:block;line-height:1.5;' + style + '">' + esc(n.text) + '</span>' +
+          '<span class="wbs-qp-actions" style="flex-shrink:0">' +
+          '<button type="button" class="wbs-sess-bbtn" data-sn-send="' + nid + '" title="复制内容并把 WorkBuddy 主窗口切到最前">复制切窗</button>' +
+          '<button type="button" class="wbs-sess-bbtn" data-sn-copy="' + nid + '" title="仅复制到剪贴板">复制</button>' +
+          '<button type="button" class="wbs-sess-bbtn" data-sn-edit="' + nid + '" title="编辑这条便签">编辑</button>' +
+          '<button type="button" class="wbs-sess-bbtn" data-sn-del="' + nid + '" title="删除这条便签">删除</button>' +
+          '</span>' +
+          '</div>';
+      }
+      listEl.innerHTML = html;
+      function noteById(id) {
+        for (var i = 0; i < notes.length; i++) if (String(notes[i].id) === String(id)) return notes[i];
+        return null;
+      }
+      Array.prototype.forEach.call(listEl.querySelectorAll('[data-sn-toggle]'), function (el) {
+        el.addEventListener('change', function () {
+          sendStashNoteAction({ action: 'toggle', id: el.getAttribute('data-sn-toggle'), done: !!el.checked }).catch(function () {});
+        });
+      });
+      Array.prototype.forEach.call(listEl.querySelectorAll('[data-sn-copy]'), function (btn) {
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var n = noteById(btn.getAttribute('data-sn-copy'));
+          if (!n) return;
+          copyPlainText(n.text).then(function () { toast('已复制便签，到 WorkBuddy 按 Ctrl+V 粘贴', false, root); })
+            .catch(function (e) { toast(e.message || '复制失败', true, root); });
+        });
+      });
+      Array.prototype.forEach.call(listEl.querySelectorAll('[data-sn-send]'), function (btn) {
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var n = noteById(btn.getAttribute('data-sn-send'));
+          if (!n || btn.disabled) return;
+          btn.disabled = true;
+          copyAndFocusWorkBuddy(n.text).then(function (r) {
+            var tail = '（粘贴发送后回来勾选完成）';
+            if (r && r.focused) toast('已复制并切到 WorkBuddy，按 Ctrl+V 粘贴发送' + tail, false, root);
+            else if (r && r.launched) toast('已复制并启动 WorkBuddy，窗口打开后按 Ctrl+V 粘贴' + tail, false, root);
+            else toast('已复制，请手动切到 WorkBuddy 按 Ctrl+V 粘贴' + tail, false, root);
+          }).catch(function (e) {
+            toast('已尝试复制，切窗失败: ' + ((e && e.message) || e), true, root);
+          }).finally(function () { btn.disabled = false; });
+        });
+      });
+      Array.prototype.forEach.call(listEl.querySelectorAll('[data-sn-edit]'), function (btn) {
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var n = noteById(btn.getAttribute('data-sn-edit'));
+          if (!n) return;
+          stashNoteEditId = n.id;
+          var input = enhancePane.querySelector('#wbs-stash-note-input');
+          var saveBtn = enhancePane.querySelector('#wbs-stash-note-save');
+          var cancelBtn = enhancePane.querySelector('#wbs-stash-note-cancel');
+          var tip = enhancePane.querySelector('#wbs-stash-note-edit-tip');
+          if (input) { input.value = n.text; input.focus(); }
+          if (saveBtn) saveBtn.textContent = '保存修改';
+          if (cancelBtn) cancelBtn.style.display = '';
+          if (tip) tip.style.display = '';
+        });
+      });
+      Array.prototype.forEach.call(listEl.querySelectorAll('[data-sn-del]'), function (btn) {
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          if (btn.getAttribute('data-confirm') !== '1') {
+            btn.setAttribute('data-confirm', '1');
+            btn.textContent = '确认删除';
+            setBuildTimeout(function () { btn.setAttribute('data-confirm', '0'); btn.textContent = '删除'; }, 2500);
+            return;
+          }
+          btn.disabled = true;
+          sendStashNoteAction({ action: 'remove', id: btn.getAttribute('data-sn-del') })
+            .then(function () { if (stashNoteEditId && !sessState.stashNotes.some(function (x) { return x.id === stashNoteEditId; })) resetStashNoteEditor(); })
+            .catch(function () { btn.disabled = false; });
+        });
+      });
+    }
+    function wireStashNotes() {
+      if (!WBS_STANDALONE || !enhancePane || enhancePane.dataset.stashNotesWired) return;
+      enhancePane.dataset.stashNotesWired = '1';
+      var input = enhancePane.querySelector('#wbs-stash-note-input');
+      var saveBtn = enhancePane.querySelector('#wbs-stash-note-save');
+      var cancelBtn = enhancePane.querySelector('#wbs-stash-note-cancel');
+      var clearBtn = enhancePane.querySelector('#wbs-stash-note-clear-done');
+      function submitForm() {
+        if (!input || (saveBtn && saveBtn.disabled)) return;
+        var text = String(input.value || '').trim();
+        if (!text) { toast('请先输入要暂存的便签内容', false, root); return; }
+        if (saveBtn) saveBtn.disabled = true;
+        var payload = stashNoteEditId ? { action: 'update', id: stashNoteEditId, text: text } : { action: 'add', text: text };
+        sendStashNoteAction(payload).then(function () { resetStashNoteEditor(); }).catch(function () {})
+          .finally(function () { if (saveBtn) saveBtn.disabled = false; });
+      }
+      if (saveBtn) saveBtn.addEventListener('click', submitForm);
+      if (cancelBtn) cancelBtn.addEventListener('click', resetStashNoteEditor);
+      if (input) input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); submitForm(); }
+      });
+      if (clearBtn) clearBtn.addEventListener('click', function () {
+        sendStashNoteAction({ action: 'clearDone' }).then(function () {
+          if (stashNoteEditId && !sessState.stashNotes.some(function (x) { return x.id === stashNoteEditId; })) resetStashNoteEditor();
+        }).catch(function () {});
+      });
+      renderStashNotes();
     }
 
     // 增强页 · Buddy 旅行自动执行开关：读写内置自动化任务 daily-growth-and-buddy 的 enabled

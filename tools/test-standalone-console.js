@@ -207,6 +207,61 @@ console.log('场景 5：源码接线检查');
     inject.includes('(sessState.phrase || WBS_STANDALONE)') &&
     inject.includes('data-qp-copy-one=') &&
     inject.includes('data-qp-send-wb='));
+  check('暂存便签前后端接线（wbs.session.stashNotes 持久化 + 仅独立模式展示便签卡）',
+    daemon.includes("p === '/api/stash-notes'") &&
+    daemon.includes('result.stashNotes = normalizeStashNotes(ns.stashNotes)') &&
+    daemon.includes('stashNotes: Array.isArray(state.stashNotes)') &&
+    inject.includes('id="wbs-stash-notes-card"') &&
+    inject.includes('function wireStashNotes()') &&
+    inject.includes('renderStashNotes();'));
+}
+
+console.log('场景 6：暂存便签纯函数逻辑');
+{
+  const crypto = require('node:crypto');
+  const daemonSrc = fs.readFileSync(path.join(ROOT, 'scripts/daemon.js'), 'utf8');
+  const startIdx = daemonSrc.indexOf('const STASH_NOTES_MAX = 200;');
+  const endIdx = daemonSrc.indexOf('function sessBuild(');
+  const block = startIdx >= 0 && endIdx > startIdx ? daemonSrc.slice(startIdx, endIdx) : '';
+  check('能从 daemon.js 提取便签纯函数源码块', block.length > 200);
+  const factory = new Function('crypto', block + '\nreturn { normalizeStashNotes, applyStashNoteAction };');
+  const { normalizeStashNotes, applyStashNoteAction } = factory(crypto);
+
+  check('normalize 非数组返回空数组、过滤空文本并规范化 done',
+    normalizeStashNotes(null).length === 0 &&
+    normalizeStashNotes([{ text: '   ' }, null, { id: 'a', text: 'hi', done: 1 }]).length === 1 &&
+    normalizeStashNotes([{ text: 'x', done: 'yes' }])[0].done === false);
+  check('normalize 截断超长文本并限制最多 200 条',
+    normalizeStashNotes([{ text: 'a'.repeat(21000) }])[0].text.length === 20000 &&
+    normalizeStashNotes(Array.from({ length: 250 }, (_, i) => ({ id: 'n' + i, text: 't' + i }))).length === 200);
+
+  const orig = [];
+  const added = applyStashNoteAction(orig, { action: 'add', text: '  第一条想法  ' });
+  check('add 生成 sn_ 前缀 id 且不可变（不改入参数组）',
+    added.length === 1 && orig.length === 0 && added[0].id.startsWith('sn_') && added[0].text === '第一条想法' && added[0].done === false);
+
+  const id1 = added[0].id;
+  const updated = applyStashNoteAction(added, { action: 'update', id: id1, text: '修改后' });
+  check('update 修改指定便签内容', updated[0].text === '修改后' && updated[0].id === id1);
+  const toggled = applyStashNoteAction(updated, { action: 'toggle', id: id1 });
+  const toggledExplicit = applyStashNoteAction(toggled, { action: 'toggle', id: id1, done: false });
+  check('toggle 支持取反与显式布尔值', toggled[0].done === true && toggledExplicit[0].done === false);
+  const cleared = applyStashNoteAction(applyStashNoteAction(added, { action: 'toggle', id: id1, done: true }), { action: 'clearDone' });
+  check('clearDone 仅清除已完成项', cleared.length === 0);
+  check('remove 支持单个与批量删除',
+    applyStashNoteAction(added, { action: 'remove', id: id1 }).length === 0 &&
+    applyStashNoteAction([...added, { id: 'x', text: 'b', createdAt: 1, done: false }], { action: 'remove', ids: [id1, 'x'] }).length === 0);
+
+  function throwsMsg(fn, part) {
+    try { fn(); return false; } catch (e) { return String(e.message || '').includes(part); }
+  }
+  check('非法操作抛中文错误提示',
+    throwsMsg(() => applyStashNoteAction([], { action: 'add', text: '   ' }), '不能为空') &&
+    throwsMsg(() => applyStashNoteAction([], { action: 'update', id: 'missing', text: 'x' }), '未找到') &&
+    throwsMsg(() => applyStashNoteAction([], { action: 'add', text: 'a'.repeat(20001) }), '20000') &&
+    throwsMsg(() => applyStashNoteAction([], { action: 'unknown' }), '不支持的便签操作'));
+  check('满 200 条后再 add 抛容量上限错误',
+    throwsMsg(() => applyStashNoteAction(Array.from({ length: 200 }, (_, i) => ({ id: 'i' + i, text: 't' })), { action: 'add', text: 'extra' }), '200'));
 }
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项`);

@@ -1472,6 +1472,14 @@ const RULES = [
     why: '独立模式无法向宿主输入框注入文本，缺少安全的窗口置前接口会让「复制并切窗」退化为重启宿主',
   },
   {
+    id: 'daemon-stash-notes-api',
+    file: 'daemon.js',
+    needle: "p === '/api/stash-notes'",
+    min: 1,
+    title: '守护进程提供持久化的暂存便签 CRUD 接口',
+    why: '独立模式无宿主输入框暂存，缺少便签清单接口会让暂存提示词想法在跨窗口接力时无处可存',
+  },
+  {
     id: 'commandcode-proxy-module-header',
     file: 'commandcode-proxy.js',
     needle: "outHeaders['commandcode-session-id'] = String(sessionId);",

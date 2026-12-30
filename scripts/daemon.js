@@ -8576,6 +8576,71 @@ const SESS_SWITCHES = ['stashEnabled', 'phraseEnabled', 'themeTakeoverEnabled'];
 const SESS_DEFAULT_PHRASES = ['继续执行'];
 let sessionSeedPersistReported = false;
 
+const STASH_NOTES_MAX = 200;
+const STASH_NOTE_TEXT_MAX = 20000;
+
+// 纯函数：规范化持久化的暂存便签（供 wbs.session.stashNotes 读取与单测复用）
+function normalizeStashNotes(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const raw of value) {
+    if (out.length >= STASH_NOTES_MAX) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const text = String(raw.text == null ? '' : raw.text).slice(0, STASH_NOTE_TEXT_MAX);
+    if (!text.trim()) continue;
+    out.push({
+      id: String(raw.id || ('sn_' + Math.random().toString(36).slice(2, 10))).slice(0, 64),
+      text,
+      createdAt: Number(raw.createdAt) || 0,
+      done: raw.done === true,
+    });
+  }
+  return out;
+}
+
+// 纯函数：应用一次便签变更（add/update/toggle/remove/clearDone），返回新数组，不改入参。
+function applyStashNoteAction(notes, input) {
+  const list = normalizeStashNotes(notes);
+  const body = input && typeof input === 'object' ? input : {};
+  const action = String(body.action || '').trim();
+  if (action === 'add') {
+    const text = String(body.text == null ? '' : body.text).trim();
+    if (!text) throw new Error('便签内容不能为空');
+    if (text.length > STASH_NOTE_TEXT_MAX) throw new Error('单条便签不能超过 ' + STASH_NOTE_TEXT_MAX + ' 字');
+    if (list.length >= STASH_NOTES_MAX) throw new Error('暂存便签最多保留 ' + STASH_NOTES_MAX + ' 条，请先清理已完成的便签');
+    list.push({
+      id: 'sn_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex'),
+      text,
+      createdAt: Date.now(),
+      done: false,
+    });
+    return list;
+  }
+  if (action === 'update') {
+    const text = String(body.text == null ? '' : body.text).trim();
+    if (!text) throw new Error('便签内容不能为空');
+    if (text.length > STASH_NOTE_TEXT_MAX) throw new Error('单条便签不能超过 ' + STASH_NOTE_TEXT_MAX + ' 字');
+    const item = list.find((it) => it.id === String(body.id || ''));
+    if (!item) throw new Error('未找到该便签');
+    item.text = text;
+    return list;
+  }
+  if (action === 'toggle') {
+    const item = list.find((it) => it.id === String(body.id || ''));
+    if (!item) throw new Error('未找到该便签');
+    item.done = typeof body.done === 'boolean' ? body.done : !item.done;
+    return list;
+  }
+  if (action === 'remove') {
+    const ids = Array.isArray(body.ids) ? body.ids.map(String) : [String(body.id || '')];
+    return list.filter((it) => ids.indexOf(it.id) === -1);
+  }
+  if (action === 'clearDone') {
+    return list.filter((it) => !it.done);
+  }
+  throw new Error('不支持的便签操作: ' + (action || '(空)'));
+}
+
 function sessBuild(st, phrases) {
   return {
     stashEnabled: st.stashEnabled !== false,
@@ -8608,6 +8673,7 @@ function readSessionState() {
     }
   }
   const result = sessBuild(st, phrases);
+  result.stashNotes = normalizeStashNotes(ns.stashNotes);
   if (PROFILE.capabilities.themeTakeover === false) result.themeTakeoverEnabled = false;
   return result;
 }
@@ -8618,6 +8684,7 @@ function writeSessionState(state) {
   s.wbs[SESS_NS] = {
     state: { stashEnabled: !!state.stashEnabled, phraseEnabled: !!state.phraseEnabled, themeTakeoverEnabled: state.themeTakeoverEnabled !== false },
     phrases: state.phrases || [],
+    stashNotes: Array.isArray(state.stashNotes) ? state.stashNotes : (Array.isArray(prior.stashNotes) ? prior.stashNotes : []),
     seeded: prior.seeded !== false, // 保留播种标志（删除默认短语后不回补）
   };
   writeWorkbuddySettings(s);
@@ -12788,6 +12855,20 @@ function handleApi(req, res) {
         return json(res, 200, { ok: true, ...state });
       } catch (e) {
         return json(res, 500, { ok: false, error: e.message });
+      }
+    });
+  }
+  // 独立控制台「暂存便签」：POST /api/stash-notes { action: add|update|toggle|remove|clearDone, id?, text?, done? }
+  // 持久化在 ~/.workbuddy/settings.json 的 wbs.session.stashNotes，与快捷短语同域，刷新/重开浏览器不丢。
+  if (req.method === 'POST' && p === '/api/stash-notes') {
+    return readBody(req).then((body) => {
+      try {
+        const state = readSessionState();
+        state.stashNotes = applyStashNoteAction(state.stashNotes, body || {});
+        writeSessionState(state);
+        return json(res, 200, { ok: true, ...readSessionState() });
+      } catch (e) {
+        return json(res, 400, { ok: false, error: (e && e.message) || '便签操作失败' });
       }
     });
   }
