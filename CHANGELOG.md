@@ -7,6 +7,15 @@
 
 1.2.x 及更早的逐次改动见 `git log --oneline`，这里只记每个发布版本的用户可见变化。
 
+## [2.9.2] - 2026-12-31
+
+### 修复
+
+- **托盘左键/右键/退出全部失灵**
+  - 根因：`tray.go` 的 `runTray` 先 `CreateWindowExW` 建隐藏窗口、再 `GetMessageW` 泵消息，中间隔着 `go t.monitor()`；Go goroutine 跨 OS 线程迁移导致窗口与消息循环不在同一线程（违反 Win32 窗口线程亲和），`Shell_NotifyIconW` 投递的点击回调消息永远滞留在窗口线程队列。表现为托盘图标正常显示、`tray.pid` 持续刷新、`tray.log` 无任何报错，但左键不出面板、右键不出菜单、菜单里的「关闭 keepWork」也无法触发
+  - 修复：`runTray` 在 `initWindow()` 之前 `runtime.LockOSThread()` 并 `defer runtime.UnlockOSThread()`，保证创建窗口、消息循环与 WndProc 回调始终在同一 OS 线程
+  - 回归：`tray_test.go` 新增 `TestTrayMessageLoopPinnedToWindowThread`，`test-tray` 新增线程锁顺序断言，`verify-sources` 新增 `native-tray-os-thread-lock`
+
 ## [2.9.1] - 2026-12-30
 
 ### 变更
