@@ -181,6 +181,12 @@ console.log('场景 3：源码接线检查');
     !inject.includes("api('/api/console/quit'") &&
     inject.includes('/console-presence?token='));
   check('macOS 打包清单包含 tray-manager.js', macList.includes('tray-manager.js'));
+  const lockAt = trayGo.indexOf('runtime.LockOSThread()');
+  const initAt = trayGo.indexOf('t.initWindow()');
+  const loopAt = trayGo.indexOf('t.messageLoop()');
+  check('托盘隐藏窗口与消息循环锁在同一 OS 线程（Win32 线程亲和，否则左/右键全部失灵）',
+    lockAt >= 0 && trayGo.includes('defer runtime.UnlockOSThread()') && lockAt < initAt && initAt < loopAt,
+    `lock=${lockAt} init=${initAt} loop=${loopAt}`);
 }
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项`);

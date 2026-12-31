@@ -150,3 +150,29 @@ func TestTraySourceWiring(t *testing.T) {
 		t.Fatal("main.go helperMain must dispatch --tray-quit to requestTrayQuit")
 	}
 }
+
+func TestTrayMessageLoopPinnedToWindowThread(t *testing.T) {
+	// Win32 窗口属于创建它的 OS 线程：CreateWindowExW 与 GetMessageW 必须跑在
+	// 同一线程，否则托盘回调消息（左键/右键菜单/退出）永远没人处理，表现为
+	// 图标可见但点击完全失灵。Go goroutine 会跨线程迁移，必须 LockOSThread。
+	traySrc, err := os.ReadFile("tray.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(traySrc)
+	lockAt := strings.Index(text, "runtime.LockOSThread()")
+	initAt := strings.Index(text, "t.initWindow()")
+	loopAt := strings.Index(text, "t.messageLoop()")
+	if lockAt < 0 {
+		t.Fatalf("tray.go must pin the message loop with runtime.LockOSThread (lock=%d)", lockAt)
+	}
+	if !strings.Contains(text, "defer runtime.UnlockOSThread()") {
+		t.Fatal("tray.go must defer runtime.UnlockOSThread() after LockOSThread")
+	}
+	if !(lockAt < initAt && initAt < loopAt) {
+		t.Fatalf("LockOSThread must happen before initWindow -> messageLoop (lock=%d init=%d loop=%d)", lockAt, initAt, loopAt)
+	}
+	if !strings.Contains(text, "\"runtime\"") {
+		t.Fatal("tray.go must import runtime")
+	}
+}

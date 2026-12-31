@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -837,6 +838,15 @@ func runTray(appDir, profile string) int {
 		return 0
 	}
 	defer syscall.CloseHandle(mutex)
+
+	// Win32 的窗口与消息队列是「线程亲和」的：隐藏窗口在哪个 OS 线程上创建，
+	// 就必须由同一个线程跑 GetMessageW/DispatchMessageW 泵消息。Go 的 goroutine
+	// 默认会在不同 OS 线程之间迁移，不锁线程时 initWindow 与 messageLoop 很容易
+	// 落到不同线程 —— 图标能显示，但 Shell_NotifyIconW 投递的回调消息（左键/右键）
+	// 永远滞留在窗口所属线程的队列里没人取，表现为托盘点击完全失灵且 tray.log
+	// 无任何记录。必须把当前 goroutine 钉在创建窗口的 OS 线程上直到消息循环结束。
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	if err := t.initWindow(); err != nil {
 		t.log("init tray window failed:", err)

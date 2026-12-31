@@ -1608,6 +1608,14 @@ const RULES = [
     why: '按镜像名结束 node.exe 会误杀其他 Node 服务或宿主相关进程；只能结束本安装目录精确路径的 keepWork.exe / win-launcher.js / watchdog.js / daemon.js',
   },
   {
+    id: 'native-tray-os-thread-lock',
+    file: 'windows-native/tray.go',
+    needle: 'runtime.LockOSThread()',
+    min: 1,
+    title: '托盘隐藏窗口与消息循环锁定在同一 OS 线程（Win32 窗口线程亲和）',
+    why: 'Go goroutine 会跨 OS 线程迁移；不锁线程时 CreateWindowExW 与 GetMessageW 分属不同线程，托盘图标可见但左键/右键/退出回调消息全部无人处理、tray.log 无报错',
+  },
+  {
     id: 'native-tray-quit-helper',
     file: 'windows-native/main.go',
     needle: 'hasArgument("--tray-quit")',
